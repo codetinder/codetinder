@@ -32,7 +32,7 @@ Antigravity through `acpx`) and your own GitHub Secrets — agent credentials ne
 
    `codetinder auth` prints the exact repository, secret names, and `gh secret set` commands and
    asks for confirmation before writing anything.
-4. **Open a pull request** (or comment `/codetinder round` on any pull request, including drafts).
+4. **Open a pull request** (or comment `@codetinder round` on any pull request, including drafts).
    CodeTinder comments with a link and QR code to your round. Swipe through the cards and press
    **Done** to update `.codetinder/principles.md` and propose the rewrite.
 

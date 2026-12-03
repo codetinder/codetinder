@@ -31,7 +31,7 @@ export type ClaimRequest = CommitKey & {
   /** One process of a run, so a retried request is known for its owner's. */
   readonly runId: string;
   readonly workflowRunId: string;
-  /** The `/codetinder round` comment that asked, when one did. */
+  /** The `@codetinder round` comment that asked, when one did. */
   readonly askCommentId: number | undefined;
 };
 

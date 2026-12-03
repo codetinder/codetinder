@@ -205,8 +205,15 @@ describe('AcpxAgentDriver', () => {
         assert.strictEqual(second.env.TMPDIR, `${home}/tmp`);
         // Not the workspace: npm would read the pull request's configuration there.
         assert.strictEqual(second.cwd, `${home}/launch`);
-        // Codex's home holds its login alone, so no permission setting of the host's.
-        assert.deepStrictEqual(Object.keys(second.homeFiles), ['.codex/auth.json']);
+        // Codex's home holds only its login and file-store config, never the host's settings.
+        assert.deepStrictEqual(Object.keys(second.homeFiles).sort(), [
+          '.codex/auth.json',
+          '.codex/config.toml',
+        ]);
+        assert.strictEqual(
+          second.homeFiles['.codex/config.toml']?.text,
+          'cli_auth_credentials_store = "file"\n',
+        );
         assert.isFalse(yield* fs.exists(home));
       }),
     ),

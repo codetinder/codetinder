@@ -5,7 +5,7 @@ import { PROJECT_CONFIG_PATH, type ProjectConfig, ProjectConfigSchema } from './
 import type { RepoFile, SetupFile, SetupPlan, Toolchain } from './setup';
 
 export const CODETINDER_WORKFLOW_PATH = '.github/workflows/codetinder.yml';
-export const CODETINDER_CLI_VERSION = '0.1.0';
+export const CODETINDER_CLI_VERSION = '0.1.1';
 export const SETUP_PR_BRANCH = 'codetinder/setup';
 export const SETUP_PR_TITLE = 'Add CodeTinder 💘';
 export const REMOVAL_PR_BRANCH = 'codetinder/remove';
@@ -266,7 +266,7 @@ export const setupGitHubPlan = ({
 
 const GITHUB_FILE_PURPOSE: Readonly<Record<string, string>> = {
   [CODETINDER_WORKFLOW_PATH]:
-    'GitHub Actions workflow that runs `npx codetinder generate` on pull requests (and `/codetinder round` comments) and `npx codetinder learn` when you press **Done**',
+    'GitHub Actions workflow that runs `npx codetinder generate` on pull requests (and `@codetinder round` comments) and `npx codetinder learn` when you press **Done**',
   [PROJECT_CONFIG_PATH]:
     'project settings (install command, test command, proposal mode, and tone — guessed from your repository, review and tweak if needed)',
   [PRINCIPLES_PATH]: 'your coding principles document, updated after each swiped round',
@@ -300,7 +300,7 @@ Add your agent secret to this repository's GitHub Secrets (tokens never touch \`
 npx codetinder auth
 \`\`\`
 
-Once this PR is merged and your secret is set, every new pull request (or any \`/codetinder round\` comment) will deal cards to swipe!
+Once this PR is merged and your secret is set, every new pull request (or any \`@codetinder round\` comment) will deal cards to swipe!
 `;
 
 export type RemovalGitHubPlan = {

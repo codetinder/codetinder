@@ -14,10 +14,11 @@ import * as Stdio from 'effect/Stdio';
 import * as Stream from 'effect/Stream';
 import * as Terminal from 'effect/Terminal';
 import { CliLayer, cli } from './app';
-import { parseRemoteUrl, parseRepo } from './auth';
+import { extractClaudeToken, parseRemoteUrl, parseRepo } from './auth';
 import { consoleText, testLayer } from './test-support';
 
-const CLAUDE_TOKEN = 'sk-ant-oat01-secret-token';
+const CLAUDE_TOKEN =
+  'sk-ant-oat01-secret-token-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 const PAT = 'github_pat_secret';
 const LOCAL_SESSION = '{"refresh_token":"local-secret"}';
 const FRESH_SESSION = '{"refresh_token":"fresh-secret"}';
@@ -37,6 +38,8 @@ type World = {
   readonly remote?: string;
   /** Whether a vendor's login writes its file, as one that uses the keychain doesn't. */
   readonly isLoginFileWritten?: boolean;
+  /** Raw PTY transcript text written when `script` runs `claude setup-token`. */
+  readonly claudeTranscript?: string;
 };
 
 /** Runs `codetinder auth` with no real process: each command is recorded with what it was piped. */
@@ -49,6 +52,7 @@ const runAuth = (
     failing,
     remote = 'git@github.com:ada/engine.git',
     isLoginFileWritten = true,
+    claudeTranscript,
   }: World,
 ) =>
   Effect.gen(function* () {
@@ -68,10 +72,22 @@ const runAuth = (
           ? yield* Stream.mkString(Stream.decodeText(input)).pipe(Effect.orDie)
           : '';
         ran.push({ line, stdin, env: childEnv });
+        if (command.command === 'script' && claudeTranscript !== undefined) {
+          const transcriptPath =
+            process.platform === 'linux' ? command.args.at(-1) : command.args[1];
+          if (transcriptPath !== undefined) {
+            yield* fs.writeFileString(transcriptPath, claudeTranscript).pipe(Effect.orDie);
+          }
+        }
         if (line === 'codex login' && childEnv.CODEX_HOME !== undefined && isLoginFileWritten) {
-          yield* fs
-            .writeFileString(path.join(childEnv.CODEX_HOME, 'auth.json'), FRESH_SESSION)
-            .pipe(Effect.orDie);
+          const configText = yield* fs
+            .readFileString(path.join(childEnv.CODEX_HOME, 'config.toml'))
+            .pipe(Effect.orElseSucceed(() => ''));
+          if (configText.includes('cli_auth_credentials_store = "file"')) {
+            yield* fs
+              .writeFileString(path.join(childEnv.CODEX_HOME, 'auth.json'), FRESH_SESSION)
+              .pipe(Effect.orDie);
+          }
         }
         if (
           line === 'agy acp --login' &&
@@ -215,14 +231,72 @@ describe('codetinder auth', () => {
     }),
   );
 
-  it.effect('asks for the agent and mode, mints a Claude token and hides what is pasted', () =>
+  it.effect('asks for the agent and mode, captures a wrapped Claude token automatically', () =>
     Effect.gen(function* () {
-      // Claude, its subscription, yes, run `claude setup-token`, then the token it printed.
-      const outcome = yield* runAuth([], { typed: ['', '', 'y', '', CLAUDE_TOKEN] });
-      assert.isTrue(outcome.ran.some(({ line }) => line === 'claude setup-token'));
+      const half = Math.floor(CLAUDE_TOKEN.length / 2);
+      const transcript = [
+        '✓ Long-lived authentication token created',
+        '',
+        'Your OAuth token (valid for 1 year):',
+        '',
+        `\u001b[33m${CLAUDE_TOKEN.slice(0, half)}\r\r`,
+        `${CLAUDE_TOKEN.slice(half)}\u001b[39m\r`,
+        '',
+        'Store this token securely.',
+      ].join('\n');
+      // Claude, its subscription, yes, run `claude setup-token` — no manual paste needed.
+      const outcome = yield* runAuth([], {
+        typed: ['', '', 'y', ''],
+        claudeTranscript: transcript,
+      });
+      assert.isTrue(
+        outcome.ran.some(({ line }) => line.startsWith('script ') && line.includes('claude')),
+      );
+      assert.include(outcome.output, 'Captured CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`.');
       const [secret] = outcome.ran.filter(({ line }) => line.startsWith('gh secret set'));
       assert.strictEqual(secret?.stdin, CLAUDE_TOKEN);
       assertNothingLeaked(outcome);
+    }),
+  );
+
+  it.effect('falls back to a hidden paste prompt when Claude output has no parseable token', () =>
+    Effect.gen(function* () {
+      // Claude, its subscription, yes, run `claude setup-token`, then paste manually.
+      const outcome = yield* runAuth([], {
+        typed: ['', '', 'y', '', CLAUDE_TOKEN],
+        claudeTranscript: 'Done! Check your browser.\n',
+      });
+      assert.include(outcome.output, "Couldn't read the token automatically");
+      const [secret] = outcome.ran.filter(({ line }) => line.startsWith('gh secret set'));
+      assert.strictEqual(secret?.stdin, CLAUDE_TOKEN);
+      assertNothingLeaked(outcome);
+    }),
+  );
+
+  it.effect(
+    'falls back to plain `claude setup-token` when `script` exits with empty transcript',
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* runAuth([], {
+          typed: ['', '', 'y', '', CLAUDE_TOKEN],
+          failing: 'script',
+        });
+        assert.isTrue(outcome.ran.some(({ line }) => line === 'claude setup-token'));
+        const [secret] = outcome.ran.filter(({ line }) => line.startsWith('gh secret set'));
+        assert.strictEqual(secret?.stdin, CLAUDE_TOKEN);
+        assertNothingLeaked(outcome);
+      }),
+  );
+
+  it.effect('does not re-run `claude setup-token` when aborted after producing output', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runAuth([], {
+        typed: ['', '', 'y', ''],
+        failing: 'script',
+        claudeTranscript: 'Opening browser to sign in...\n',
+      });
+      assert.strictEqual(outcome.exit._tag, 'Failure');
+      assert.isFalse(outcome.ran.some(({ line }) => line === 'claude setup-token'));
     }),
   );
 
@@ -407,6 +481,44 @@ describe('parseRemoteUrl', () => {
     ]) {
       assert.deepStrictEqual(parseRemoteUrl(remote), Option.none(), remote);
     }
+  });
+});
+
+describe('extractClaudeToken', () => {
+  const sample =
+    'sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789_xyz';
+
+  it('extracts a single-line token and deduplicates repeated export lines', () => {
+    const raw = `Your OAuth token:\n\n${sample}\n\nUse: export CLAUDE_CODE_OAUTH_TOKEN=${sample}\n`;
+    assert.deepStrictEqual(extractClaudeToken(raw), Option.some(sample));
+  });
+
+  it('strips ANSI escapes and rejoins soft-wrapped lines inside the token paragraph', () => {
+    const raw = [
+      'spinner...\u001b[2K✓ Long-lived authentication token created\r\r\n',
+      '\r\r\n',
+      `\u001b[33m${sample.slice(0, 34)}  \r\r\n`,
+      `${sample.slice(34, 68)}\r\r\n`,
+      `${sample.slice(68)}\u001b[39m\r\r\n`,
+      '\r\r\n',
+      'Store this token securely.\r\r\n',
+    ].join('');
+    assert.deepStrictEqual(extractClaudeToken(raw), Option.some(sample));
+  });
+
+  it('handles wrapped quoted export lines', () => {
+    const raw = `export CLAUDE_CODE_OAUTH_TOKEN="${sample.slice(0, 48)}\r\n${sample.slice(48)}"\r\n`;
+    assert.deepStrictEqual(extractClaudeToken(raw), Option.some(sample));
+  });
+
+  it('returns none for short, truncated, overwritten, or conflicting tokens', () => {
+    const other = `${sample}diff`;
+    assert.deepStrictEqual(extractClaudeToken('sk-ant-oat01-short'), Option.none());
+    assert.deepStrictEqual(extractClaudeToken(sample.slice(0, 50)), Option.none());
+    assert.deepStrictEqual(extractClaudeToken(`${sample}...`), Option.none());
+    assert.deepStrictEqual(extractClaudeToken(`${sample}\r${other}\n`), Option.none());
+    assert.deepStrictEqual(extractClaudeToken(`${sample}\n${other}\n`), Option.none());
+    assert.deepStrictEqual(extractClaudeToken(`${sample}\n\n${other}\n`), Option.none());
   });
 });
 

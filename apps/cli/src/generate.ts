@@ -448,7 +448,7 @@ const describeRefusal = (refusal: Exclude<CiClaimSuccess, Claim>): string => {
     case 'Busy':
       return 'another run is making the round for this commit';
     case 'Tried':
-      return 'an earlier run already tried this commit; comment `/codetinder round` to try again';
+      return 'an earlier run already tried this commit; comment `@codetinder round` to try again';
     case 'HasRound':
       return `this commit already has round ${refusal.roundId}`;
     case 'QuotaExceeded':

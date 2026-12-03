@@ -377,7 +377,7 @@ describe('generate', () => {
       const refusals = [
         [{ _tag: 'Skip', reason: 'forks get no rounds' }, 'forks get no'],
         [{ _tag: 'Busy' }, 'another run is making'],
-        [{ _tag: 'Tried' }, '/codetinder round'],
+        [{ _tag: 'Tried' }, '@codetinder round'],
         [{ _tag: 'HasRound', roundId: ROUND_ID }, ROUND_ID],
         [{ _tag: 'QuotaExceeded', message: 'ten rounds a day' }, 'ten rounds a day'],
       ] as const;

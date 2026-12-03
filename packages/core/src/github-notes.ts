@@ -42,7 +42,7 @@ export const githubRoundNote = ({
   const count = round.cards.length;
   const reason = formatSentence(plain(round.reason));
   const qr = `<img src="${url}/qr.png" alt="QR code: scan to swipe on your phone" width="140" height="140" />`;
-  const command = code('/codetinder round');
+  const command = code('@codetinder round');
   const freshness =
     eligibleCards === undefined
       ? ''
@@ -114,7 +114,7 @@ export const githubSkippedNote = ({
 
 ${formattedReason}${commandLine}${tail}
 
-Nothing on this pull request changed. Comment ${code('/codetinder round')} once it's ready, or I'll try again on your next PR.`;
+Nothing on this pull request changed. Comment ${code('@codetinder round')} once it's ready, or I'll try again on your next PR.`;
   }
 
   return `${marker}

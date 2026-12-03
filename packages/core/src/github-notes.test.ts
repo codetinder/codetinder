@@ -8,7 +8,7 @@ import {
 } from './github-notes';
 
 describe('github notes', () => {
-  it('renders a round note with HTML img QR and /codetinder round command', () => {
+  it('renders a round note with HTML img QR and @codetinder round command', () => {
     const body = githubRoundNote({
       tone: 'mischievous',
       roundId: 'ABCDEF123456',
@@ -36,7 +36,7 @@ describe('github notes', () => {
     });
     expect(body).toContain(roundCommentMarker('ABCDEF123456'));
     expect(body).toContain('<img src="https://codetinder.dev/rounds/ABCDEF123456/qr.png"');
-    expect(body).toContain('`/codetinder round`');
+    expect(body).toContain('`@codetinder round`');
     expect(body).not.toContain('{width=140');
   });
 

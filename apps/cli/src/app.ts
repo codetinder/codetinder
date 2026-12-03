@@ -46,7 +46,7 @@ export const authCommand = Command.make(
     ),
     session: Flag.Literals('session', SESSION_SOURCES).pipe(
       Flag.withDescription(
-        'For a Codex or Grok subscription: sign in afresh for GitHub Actions, or hand over the login on this computer',
+        'For a Codex, Grok, or Antigravity subscription: sign in afresh for GitHub Actions, or hand over the login on this computer',
       ),
       Flag.optional,
     ),
@@ -93,7 +93,7 @@ export const generateCommand = Command.make(
     Effect.gen(function* () {
       const request = yield* readRoundRequest(flags);
       if (Option.isNone(request)) {
-        return yield* Console.log("No round: the comment isn't a `/codetinder round` command");
+        return yield* Console.log("No round: the comment isn't an `@codetinder round` command");
       }
       const root = yield* findRoot();
       yield* generate({ root, request: request.value }).pipe(

@@ -116,7 +116,8 @@ export const AGENT_LAUNCHES: Readonly<Record<AgentName, AgentLaunch>> = {
     agentArgs: [AGENT_PROVIDERS.codex.acpxAgent],
     permissionArgs: READS_ONLY,
     modes: { 'read-only': 'read-only', edit: 'workspace-write' },
-    homeFiles: () => ({}),
+    // Force file-backed credentials so Codex always reads/rotates .codex/auth.json rather than a keyring.
+    homeFiles: () => ({ '.codex/config.toml': 'cli_auth_credentials_store = "file"\n' }),
     apiKeyAliases: ['ACPX_AUTH_API_KEY'],
     runtimeEnv: {},
   },

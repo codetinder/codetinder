@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import { RepoSegmentSchema } from '@codetinder/api/github';
 import {
   AGENT_NAMES,
@@ -236,6 +237,16 @@ const freshSession = Effect.fn('auth.freshSession')(function* (agent: AgentName)
     dir => fs.makeDirectory(dir, { mode: 0o700 }),
     { discard: true },
   ).pipe(Effect.orDie);
+  if (agent === 'codex') {
+    // Force file-backed credentials so Codex writes $CODEX_HOME/auth.json instead of the OS keychain.
+    yield* fs
+      .writeFileString(
+        path.join(env.CODEX_HOME, 'config.toml'),
+        'cli_auth_credentials_store = "file"\n',
+        { mode: 0o600 },
+      )
+      .pipe(Effect.orDie);
+  }
   yield* Console.log(
     `\nStarting \`${loginCommand}\` in a temporary home. Sign in as usual: this login is for GitHub Actions only, and your own stays as it is.\n`,
   );
@@ -280,7 +291,161 @@ const readValue = Effect.fn('auth.readValue')(function* (name: string, message: 
   return Redacted.make(piped.trim());
 });
 
-/** The Claude token: minted by `claude setup-token` right here, or one the developer has. */
+const CLAUDE_TOKEN_START = /(?:^|[\s='"])(sk-ant-oat\d+-[A-Za-z0-9_-]+)/;
+const CLAUDE_TOKEN_CONTINUATION = /^[A-Za-z0-9_-]+$/;
+// Real Claude OAuth tokens are ~108 chars; rejecting short fragments avoids uploading truncated lines.
+const MIN_CLAUDE_TOKEN_LENGTH = 80;
+const CLEAR_LINE = `${String.fromCodePoint(0x1b)}[2K`;
+
+const dropErasedPrefixes = (raw: string): string =>
+  raw
+    .split('\n')
+    .map(line => {
+      const last = line.lastIndexOf(CLEAR_LINE);
+      return last === -1 ? line : line.slice(last + CLEAR_LINE.length);
+    })
+    .join('\n');
+
+const collectCandidatesFromLine = (
+  lines: readonly string[],
+  startIndex: number,
+  tokens: Set<string>,
+): number => {
+  const line = lines[startIndex] ?? '';
+  // A standalone `\r` inside a line is a terminal overwrite, never a soft line wrap.
+  const segments = line.split('\r');
+  if (segments.length > 1) {
+    for (const segment of segments) {
+      const match = CLAUDE_TOKEN_START.exec(segment);
+      const piece = match?.[1];
+      const after = match === null ? '' : segment.slice(match.index + match[0].length);
+      if (
+        piece !== undefined &&
+        !after.startsWith('...') &&
+        !after.startsWith('…') &&
+        piece.length >= MIN_CLAUDE_TOKEN_LENGTH
+      ) {
+        tokens.add(piece);
+      }
+    }
+    return startIndex;
+  }
+  const match = CLAUDE_TOKEN_START.exec(line);
+  const startToken = match?.[1];
+  if (match === null || startToken === undefined) return startIndex;
+  const openingQuote =
+    match[0].startsWith('"') || match[0].startsWith("'") ? match[0][0] : undefined;
+  const after = line.slice(match.index + match[0].length);
+  if (after.startsWith('...') || after.startsWith('…')) return startIndex;
+  let token = startToken;
+  let index = startIndex;
+  // ponytail: relies on `claude setup-token` leaving a blank line after its wrapped token paragraph.
+  if (after.trim() === '') {
+    while (index + 1 < lines.length) {
+      const nextRaw = lines[index + 1] ?? '';
+      if (nextRaw.includes('\r')) break;
+      const next = nextRaw.trim();
+      if (next.startsWith('sk-ant-')) break;
+      if (openingQuote !== undefined && next.endsWith(openingQuote)) {
+        const piece = next.slice(0, -1);
+        if (CLAUDE_TOKEN_CONTINUATION.test(piece)) {
+          token += piece;
+          index += 1;
+        }
+        break;
+      }
+      if (!CLAUDE_TOKEN_CONTINUATION.test(next)) break;
+      token += next;
+      index += 1;
+    }
+  }
+  if (token.length >= MIN_CLAUDE_TOKEN_LENGTH) tokens.add(token);
+  return index;
+};
+
+/**
+ * Extracts the OAuth token `claude setup-token` printed into a PTY transcript, stripping VT escape
+ * codes and rejoining lines soft-wrapped at the terminal width. Returns none unless one unambiguous
+ * token appears.
+ */
+export const extractClaudeToken = (raw: string): Option.Option<string> => {
+  const lines = stripVTControlCharacters(dropErasedPrefixes(raw))
+    .replaceAll(/\r+\n/g, '\n')
+    .split('\n');
+  const tokens = new Set<string>();
+  for (let index = 0; index < lines.length; index += 1) {
+    index = collectCandidatesFromLine(lines, index, tokens);
+  }
+  const [only, extra] = tokens;
+  return only !== undefined && extra === undefined ? Option.some(only) : Option.none();
+};
+
+const ptyClaudeSetupCommand = (
+  transcript: string,
+  platform: NodeJS.Platform = process.platform,
+): { readonly command: string; readonly args: readonly string[] } | undefined => {
+  // OpenBSD `script` takes `-c` and differs from FreeBSD/macOS, so let it fall back to `runLogin`.
+  if (platform === 'darwin' || platform === 'freebsd') {
+    return { command: 'script', args: ['-q', transcript, 'claude', 'setup-token'] };
+  }
+  if (platform === 'linux') {
+    return { command: 'script', args: ['-q', '-e', '-c', 'claude setup-token', transcript] };
+  }
+  return undefined;
+};
+
+/**
+ * Runs `claude setup-token` under a PTY so its interactive TUI keeps a real terminal while we
+ * capture and unwrap the printed token from a scoped `0600` transcript file.
+ */
+const runClaudeSetupToken = Effect.fn('auth.runClaudeSetupToken')(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const dir = yield* fs
+    .makeTempDirectoryScoped({ prefix: 'codetinder-claude-' })
+    .pipe(Effect.orDie);
+  yield* fs.chmod(dir, 0o700).pipe(Effect.orDie);
+  const transcript = path.join(dir, 'transcript');
+  yield* fs.writeFileString(transcript, '', { mode: 0o600 }).pipe(Effect.orDie);
+  yield* fs.chmod(transcript, 0o600).pipe(Effect.orDie);
+
+  const pty = ptyClaudeSetupCommand(transcript);
+  if (pty === undefined) {
+    yield* runLogin('claude');
+    return Option.none<Redacted.Redacted<string>>();
+  }
+  // ponytail: `script` restores the parent TTY on normal exit and SIGINT; an external SIGTERM can
+  // leave raw mode set, and a SIGHUP skips Effect's scoped delete (file remains owner-only 0600).
+  const exitCode = yield* spawner
+    .exitCode(
+      ChildProcess.make(pty.command, pty.args, {
+        extendEnv: true,
+        stdin: 'inherit',
+        stdout: 'inherit',
+        stderr: 'inherit',
+        detached: false,
+      }),
+    )
+    .pipe(Effect.option);
+  if (Option.isNone(exitCode)) {
+    yield* runLogin('claude');
+    return Option.none<Redacted.Redacted<string>>();
+  }
+  const raw = yield* fs.readFileString(transcript).pipe(Effect.orElseSucceed(() => ''));
+  if (Number(exitCode.value) !== 0) {
+    // Incompatible `script` flags (e.g. BusyBox without `-e`) or missing `claude` leave an empty
+    // transcript (or only a `script:` diagnostic); fall back so `runLogin` handles it directly.
+    if (raw.trim() === '' || /^script:/i.test(raw.trim())) {
+      yield* runLogin('claude');
+      return Option.none<Redacted.Redacted<string>>();
+    }
+    return yield* userError("`claude setup-token` didn't finish.");
+  }
+  return Option.map(extractClaudeToken(raw), Redacted.make);
+}, Effect.scoped);
+
+/** The Claude token: minted and captured from `claude setup-token`, or pasted by the developer. */
 const readClaudeToken = Effect.fn('auth.readClaudeToken')(function* () {
   const { secretName } = AGENT_PROVIDERS.claude;
   const stdio = yield* Stdio.Stdio;
@@ -293,7 +458,16 @@ const readClaudeToken = Effect.fn('auth.readClaudeToken')(function* () {
         { title: 'Paste one I already have', value: false },
       ],
     });
-    if (shouldMint) yield* runLogin('claude');
+    if (shouldMint) {
+      const captured = yield* runClaudeSetupToken();
+      if (Option.isSome(captured)) {
+        yield* Console.log(`Captured ${secretName} from \`claude setup-token\`.`);
+        return captured.value;
+      }
+      yield* Console.log(
+        "Couldn't read the token automatically from `claude setup-token`; paste it below.",
+      );
+    }
   }
   return yield* readValue(secretName, 'Paste the token (it stays hidden)');
 });

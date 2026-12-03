@@ -62,7 +62,7 @@ const AgentSetupRows = ({ repo }: { readonly repo: RepoSummary }) => (
     </Row>
     <Row label="Start a round on any pull request">
       <p className={rowTextClass}>
-        Open a PR, or comment <code className={codeClass}>/codetinder round</code> to start a fresh
+        Open a PR, or comment <code className={codeClass}>@codetinder round</code> to start a fresh
         round on its latest commit. Edit{' '}
         <code className={codeClass}>{CODETINDER_WORKFLOW_PATH}</code> to change when rounds run.
       </p>
