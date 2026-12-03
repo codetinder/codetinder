@@ -180,7 +180,14 @@ export const agentArgs = ({
 
 /** The run's one credential: a secret in the environment, or a login restored as a file. */
 type Credential =
-  | { readonly _tag: 'Variable'; readonly name: string; readonly value: Redacted.Redacted<string> }
+  | {
+      readonly _tag: 'Variable';
+      /** The repository secret it came from. */
+      readonly secretName: string;
+      /** The variable the agent reads it from. */
+      readonly envName: string;
+      readonly value: Redacted.Redacted<string>;
+    }
   | { readonly _tag: 'AuthFile'; readonly file: string; readonly value: Redacted.Redacted<string> };
 
 const readSecret = (name: string) =>
@@ -192,18 +199,39 @@ const readSecret = (name: string) =>
 
 /** The agent's subscription if the job has it, else its API key. */
 const readCredential = Effect.fn('agent.readCredential')(function* (agent: AgentName) {
-  const { label, secretName, apiKeySecretName, localAuthRelativePath } = AGENT_PROVIDERS[agent];
+  const {
+    label,
+    secretName,
+    secretEnvName,
+    apiKeySecretName,
+    apiKeyEnvName,
+    localAuthRelativePath,
+  } = AGENT_PROVIDERS[agent];
   const subscription = yield* readSecret(secretName);
   if (Option.isSome(subscription)) {
-    return (
-      localAuthRelativePath === undefined
-        ? { _tag: 'Variable', name: secretName, value: subscription.value }
-        : { _tag: 'AuthFile', file: localAuthRelativePath, value: subscription.value }
-    ) satisfies Credential;
+    if (localAuthRelativePath !== undefined) {
+      return {
+        _tag: 'AuthFile',
+        file: localAuthRelativePath,
+        value: subscription.value,
+      } satisfies Credential;
+    }
+    if (secretEnvName === undefined) return yield* Effect.die(`${agent} has no variable to read`);
+    return {
+      _tag: 'Variable',
+      secretName,
+      envName: secretEnvName,
+      value: subscription.value,
+    } satisfies Credential;
   }
   const apiKey = yield* readSecret(apiKeySecretName);
   if (Option.isSome(apiKey)) {
-    return { _tag: 'Variable', name: apiKeySecretName, value: apiKey.value } satisfies Credential;
+    return {
+      _tag: 'Variable',
+      secretName: apiKeySecretName,
+      envName: apiKeyEnvName,
+      value: apiKey.value,
+    } satisfies Credential;
   }
   return yield* new AgentFailedError({
     reason: 'MissingCredential',
@@ -228,8 +256,8 @@ export const agentEnv = Effect.fn('agent.env')(function* ({
   const names =
     credential._tag === 'Variable'
       ? [
-          credential.name,
-          ...(credential.name === AGENT_PROVIDERS[agent].apiKeySecretName
+          credential.envName,
+          ...(credential.secretName === AGENT_PROVIDERS[agent].apiKeySecretName
             ? AGENT_LAUNCHES[agent].apiKeyAliases
             : []),
         ]
@@ -303,10 +331,10 @@ const explainFailure = ({
         message: `Your rotating agent session (${secretName}) was superseded by another run or local login — start a new run or re-run \`npx codetinder auth\``,
       });
     }
-    const name = credential._tag === 'Variable' ? credential.name : secretName;
+    const refusedSecretName = credential._tag === 'Variable' ? credential.secretName : secretName;
     return new AgentFailedError({
       reason: 'MissingCredential',
-      message: `${label} refused the repository secret ${name} — renew it with \`npx codetinder auth\``,
+      message: `${label} refused the repository secret ${refusedSecretName} — renew it with \`npx codetinder auth\``,
     });
   }
   if (agent === 'agy' && COMMAND_MISSING.test(stderr)) {

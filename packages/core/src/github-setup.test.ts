@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MANAGED_SECRET_NAMES } from './github-commands';
 import {
   CODETINDER_WORKFLOW_PATH,
   removalGitHubPlan,
@@ -52,8 +53,9 @@ describe('setupGitHubPlan', () => {
     expect(yaml).toContain('contents: read');
     expect(yaml).toContain('id-token: write');
     expect(yaml).toContain('persist-credentials: false');
-    expect(yaml).toContain('CODETINDER_SECRETS_PAT');
-    expect(yaml).toContain('AGY_AUTH_JSON');
+    for (const name of MANAGED_SECRET_NAMES) expect(yaml).toContain(`secrets.${name} }}`);
+    expect(yaml).toContain('SECRET_NAME="CODETINDER_AGY_AUTH_JSON"');
+    expect(yaml.match(/secrets\.(?!CODETINDER_)\w+/g)).toBeNull();
     expect(yaml).toContain('Install Antigravity CLI');
     expect(yaml).toContain('antigravity.google/cli/install.sh');
     expect(yaml).toContain('GITHUB_PATH');

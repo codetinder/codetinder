@@ -5,6 +5,8 @@ import {
   AGENT_PROVIDERS,
   AGENT_VARIABLE_NAME,
   type AgentName,
+  AgentNameSchema,
+  MANAGED_SECRET_NAMES,
   ROTATING_SECRETS_PAT_NAME,
 } from '@codetinder/core';
 import * as Config from 'effect/Config';
@@ -75,28 +77,146 @@ const detectRepo = Effect.fn('auth.detectRepo')(function* (given: Option.Option<
   );
 });
 
-/** What the run will set, named but never valued, so it can be shown whole before anything runs. */
+const SecretListSchema = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ name: Schema.String })),
+);
+
+const VariableListSchema = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
+);
+
+/** What a repository already holds of CodeTinder's: names only, as GitHub never shows a secret. */
+export type ExistingSetup = {
+  readonly activeAgent: AgentName | undefined;
+  readonly managedSecretNames: readonly string[];
+  readonly configuredAgents: readonly {
+    readonly agent: AgentName;
+    readonly modes: readonly AuthMode[];
+    readonly secretNames: readonly string[];
+  }[];
+  readonly hasRotatingPat: boolean;
+  /** The agent to offer to re-authenticate: the active one, else the only one with a secret. */
+  readonly primaryAgent: AgentName | undefined;
+};
+
+export const summarizeExistingSetup = (
+  secretNames: readonly string[],
+  variables: readonly { readonly name: string; readonly value: string }[],
+): ExistingSetup => {
+  const managedSecretNames = MANAGED_SECRET_NAMES.filter(name => secretNames.includes(name));
+  const activeAgent = Option.getOrUndefined(
+    Schema.decodeUnknownOption(AgentNameSchema)(
+      variables.find(({ name }) => name === AGENT_VARIABLE_NAME)?.value,
+    ),
+  );
+  const configuredAgents = AGENT_NAMES.flatMap(agent => {
+    const { secretName, apiKeySecretName } = AGENT_PROVIDERS[agent];
+    const credentials = [
+      { mode: 'subscription' as const, name: secretName },
+      { mode: 'api-key' as const, name: apiKeySecretName },
+    ].filter(({ name }) => managedSecretNames.includes(name));
+    if (credentials.length === 0) return [];
+    return [
+      {
+        agent,
+        modes: credentials.map(({ mode }) => mode),
+        secretNames: credentials.map(({ name }) => name),
+      },
+    ];
+  });
+  const [onlyConfigured, ...otherConfigured] = configuredAgents;
+  return {
+    activeAgent,
+    managedSecretNames,
+    configuredAgents,
+    hasRotatingPat: managedSecretNames.includes(ROTATING_SECRETS_PAT_NAME),
+    primaryAgent: activeAgent ?? (otherConfigured.length === 0 ? onlyConfigured?.agent : undefined),
+  };
+};
+
+const MODE_NAMES: Readonly<Record<AuthMode, string>> = {
+  subscription: 'subscription',
+  'api-key': 'API key',
+};
+
+const describeExistingSetup = (
+  repo: string,
+  { activeAgent, configuredAgents, managedSecretNames }: ExistingSetup,
+  {
+    wereSecretsRead = true,
+    wereVariablesRead = true,
+  }: { readonly wereSecretsRead?: boolean; readonly wereVariablesRead?: boolean } = {},
+): string => {
+  const activePart = (() => {
+    if (activeAgent !== undefined) return `active agent ${AGENT_PROVIDERS[activeAgent].shortName}`;
+    return wereVariablesRead ? `${AGENT_VARIABLE_NAME} names no agent` : 'active agent unknown';
+  })();
+  const secretsPart = (() => {
+    if (!wereSecretsRead) return 'existing secrets unreadable';
+    return managedSecretNames.length === 0
+      ? 'no CODETINDER_* secrets found'
+      : `secrets ${managedSecretNames.join(', ')}`;
+  })();
+  const parts = [
+    activePart,
+    ...configuredAgents.map(
+      ({ agent, modes }) =>
+        `${AGENT_PROVIDERS[agent].shortName} set up by ${modes.map(mode => MODE_NAMES[mode]).join(' and ')}`,
+    ),
+    secretsPart,
+  ];
+  return `\n${repo} already has CodeTinder: ${parts.join('; ')}.`;
+};
+
+/** What the run will set and remove, named but never valued, so it can be shown whole first. */
 export type AuthPlan = {
   readonly repo: string;
   readonly agent: AgentName;
   readonly mode: AuthMode;
   readonly secretNames: readonly string[];
+  /** Secrets the new setup uses as they already are. */
+  readonly keptSecretNames: readonly string[];
+  /** CodeTinder's secrets that the new setup has no use for. */
+  readonly deleteSecretNames: readonly string[];
+  readonly wasExistingInspected: boolean;
 };
 
 export const makeAuthPlan = ({
   repo,
   agent,
   mode,
-}: Pick<AuthPlan, 'repo' | 'agent' | 'mode'>): AuthPlan => {
+  existingSetup,
+  shouldKeepPat,
+  wereSecretsRead = existingSetup !== undefined,
+}: Pick<AuthPlan, 'repo' | 'agent' | 'mode'> & {
+  readonly existingSetup: ExistingSetup | undefined;
+  readonly shouldKeepPat: boolean;
+  readonly wereSecretsRead?: boolean;
+}): AuthPlan => {
   const { secretName, apiKeySecretName, isRotating } = AGENT_PROVIDERS[agent];
-  const secretNames = (() => {
+  const neededSecretNames = (() => {
     if (mode === 'api-key') return [apiKeySecretName];
     return isRotating ? [ROTATING_SECRETS_PAT_NAME, secretName] : [secretName];
   })();
-  return { repo, agent, mode, secretNames };
+  const keptSecretNames = neededSecretNames.filter(
+    name => shouldKeepPat && name === ROTATING_SECRETS_PAT_NAME,
+  );
+  return {
+    repo,
+    agent,
+    mode,
+    secretNames: neededSecretNames.filter(name => !keptSecretNames.includes(name)),
+    keptSecretNames,
+    deleteSecretNames: (existingSetup?.managedSecretNames ?? [])
+      .filter(name => !neededSecretNames.includes(name))
+      .toSorted(),
+    wasExistingInspected: wereSecretsRead,
+  };
 };
 
 const secretArgs = ({ repo }: AuthPlan, name: string) => ['secret', 'set', name, '--repo', repo];
+
+const deleteArgs = ({ repo }: AuthPlan, name: string) => ['secret', 'delete', name, '--repo', repo];
 
 const variableArgs = ({ repo, agent }: AuthPlan) => [
   'variable',
@@ -108,28 +228,43 @@ const variableArgs = ({ repo, agent }: AuthPlan) => [
   repo,
 ];
 
+const indented = (lines: readonly string[]): string => lines.map(line => `  ${line}`).join('\n');
+
 /** The run in full, for the developer to approve: the names and the commands, never a value. */
 export const describePlan = (plan: AuthPlan): string => {
-  const { repo, agent, mode, secretNames } = plan;
+  const { repo, agent, mode, secretNames, keptSecretNames, deleteSecretNames } = plan;
   const { label, secretName } = AGENT_PROVIDERS[agent];
-  const commands = [...secretNames.map(name => secretArgs(plan, name)), variableArgs(plan)];
-  return `
-Repository:  ${repo}
-Agent:       ${label}, by ${mode === 'api-key' ? 'API key' : 'subscription'}
-
-This sets these GitHub Actions secrets:
-${secretNames.map(name => `  ${name}`).join('\n')}
-
-and this GitHub Actions variable:
-  ${AGENT_VARIABLE_NAME}=${agent}
-
-by running these commands, each secret's value piped in over stdin:
-${commands.map(args => `  gh ${args.join(' ')}`).join('\n')}
-${mode === 'api-key' ? `\nIf ${repo} already has the secret ${secretName}, delete it: CodeTinder uses a subscription before an API key.\n` : ''}`;
+  const commands = [
+    ...secretNames.map(name => secretArgs(plan, name)),
+    variableArgs(plan),
+    ...deleteSecretNames.map(name => deleteArgs(plan, name)),
+  ];
+  const sections = [
+    `Repository:  ${repo}\nAgent:       ${label}, by ${MODE_NAMES[mode]}`,
+    `This sets these GitHub Actions secrets:\n${indented(secretNames)}`,
+    `and this GitHub Actions variable:\n  ${AGENT_VARIABLE_NAME}=${agent}`,
+    ...keptSecretNames.map(name => `Keeping existing secret: ${name}`),
+    ...(deleteSecretNames.length === 0
+      ? []
+      : [`This removes these old CodeTinder secrets:\n${indented(deleteSecretNames)}`]),
+    `by running these commands, each secret's value piped in over stdin:\n${indented(commands.map(args => `gh ${args.join(' ')}`))}`,
+    ...(mode === 'api-key' && !plan.wasExistingInspected
+      ? [
+          `If ${repo} already has the secret ${secretName}, delete it: CodeTinder uses a subscription before an API key.`,
+        ]
+      : []),
+  ];
+  return `\n${sections.join('\n\n')}\n`;
 };
 
 /** The same by hand, in the repository's settings. */
-export const describeManualSetup = ({ repo, agent, mode, secretNames }: AuthPlan): string => {
+export const describeManualSetup = ({
+  repo,
+  agent,
+  mode,
+  secretNames,
+  deleteSecretNames,
+}: AuthPlan): string => {
   const { loginCommand } = LOGINS[agent];
   const { isRotating, localAuthRelativePath, label } = AGENT_PROVIDERS[agent];
   const howToGet = (name: string): string => {
@@ -140,12 +275,16 @@ export const describeManualSetup = ({ repo, agent, mode, secretNames }: AuthPlan
       agent === 'agy' ? `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 ${loginCommand}` : loginCommand;
     return `the text of ~/${localAuthRelativePath}, from a login made for GitHub Actions alone (\`${command}\`)`;
   };
+  const removalStep =
+    deleteSecretNames.length === 0
+      ? ''
+      : `\n3. Delete these old CodeTinder secrets at https://github.com/${repo}/settings/secrets/actions\n${deleteSecretNames.map(name => `   - ${name}`).join('\n')}`;
   return `To set this up by hand, open the repository's Settings → Secrets and variables → Actions:
 
 1. Add ${secretNames.length === 1 ? 'this repository secret' : 'these repository secrets'} at https://github.com/${repo}/settings/secrets/actions
 ${secretNames.map(name => `   - ${name}: ${howToGet(name)}`).join('\n')}
 2. Add this repository variable at https://github.com/${repo}/settings/variables/actions
-   - ${AGENT_VARIABLE_NAME}: ${agent}`;
+   - ${AGENT_VARIABLE_NAME}: ${agent}${removalStep}`;
 };
 
 const PAT_RECIPE = (repo: string): string =>
@@ -275,12 +414,25 @@ const notEmpty = (text: string) =>
     ? Effect.fail('Paste the value, or press Ctrl+C to stop')
     : Effect.succeed(text.trim());
 
+/** The environment variable of a secret's name, when it holds more than space. */
+const readFromEnvironment = (name: string) =>
+  Config.Redacted(name).pipe(
+    Config.option,
+    Effect.orDie,
+    Effect.map(
+      Option.flatMap(secret => {
+        const text = Redacted.value(secret).trim();
+        return text === '' ? Option.none() : Option.some(Redacted.make(text));
+      }),
+    ),
+  );
+
 /** A secret's value from the environment variable of its name, else from a hidden prompt. */
 const readValue = Effect.fn('auth.readValue')(function* (name: string, message: string) {
-  const fromEnv = yield* Config.Redacted(name).pipe(Config.option, Effect.orDie);
-  if (Option.isSome(fromEnv) && Redacted.value(fromEnv.value).trim() !== '') {
+  const fromEnv = yield* readFromEnvironment(name);
+  if (Option.isSome(fromEnv)) {
     yield* Console.log(`Using ${name} from your environment.`);
-    return Redacted.make(Redacted.value(fromEnv.value).trim());
+    return fromEnv.value;
   }
   const stdio = yield* Stdio.Stdio;
   if (yield* stdio.stdinIsTerminal) return yield* Prompt.Password({ message, validate: notEmpty });
@@ -509,92 +661,271 @@ const setSecret = Effect.fn('auth.setSecret')(function* (
   yield* Console.log(`Set the secret ${name}`);
 });
 
-/** Every variable a credential may have come in by, so none is passed on to `gh`. */
-const CREDENTIAL_NAMES = [
+/** Both CodeTinder's own secret names and the ambient vendor variables stripped from `gh`. */
+const GH_SCRUBBED_ENV_NAMES: readonly string[] = [
+  ...MANAGED_SECRET_NAMES,
   ...AGENT_NAMES.flatMap(agent => {
-    const { secretName, apiKeySecretName } = AGENT_PROVIDERS[agent];
-    return [secretName, apiKeySecretName];
+    const { secretEnvName, apiKeyEnvName } = AGENT_PROVIDERS[agent];
+    return secretEnvName === undefined ? [apiKeyEnvName] : [secretEnvName, apiKeyEnvName];
   }),
-  ROTATING_SECRETS_PAT_NAME,
 ];
 
+/** Runs `gh` and returns its stdout; fails with the last line it complained with. */
 const runGh = Effect.fn('auth.runGh')(function* (args: readonly string[], stdin?: string) {
-  const { exitCode, stderr } = yield* runCaptured({
+  const { exitCode, stdout, stderr } = yield* runCaptured({
     command: 'gh',
     args,
     cwd: '.',
-    // gh needs its own login, proxy and config variables, whatever they are.
-    inheritExcept: CREDENTIAL_NAMES,
+    // gh needs its own login, proxy and config variables, whatever they are. No managed or
+    // ambient vendor credential is passed on to it.
+    inheritExcept: GH_SCRUBBED_ENV_NAMES,
     ...(stdin === undefined ? {} : { stdin }),
   }).pipe(Effect.mapError(() => '`gh` is not installed'));
-  if (exitCode === 0) return;
+  if (exitCode === 0) return stdout;
   return yield* Effect.fail(stderr.trim().split('\n').at(-1) ?? `exit ${exitCode}`);
 });
 
 const isGhReady = runGh(['auth', 'status', '--hostname', 'github.com']).pipe(Effect.isSuccess);
 
-const chooseAgent = (given: Option.Option<AgentName>) =>
-  Option.match(given, {
-    onSome: Effect.succeed,
-    onNone: () =>
-      Prompt.Select<AgentName>({
-        message: 'Which agent should CodeTinder run?',
-        choices: AGENT_NAMES.map(agent => ({ title: AGENT_PROVIDERS[agent].label, value: agent })),
-      }),
+/** Reads secret names and variables independently so one failure keeps the other's result. */
+const readExistingSetup = Effect.fn('auth.readExistingSetup')(function* (repo: string) {
+  const secrets = yield* runGh(['secret', 'list', '--repo', repo, '--json', 'name']).pipe(
+    Effect.flatMap(Schema.decodeEffect(SecretListSchema)),
+    Effect.option,
+  );
+  const variables = yield* runGh(['variable', 'list', '--repo', repo, '--json', 'name,value']).pipe(
+    Effect.flatMap(Schema.decodeEffect(VariableListSchema)),
+    Effect.option,
+  );
+  const wereSecretsRead = Option.isSome(secrets);
+  const wereVariablesRead = Option.isSome(variables);
+  const setup =
+    wereSecretsRead || wereVariablesRead
+      ? summarizeExistingSetup(
+          Option.match(secrets, {
+            onNone: () => [],
+            onSome: listed => listed.map(({ name }) => name),
+          }),
+          Option.getOrElse(variables, () => []),
+        )
+      : undefined;
+  return { setup, wereSecretsRead, wereVariablesRead };
+});
+
+const hasSecretsToRemoveForAgent = (
+  managedSecretNames: readonly string[],
+  targetAgent: AgentName,
+): boolean => {
+  const target = AGENT_PROVIDERS[targetAgent];
+  const keptForTarget = [
+    target.secretName,
+    target.apiKeySecretName,
+    ...(target.isRotating ? [ROTATING_SECRETS_PAT_NAME] : []),
+  ];
+  return managedSecretNames.some(name => !keptForTarget.includes(name));
+};
+
+const preferredModeForAgent = (
+  existingSetup: ExistingSetup | undefined,
+  agent: AgentName,
+): AuthMode | undefined => {
+  const configured = existingSetup?.configuredAgents.find(entry => entry.agent === agent);
+  return configured?.modes.length === 1 ? configured.modes[0] : undefined;
+};
+
+const selectAgent = (agents: readonly AgentName[]) =>
+  Prompt.Select<AgentName>({
+    message: 'Which agent should CodeTinder run?',
+    choices: agents.map(agent => ({ title: AGENT_PROVIDERS[agent].label, value: agent })),
   });
 
-const chooseMode = (agent: AgentName, given: Option.Option<AuthMode>) => {
+/** The agent to set up, offering to keep the one the repository already has. */
+const chooseAgent = Effect.fn('auth.chooseAgent')(function* ({
+  repo,
+  given,
+  existingSetup,
+  isInteractive,
+  canAsk,
+}: {
+  readonly repo: string;
+  readonly given: Option.Option<AgentName>;
+  readonly existingSetup: ExistingSetup | undefined;
+  readonly isInteractive: boolean;
+  /** Whether a choice the flags already made may be questioned. */
+  readonly canAsk: boolean;
+}) {
+  const currentAgent = existingSetup?.primaryAgent;
+  if (currentAgent === undefined || !isInteractive) {
+    return Option.isSome(given) ? given.value : yield* selectAgent(AGENT_NAMES);
+  }
+  const { shortName: currentName } = AGENT_PROVIDERS[currentAgent];
+  if (Option.isNone(given)) {
+    const shouldSwitch = yield* Prompt.Select({
+      message: 'What would you like to do?',
+      choices: [
+        { title: `Re-authenticate ${currentName}`, value: false },
+        { title: 'Switch to another agent', value: true },
+      ],
+    });
+    if (!shouldSwitch) return currentAgent;
+    return yield* selectAgent(AGENT_NAMES.filter(agent => agent !== currentAgent));
+  }
+  if (!canAsk) return given.value;
+  if (given.value === currentAgent) {
+    yield* Console.log(`${currentName} is already set up: re-authenticating it.`);
+    return currentAgent;
+  }
+  const targetShortName = AGENT_PROVIDERS[given.value].shortName;
+  const removesOldSecrets = hasSecretsToRemoveForAgent(
+    existingSetup?.managedSecretNames ?? [],
+    given.value,
+  );
+  return yield* Prompt.Select<AgentName>({
+    message: `${currentName} is already set up on ${repo}. What would you like to do?`,
+    choices: [
+      {
+        title: removesOldSecrets
+          ? `Switch to ${targetShortName} (removes old CodeTinder secrets)`
+          : `Switch to ${targetShortName}`,
+        value: given.value,
+      },
+      { title: `Re-authenticate ${currentName} instead`, value: currentAgent },
+    ],
+  });
+});
+
+const chooseMode = (
+  agent: AgentName,
+  given: Option.Option<AuthMode>,
+  preferredMode: AuthMode | undefined = undefined,
+) => {
   const { isRotating } = AGENT_PROVIDERS[agent];
+  const subscriptionChoice = {
+    title: isRotating
+      ? 'My subscription (needs a GitHub token too, to store each renewed login)'
+      : 'My subscription',
+    value: 'subscription' as const,
+  };
+  const apiKeyChoice = { title: 'An API key', value: 'api-key' as const };
+  const choices =
+    preferredMode === 'api-key'
+      ? [apiKeyChoice, subscriptionChoice]
+      : [subscriptionChoice, apiKeyChoice];
   return Option.match(given, {
     onSome: Effect.succeed,
     onNone: () =>
       Prompt.Select<AuthMode>({
         message: 'How does it sign in?',
-        choices: [
-          {
-            title: isRotating
-              ? 'My subscription (needs a GitHub token too, to store each renewed login)'
-              : 'My subscription',
-            value: 'subscription',
-          },
-          { title: 'An API key', value: 'api-key' },
-        ],
+        choices,
       }),
   });
 };
 
-/** Stores a rotating login and the GitHub token that lets the workflow store each renewed one. */
-const uploadRotatingSession = Effect.fn('auth.uploadRotatingSession')(function* (
+/** Whether the repository's GitHub token stays as it is; one in the environment replaces it. */
+const chooseToKeepPat = Effect.fn('auth.chooseToKeepPat')(function* ({
+  repo,
+  canAsk,
+}: {
+  readonly repo: string;
+  readonly canAsk: boolean;
+}) {
+  if (Option.isSome(yield* readFromEnvironment(ROTATING_SECRETS_PAT_NAME))) return false;
+  if (!canAsk) return true;
+  return yield* Prompt.Confirm({
+    message: `Reuse the existing ${ROTATING_SECRETS_PAT_NAME} secret on ${repo}?`,
+    initial: true,
+  });
+});
+
+type NewCredentials = {
+  readonly secrets: readonly {
+    readonly name: string;
+    readonly value: Redacted.Redacted<string>;
+  }[];
+  /** This computer's own login is handed over, so it has to sign in again. */
+  readonly isLocalLoginTaken: boolean;
+};
+
+/** A rotating login and, unless the repository keeps its own, the GitHub token that renews it. */
+const gatherRotatingLogin = Effect.fn('auth.gatherRotatingLogin')(function* (
+  { agent, repo, secretNames }: AuthPlan,
+  givenSession: Option.Option<SessionSource>,
+) {
+  const { secretName } = AGENT_PROVIDERS[agent];
+  const source = yield* chooseSession(agent, givenSession);
+  const tokenSecrets = yield* Effect.forEach(
+    secretNames.filter(name => name === ROTATING_SECRETS_PAT_NAME),
+    name =>
+      Console.log(
+        `A workflow can't store a secret with its own token, so it needs a fine-grained one that can do nothing else: ${PAT_RECIPE(repo)}`,
+      ).pipe(
+        Effect.andThen(readValue(name, 'Paste the GitHub token (it stays hidden)')),
+        Effect.map(value => ({ name, value })),
+      ),
+    { concurrency: 1 },
+  );
+  if (source === 'existing') {
+    return {
+      secrets: [...tokenSecrets, { name: secretName, value: yield* existingSession(agent) }],
+      isLocalLoginTaken: true,
+    } satisfies NewCredentials;
+  }
+  const session = yield* Effect.scoped(freshSession(agent));
+  yield* Console.log('Deleted the temporary login from this computer.');
+  return {
+    secrets: [...tokenSecrets, { name: secretName, value: session }],
+    isLocalLoginTaken: false,
+  } satisfies NewCredentials;
+});
+
+/** Every new value of the plan, collected before anything in the repository changes. */
+const gatherCredentials = Effect.fn('auth.gatherCredentials')(function* (
   plan: AuthPlan,
   givenSession: Option.Option<SessionSource>,
+) {
+  const { agent, mode } = plan;
+  const { label, secretName, apiKeySecretName, isRotating } = AGENT_PROVIDERS[agent];
+  if (mode === 'subscription' && isRotating) return yield* gatherRotatingLogin(plan, givenSession);
+  const secret =
+    mode === 'api-key'
+      ? {
+          name: apiKeySecretName,
+          value: yield* readValue(
+            apiKeySecretName,
+            `Paste the API key for ${label} (it stays hidden)`,
+          ),
+        }
+      : { name: secretName, value: yield* readClaudeToken() };
+  return { secrets: [secret], isLocalLoginTaken: false } satisfies NewCredentials;
+});
+
+/** Tries every old secret, so one refusal leaves as few behind as it can. */
+const deleteOldSecrets = Effect.fn('auth.deleteOldSecrets')(function* (plan: AuthPlan) {
+  const { repo, agent, mode, deleteSecretNames } = plan;
+  const failures = yield* Effect.forEach(
+    deleteSecretNames,
+    name =>
+      runGh(deleteArgs(plan, name)).pipe(
+        Effect.matchEffect({
+          onFailure: message => Effect.succeed([{ name, message }]),
+          onSuccess: () => Console.log(`Removed old secret ${name}`).pipe(Effect.as([])),
+        }),
+      ),
+    { concurrency: 1 },
+  ).pipe(Effect.map(results => results.flat()));
+  if (failures.length === 0) return;
+  const isSubscriptionLeft =
+    mode === 'api-key' && failures.some(({ name }) => name === AGENT_PROVIDERS[agent].secretName);
+  return yield* userError(
+    `The new ${agent} setup is active, but \`gh\` couldn't remove these old secrets: ${failures.map(({ name, message }) => `${name} (${message})`).join(', ')}. Delete them at https://github.com/${repo}/settings/secrets/actions${isSubscriptionLeft ? ': until then, CodeTinder uses the old subscription before your API key.' : '.'}`,
+  );
+});
+
+const offerLocalLogin = Effect.fn('auth.offerLocalLogin')(function* (
+  agent: AgentName,
   isConfirmed: boolean,
 ) {
-  const { agent, repo } = plan;
-  const { secretName } = AGENT_PROVIDERS[agent];
   const { loginCommand } = LOGINS[agent];
-  const source = yield* chooseSession(agent, givenSession);
-  yield* Console.log(
-    `A workflow can't store a secret with its own token, so it needs a fine-grained one that can do nothing else: ${PAT_RECIPE(repo)}`,
-  );
-  const pat = yield* readValue(
-    ROTATING_SECRETS_PAT_NAME,
-    'Paste the GitHub token (it stays hidden)',
-  );
-  yield* setSecret(plan, ROTATING_SECRETS_PAT_NAME, pat);
-
-  if (source === 'fresh') {
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* setSecret(plan, secretName, yield* freshSession(agent));
-      }),
-    );
-    return yield* Console.log('Deleted the temporary login from this computer.');
-  }
-
-  yield* setSecret(plan, secretName, yield* existingSession(agent));
-  yield* Console.log(
-    `\nThat login is GitHub Actions' now. Sign in again on this computer before you next use ${agent}: \`${loginCommand}\``,
-  );
   const stdio = yield* Stdio.Stdio;
   if (isConfirmed || !(yield* stdio.stdinIsTerminal)) return;
   const shouldLogin = yield* Prompt.Confirm({
@@ -606,7 +937,8 @@ const uploadRotatingSession = Effect.fn('auth.uploadRotatingSession')(function* 
 
 /**
  * Sets a repository up for CodeTinder's workflow: the agent's credential as GitHub Actions secrets,
- * and which agent as a variable. Nothing runs until the developer has seen it all and said yes.
+ * and which agent as a variable, removing the secrets of a setup it replaces. Nothing changes until
+ * the developer has seen it all and said yes.
  */
 export const auth = Effect.fn('auth.run')(
   function* ({
@@ -625,9 +957,52 @@ export const auth = Effect.fn('auth.run')(
       );
     }
     const repo = yield* detectRepo(givenRepo);
-    const agent = yield* chooseAgent(givenAgent);
-    const mode = yield* chooseMode(agent, givenMode);
-    const plan = makeAuthPlan({ repo, agent, mode });
+    const hasGh = yield* isGhReady;
+    const inspection = hasGh
+      ? yield* readExistingSetup(repo)
+      : { setup: undefined, wereSecretsRead: false, wereVariablesRead: false };
+    const existingSetup = inspection.setup;
+    if (hasGh && !inspection.wereSecretsRead) {
+      yield* Console.log(
+        `Couldn't read existing secrets on ${repo}; skipping automatic cleanup of old secrets.`,
+      );
+    } else if (hasGh && !inspection.wereVariablesRead) {
+      yield* Console.log(`Couldn't read existing variables on ${repo}; active agent is unknown.`);
+    }
+    if (
+      existingSetup !== undefined &&
+      (existingSetup.activeAgent !== undefined || existingSetup.managedSecretNames.length > 0)
+    ) {
+      yield* Console.log(describeExistingSetup(repo, existingSetup, inspection));
+    }
+    const canAsk = isInteractive && !yes && !dryRun;
+    const agent = yield* chooseAgent({
+      repo,
+      given: givenAgent,
+      existingSetup,
+      isInteractive,
+      canAsk,
+    });
+    const modeForChosenAgent =
+      Option.isSome(givenAgent) && agent !== givenAgent.value ? Option.none() : givenMode;
+    const mode = yield* chooseMode(
+      agent,
+      modeForChosenAgent,
+      preferredModeForAgent(existingSetup, agent),
+    );
+    const shouldKeepPat =
+      mode === 'subscription' &&
+      AGENT_PROVIDERS[agent].isRotating &&
+      existingSetup?.hasRotatingPat === true &&
+      (yield* chooseToKeepPat({ repo, canAsk }));
+    const plan = makeAuthPlan({
+      repo,
+      agent,
+      mode,
+      existingSetup,
+      shouldKeepPat,
+      wereSecretsRead: inspection.wereSecretsRead,
+    });
     yield* Console.log(describePlan(plan));
 
     const stopWith = (reason: string) => Console.log(`${reason}\n\n${describeManualSetup(plan)}`);
@@ -635,25 +1010,24 @@ export const auth = Effect.fn('auth.run')(
     if (!yes && !isInteractive) {
       return yield* stopWith('Nothing was set: without a terminal to confirm in, pass --yes.');
     }
-    const isConfirmed = yes || (yield* Prompt.Confirm({ message: `Set these on ${repo}?` }));
+    const isConfirmed =
+      yes || (yield* Prompt.Confirm({ message: `Apply these changes to ${repo}?` }));
     if (!isConfirmed) return yield* stopWith('Nothing was set.');
-    if (!(yield* isGhReady)) {
+    if (!hasGh) {
       return yield* stopWith(
         "Nothing was set: the GitHub CLI (`gh`) isn't installed and signed in. Run `gh auth login` and try again.",
       );
     }
 
-    const { label, secretName, apiKeySecretName, isRotating } = AGENT_PROVIDERS[agent];
-    if (mode === 'api-key') {
-      const key = yield* readValue(
-        apiKeySecretName,
-        `Paste the API key for ${label} (it stays hidden)`,
+    const { secrets, isLocalLoginTaken } = yield* gatherCredentials(plan, session);
+    yield* Effect.forEach(secrets, ({ name, value }) => setSecret(plan, name, value), {
+      concurrency: 1,
+      discard: true,
+    });
+    if (isLocalLoginTaken) {
+      yield* Console.log(
+        `\nThat login is GitHub Actions' now. Sign in again on this computer before you next use ${agent}: \`${LOGINS[agent].loginCommand}\``,
       );
-      yield* setSecret(plan, apiKeySecretName, key);
-    } else if (isRotating) {
-      yield* uploadRotatingSession(plan, session, yes);
-    } else {
-      yield* setSecret(plan, secretName, yield* readClaudeToken());
     }
     yield* runGh(variableArgs(plan)).pipe(
       Effect.mapError(message =>
@@ -661,7 +1035,11 @@ export const auth = Effect.fn('auth.run')(
       ),
     );
     yield* Console.log(`Set the variable ${AGENT_VARIABLE_NAME}=${agent}`);
+    // ponytail: a concurrently running rotating workflow holds the old PAT and can write its
+    // session back after local `auth` finishes; re-running `auth` once it ends recovers cleanly.
+    yield* deleteOldSecrets(plan);
     yield* Console.log(`\n${repo} is ready: CodeTinder runs ${agent} on its next pull request.`);
+    if (isLocalLoginTaken) yield* offerLocalLogin(agent, yes);
   },
   Effect.catchTag('QuitError', () => Console.log('\nStopped.')),
 );

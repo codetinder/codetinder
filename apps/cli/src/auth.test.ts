@@ -1,3 +1,4 @@
+import { AGENT_PROVIDERS } from '@codetinder/core';
 import { assert, describe, it } from '@effect/vitest';
 import * as ConfigProvider from 'effect/ConfigProvider';
 import * as Command from 'effect/cli/Command';
@@ -14,7 +15,7 @@ import * as Stdio from 'effect/Stdio';
 import * as Stream from 'effect/Stream';
 import * as Terminal from 'effect/Terminal';
 import { CliLayer, cli } from './app';
-import { extractClaudeToken, parseRemoteUrl, parseRepo } from './auth';
+import { extractClaudeToken, parseRemoteUrl, parseRepo, summarizeExistingSetup } from './auth';
 import { consoleText, testLayer } from './test-support';
 
 const CLAUDE_TOKEN =
@@ -38,6 +39,10 @@ type World = {
   readonly remote?: string;
   /** Whether a vendor's login writes its file, as one that uses the keychain doesn't. */
   readonly isLoginFileWritten?: boolean;
+  /** The names of the secrets the repository already has. */
+  readonly repoSecrets?: readonly string[];
+  /** The `CODETINDER_AGENT` variable the repository already has. */
+  readonly repoAgent?: string;
   /** Raw PTY transcript text written when `script` runs `claude setup-token`. */
   readonly claudeTranscript?: string;
 };
@@ -52,6 +57,8 @@ const runAuth = (
     failing,
     remote = 'git@github.com:ada/engine.git',
     isLoginFileWritten = true,
+    repoSecrets = [],
+    repoAgent,
     claudeTranscript,
   }: World,
 ) =>
@@ -101,7 +108,30 @@ const runAuth = (
             .writeFileString(path.join(agyDir, 'antigravity-oauth-token'), FRESH_SESSION)
             .pipe(Effect.orDie);
         }
-        const stdout = line.includes('remote get-url') ? `${remote}\n` : '';
+        if (
+          line === 'grok login' &&
+          childEnv.HOME !== undefined &&
+          childEnv.HOME !== home &&
+          isLoginFileWritten
+        ) {
+          const grokDir = path.join(childEnv.HOME, '.grok');
+          yield* fs.makeDirectory(grokDir, { recursive: true }).pipe(Effect.orDie);
+          yield* fs
+            .writeFileString(path.join(grokDir, 'auth.json'), FRESH_SESSION)
+            .pipe(Effect.orDie);
+        }
+        const stdout = (() => {
+          if (line.includes('remote get-url')) return `${remote}\n`;
+          if (line.startsWith('gh secret list')) {
+            return JSON.stringify(repoSecrets.map(name => ({ name })));
+          }
+          if (line.startsWith('gh variable list')) {
+            return JSON.stringify(
+              repoAgent === undefined ? [] : [{ name: 'CODETINDER_AGENT', value: repoAgent }],
+            );
+          }
+          return '';
+        })();
         const isFailing =
           (line.startsWith('gh auth status') && !isGhReady) ||
           (failing !== undefined && line.startsWith(failing));
@@ -163,7 +193,9 @@ const runAuth = (
     );
     const output = `${yield* consoleText}\n${screen.join('')}`;
     const ghLines = ran.map(({ line }) => line).filter(line => line.startsWith('gh '));
-    return { exit, ran, ghLines, output, home };
+    /** The commands that change the repository. */
+    const ghWrites = ghLines.filter(line => /^gh (?:secret|variable) (?:set|delete) /.test(line));
+    return { exit, ran, ghLines, ghWrites, output, home };
   }).pipe(Effect.scoped, Effect.provide(testLayer()));
 
 type Outcome = Effect.Success<ReturnType<typeof runAuth>>;
@@ -187,15 +219,15 @@ describe('codetinder auth', () => {
     Effect.gen(function* () {
       const outcome = yield* runAuth(CLAUDE_FLAGS, {
         typed: ['n'],
-        env: { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_TOKEN },
+        env: { CODETINDER_CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_TOKEN },
       });
-      const { output, ghLines, exit } = outcome;
+      const { output, ghWrites, exit } = outcome;
       assert.strictEqual(exit._tag, 'Success');
       assert.include(output, 'ada/engine');
-      assert.include(output, 'gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo ada/engine');
+      assert.include(output, 'gh secret set CODETINDER_CLAUDE_CODE_OAUTH_TOKEN --repo ada/engine');
       assert.include(output, 'gh variable set CODETINDER_AGENT --body claude --repo ada/engine');
       assert.include(output, '(y/N)');
-      assert.deepStrictEqual(ghLines, []);
+      assert.deepStrictEqual(ghWrites, []);
       // Declined, it says how to do it by hand.
       assert.include(output, 'https://github.com/ada/engine/settings/secrets/actions');
       assert.include(output, 'https://github.com/ada/engine/settings/variables/actions');
@@ -205,8 +237,8 @@ describe('codetinder auth', () => {
 
   it.effect('treats Enter alone as no', () =>
     Effect.gen(function* () {
-      const { ghLines } = yield* runAuth(CLAUDE_FLAGS, { typed: [''] });
-      assert.deepStrictEqual(ghLines, []);
+      const { ghWrites } = yield* runAuth(CLAUDE_FLAGS, { typed: [''] });
+      assert.deepStrictEqual(ghWrites, []);
     }),
   );
 
@@ -214,18 +246,24 @@ describe('codetinder auth', () => {
     Effect.gen(function* () {
       const outcome = yield* runAuth(CLAUDE_FLAGS, {
         typed: ['y'],
-        env: { CLAUDE_CODE_OAUTH_TOKEN: `${CLAUDE_TOKEN}\n` },
+        env: { CODETINDER_CLAUDE_CODE_OAUTH_TOKEN: `${CLAUDE_TOKEN}\n` },
       });
       assert.deepStrictEqual(outcome.ghLines, [
         'gh auth status --hostname github.com',
-        'gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo ada/engine',
+        'gh secret list --repo ada/engine --json name',
+        'gh variable list --repo ada/engine --json name,value',
+        'gh secret set CODETINDER_CLAUDE_CODE_OAUTH_TOKEN --repo ada/engine',
         'gh variable set CODETINDER_AGENT --body claude --repo ada/engine',
       ]);
       const [secret] = outcome.ran.filter(({ line }) => line.startsWith('gh secret set'));
       assert.strictEqual(secret?.stdin, CLAUDE_TOKEN);
-      // gh inherits our environment, less every credential a value may have come from.
+      // gh inherits our environment, less managed and ambient vendor credentials.
+      assert.property(secret?.env, 'CODETINDER_CLAUDE_CODE_OAUTH_TOKEN');
+      assert.isUndefined(secret?.env.CODETINDER_CLAUDE_CODE_OAUTH_TOKEN);
       assert.property(secret?.env, 'CLAUDE_CODE_OAUTH_TOKEN');
       assert.isUndefined(secret?.env.CLAUDE_CODE_OAUTH_TOKEN);
+      assert.property(secret?.env, 'OPENAI_API_KEY');
+      assert.isUndefined(secret?.env.OPENAI_API_KEY);
       assert.notInclude(outcome.output, 'CODETINDER_SECRETS_PAT');
       assertNothingLeaked(outcome);
     }),
@@ -252,7 +290,10 @@ describe('codetinder auth', () => {
       assert.isTrue(
         outcome.ran.some(({ line }) => line.startsWith('script ') && line.includes('claude')),
       );
-      assert.include(outcome.output, 'Captured CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`.');
+      assert.include(
+        outcome.output,
+        'Captured CODETINDER_CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`.',
+      );
       const [secret] = outcome.ran.filter(({ line }) => line.startsWith('gh secret set'));
       assert.strictEqual(secret?.stdin, CLAUDE_TOKEN);
       assertNothingLeaked(outcome);
@@ -304,14 +345,15 @@ describe('codetinder auth', () => {
     Effect.gen(function* () {
       const outcome = yield* runAuth(
         ['--agent', 'grok', '--mode', 'api-key', '--repo', 'lin/kernel', '--yes'],
-        { env: { XAI_API_KEY: 'xai-key' } },
+        { env: { CODETINDER_XAI_API_KEY: 'xai-key' } },
       );
-      assert.deepStrictEqual(outcome.ghLines.slice(1), [
-        'gh secret set XAI_API_KEY --repo lin/kernel',
+      assert.deepStrictEqual(outcome.ghWrites, [
+        'gh secret set CODETINDER_XAI_API_KEY --repo lin/kernel',
         'gh variable set CODETINDER_AGENT --body grok --repo lin/kernel',
       ]);
       assert.notInclude(outcome.output, 'xai-key');
-      assert.include(outcome.output, 'already has the secret GROK_AUTH_JSON, delete it');
+      // It looked, and found nothing to warn about.
+      assert.notInclude(outcome.output, 'already has the secret');
     }),
   );
 
@@ -335,7 +377,7 @@ describe('codetinder auth', () => {
         secrets.map(({ line, stdin }) => [line, stdin]),
         [
           ['gh secret set CODETINDER_SECRETS_PAT --repo ada/engine', PAT],
-          ['gh secret set CODEX_AUTH_JSON --repo ada/engine', FRESH_SESSION],
+          ['gh secret set CODETINDER_CODEX_AUTH_JSON --repo ada/engine', FRESH_SESSION],
         ],
       );
       assertNothingLeaked(outcome);
@@ -361,7 +403,7 @@ describe('codetinder auth', () => {
         secrets.map(({ line, stdin }) => [line, stdin]),
         [
           ['gh secret set CODETINDER_SECRETS_PAT --repo ada/engine', PAT],
-          ['gh secret set AGY_AUTH_JSON --repo ada/engine', FRESH_SESSION],
+          ['gh secret set CODETINDER_AGY_AUTH_JSON --repo ada/engine', FRESH_SESSION],
         ],
       );
       assertNothingLeaked(outcome);
@@ -375,7 +417,7 @@ describe('codetinder auth', () => {
       const { output, ran } = outcome;
       assert.include(output, "That login is GitHub Actions' now. Sign in again on this computer");
       const lines = ran.map(({ line }) => line);
-      const upload = lines.indexOf('gh secret set CODEX_AUTH_JSON --repo ada/engine');
+      const upload = lines.indexOf('gh secret set CODETINDER_CODEX_AUTH_JSON --repo ada/engine');
       const login = lines.indexOf('codex login');
       assert.isAbove(upload, -1);
       assert.isAbove(login, upload);
@@ -400,22 +442,25 @@ describe('codetinder auth', () => {
 
   it.effect('uploads nothing when a fresh login leaves no file, as with a keychain', () =>
     Effect.gen(function* () {
-      const { exit, ran } = yield* runAuth([...CODEX_FLAGS, '--session', 'fresh', '--yes'], {
-        env: { CODETINDER_SECRETS_PAT: PAT },
-        isLoginFileWritten: false,
-      });
+      const { exit, ran, ghWrites } = yield* runAuth(
+        [...CODEX_FLAGS, '--session', 'fresh', '--yes'],
+        {
+          env: { CODETINDER_SECRETS_PAT: PAT },
+          isLoginFileWritten: false,
+        },
+      );
       assert.strictEqual(exit._tag, 'Failure');
-      assert.isFalse(ran.some(({ line }) => line.includes('CODEX_AUTH_JSON')));
-      assert.isFalse(ran.some(({ line }) => line.startsWith('gh variable')));
+      assert.isTrue(ran.some(({ line }) => line === 'codex login'));
+      assert.deepStrictEqual(ghWrites, []);
     }),
   );
 
-  it.effect('explains the manual way on a dry run, without a secret or gh', () =>
+  it.effect('explains the manual way on a dry run, changing nothing', () =>
     Effect.gen(function* () {
       const outcome = yield* runAuth([...CODEX_FLAGS, '--dry-run'], {});
       assert.strictEqual(outcome.exit._tag, 'Success');
-      assert.deepStrictEqual(outcome.ghLines, []);
-      assert.include(outcome.output, 'CODEX_AUTH_JSON: the text of ~/.codex/auth.json');
+      assert.deepStrictEqual(outcome.ghWrites, []);
+      assert.include(outcome.output, 'CODETINDER_CODEX_AUTH_JSON: the text of ~/.codex/auth.json');
       assert.include(outcome.output, 'CODETINDER_SECRETS_PAT: a fine-grained token');
     }),
   );
@@ -424,7 +469,7 @@ describe('codetinder auth', () => {
     Effect.gen(function* () {
       const outcome = yield* runAuth([...CLAUDE_FLAGS, '--yes'], {
         isGhReady: false,
-        env: { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_TOKEN },
+        env: { CODETINDER_CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_TOKEN },
       });
       assert.strictEqual(outcome.exit._tag, 'Success');
       assert.deepStrictEqual(outcome.ghLines, ['gh auth status --hostname github.com']);
@@ -436,9 +481,9 @@ describe('codetinder auth', () => {
 
   it.effect('sets nothing without a terminal to confirm in, unless told --yes', () =>
     Effect.gen(function* () {
-      const { exit, ghLines, output } = yield* runAuth(CLAUDE_FLAGS, {});
+      const { exit, ghWrites, output } = yield* runAuth(CLAUDE_FLAGS, {});
       assert.strictEqual(exit._tag, 'Success');
-      assert.deepStrictEqual(ghLines, []);
+      assert.deepStrictEqual(ghWrites, []);
       assert.include(output, 'pass --yes');
     }),
   );
@@ -447,14 +492,383 @@ describe('codetinder auth', () => {
     Effect.gen(function* () {
       const outcome = yield* runAuth([...CLAUDE_FLAGS, '--yes'], {
         failing: 'gh secret set',
-        env: { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_TOKEN },
+        env: { CODETINDER_CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_TOKEN },
       });
       assert.strictEqual(outcome.exit._tag, 'Failure');
       assert.include(JSON.stringify(outcome.exit), 'HTTP 403: not allowed');
-      assert.isFalse(outcome.ghLines.some(line => line.startsWith('gh variable')));
+      assert.deepStrictEqual(outcome.ghWrites, [
+        setSecretLine('CODETINDER_CLAUDE_CODE_OAUTH_TOKEN'),
+      ]);
       assertNothingLeaked(outcome);
     }),
   );
+});
+
+const CLAUDE_SECRET = 'CODETINDER_CLAUDE_CODE_OAUTH_TOKEN';
+const CODEX_SECRET = 'CODETINDER_CODEX_AUTH_JSON';
+const GROK_SECRET = 'CODETINDER_GROK_AUTH_JSON';
+const PAT_SECRET = 'CODETINDER_SECRETS_PAT';
+
+const setSecretLine = (name: string) => `gh secret set ${name} --repo ada/engine`;
+const deleteSecretLine = (name: string) => `gh secret delete ${name} --repo ada/engine`;
+const setAgentLine = (agent: string) =>
+  `gh variable set CODETINDER_AGENT --body ${agent} --repo ada/engine`;
+
+const ON_CODEX = { repoAgent: 'codex', repoSecrets: [CODEX_SECRET, PAT_SECRET] };
+const ON_CLAUDE = { repoAgent: 'claude', repoSecrets: [CLAUDE_SECRET] };
+
+describe('codetinder auth over an existing setup', () => {
+  it.effect('says what is there, and re-authenticates the current agent when asked', () =>
+    Effect.gen(function* () {
+      // Re-authenticate, subscription, keep the GitHub token, yes, a fresh login.
+      const outcome = yield* runAuth([], { ...ON_CODEX, typed: ['', '', '', 'y', ''] });
+      assert.include(
+        outcome.output,
+        `ada/engine already has CodeTinder: active agent Codex; Codex set up by subscription; secrets ${CODEX_SECRET}, ${PAT_SECRET}.`,
+      );
+      assert.include(outcome.output, 'Re-authenticate Codex');
+      assert.include(outcome.output, `Reuse the existing ${PAT_SECRET} secret on ada/engine?`);
+      assert.deepStrictEqual(outcome.ghWrites, [
+        setSecretLine(CODEX_SECRET),
+        setAgentLine('codex'),
+      ]);
+      assertNothingLeaked(outcome);
+    }),
+  );
+
+  it.effect('switches to another agent, removing the old secrets after the new setup is in', () =>
+    Effect.gen(function* () {
+      // Switch, the first of the others (Claude), its subscription, yes.
+      const outcome = yield* runAuth([], {
+        ...ON_CODEX,
+        typed: ['down', '', '', '', 'y'],
+        env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+      });
+      assert.notInclude(outcome.output, AGENT_PROVIDERS.codex.label);
+      assert.include(outcome.output, 'This removes these old CodeTinder secrets:');
+      assert.deepStrictEqual(outcome.ghWrites, [
+        setSecretLine(CLAUDE_SECRET),
+        setAgentLine('claude'),
+        deleteSecretLine(CODEX_SECRET),
+        deleteSecretLine(PAT_SECRET),
+      ]);
+      assert.include(outcome.output, `Removed old secret ${CODEX_SECRET}`);
+      assertNothingLeaked(outcome);
+    }),
+  );
+
+  it.effect('switches to the agent named by --agent once confirmed', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runAuth(['--agent', 'grok', '--mode', 'api-key'], {
+        ...ON_CLAUDE,
+        typed: ['', 'y'],
+        env: { CODETINDER_XAI_API_KEY: 'xai-key' },
+      });
+      assert.include(outcome.output, 'Claude is already set up on ada/engine.');
+      assert.include(outcome.output, 'Switch to Grok (removes old CodeTinder secrets)');
+      assert.deepStrictEqual(outcome.ghWrites, [
+        setSecretLine('CODETINDER_XAI_API_KEY'),
+        setAgentLine('grok'),
+        deleteSecretLine(CLAUDE_SECRET),
+      ]);
+    }),
+  );
+
+  it.effect(
+    're-authenticates the current agent instead of the one named, ignoring the other mode flag',
+    () =>
+      Effect.gen(function* () {
+        // Pick "Re-authenticate Claude instead", accept Claude's existing mode (subscription), yes.
+        const outcome = yield* runAuth(['--agent', 'codex', '--mode', 'api-key'], {
+          ...ON_CLAUDE,
+          typed: ['down', '', '', 'y'],
+          env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+        });
+        assert.include(outcome.output, 'Re-authenticate Claude instead');
+        assert.deepStrictEqual(outcome.ghWrites, [
+          setSecretLine(CLAUDE_SECRET),
+          setAgentLine('claude'),
+        ]);
+      }),
+  );
+
+  it.effect('defaults mode to API key when re-authenticating an API-key setup', () =>
+    Effect.gen(function* () {
+      // Re-authenticate Claude, accept default mode (API key), yes.
+      const outcome = yield* runAuth([], {
+        repoAgent: 'claude',
+        repoSecrets: ['CODETINDER_ANTHROPIC_API_KEY'],
+        typed: ['', '', 'y'],
+        env: { CODETINDER_ANTHROPIC_API_KEY: 'anthropic-key' },
+      });
+      assert.deepStrictEqual(outcome.ghWrites, [
+        setSecretLine('CODETINDER_ANTHROPIC_API_KEY'),
+        setAgentLine('claude'),
+      ]);
+    }),
+  );
+
+  it.effect('omits the removal note when switching from an agent with no managed secrets', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runAuth(['--agent', 'grok', '--mode', 'api-key'], {
+        repoAgent: 'claude',
+        repoSecrets: [],
+        typed: ['', 'y'],
+        env: { CODETINDER_XAI_API_KEY: 'xai-key' },
+      });
+      assert.include(outcome.output, 'Switch to Grok');
+      assert.notInclude(outcome.output, 'removes old CodeTinder secrets');
+    }),
+  );
+
+  it.effect('asks nothing about switching when --agent is the current one, and swaps modes', () =>
+    Effect.gen(function* () {
+      const toApiKey = yield* runAuth(['--agent', 'codex', '--mode', 'api-key'], {
+        ...ON_CODEX,
+        typed: ['y'],
+        env: { CODETINDER_OPENAI_API_KEY: 'openai-key' },
+      });
+      assert.include(toApiKey.output, 'Codex is already set up: re-authenticating it.');
+      assert.notInclude(toApiKey.output, 'What would you like to do?');
+      assert.deepStrictEqual(toApiKey.ghWrites, [
+        setSecretLine('CODETINDER_OPENAI_API_KEY'),
+        setAgentLine('codex'),
+        deleteSecretLine(CODEX_SECRET),
+        deleteSecretLine(PAT_SECRET),
+      ]);
+
+      const toSubscription = yield* runAuth([...CLAUDE_FLAGS, '--yes'], {
+        repoAgent: 'claude',
+        repoSecrets: ['CODETINDER_ANTHROPIC_API_KEY'],
+        env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+      });
+      assert.deepStrictEqual(toSubscription.ghWrites, [
+        setSecretLine(CLAUDE_SECRET),
+        setAgentLine('claude'),
+        deleteSecretLine('CODETINDER_ANTHROPIC_API_KEY'),
+      ]);
+    }),
+  );
+
+  it.effect('keeps the GitHub token between rotating subscriptions, asking for none', () =>
+    Effect.gen(function* () {
+      // Switch, keep the token, yes, a fresh login.
+      const outcome = yield* runAuth(['--agent', 'grok', '--mode', 'subscription'], {
+        ...ON_CODEX,
+        typed: ['', '', 'y', ''],
+      });
+      assert.include(outcome.output, `Keeping existing secret: ${PAT_SECRET}`);
+      assert.notInclude(outcome.output, 'Paste the GitHub token');
+      assert.deepStrictEqual(outcome.ghWrites, [
+        setSecretLine(GROK_SECRET),
+        setAgentLine('grok'),
+        deleteSecretLine(CODEX_SECRET),
+      ]);
+
+      const unattended = yield* runAuth(
+        ['--agent', 'grok', '--mode', 'subscription', '--session', 'fresh', '--yes'],
+        ON_CODEX,
+      );
+      assert.deepStrictEqual(unattended.ghWrites, outcome.ghWrites);
+    }),
+  );
+
+  it.effect('replaces the GitHub token when declined for reuse, or given in the environment', () =>
+    Effect.gen(function* () {
+      const replaced = [
+        setSecretLine(PAT_SECRET),
+        setSecretLine(GROK_SECRET),
+        setAgentLine('grok'),
+        deleteSecretLine(CODEX_SECRET),
+      ];
+      // Switch, don't keep the token, yes, a fresh login, the new token.
+      const declined = yield* runAuth(['--agent', 'grok', '--mode', 'subscription'], {
+        ...ON_CODEX,
+        typed: ['', 'n', 'y', '', PAT],
+      });
+      assert.deepStrictEqual(declined.ghWrites, replaced);
+      assertNothingLeaked(declined);
+
+      const given = yield* runAuth(
+        ['--agent', 'grok', '--mode', 'subscription', '--session', 'fresh', '--yes'],
+        { ...ON_CODEX, env: { [PAT_SECRET]: PAT } },
+      );
+      assert.deepStrictEqual(given.ghWrites, replaced);
+      assertNothingLeaked(given);
+    }),
+  );
+
+  it.effect("never lists or removes a secret that isn't one of CodeTinder's", () =>
+    Effect.gen(function* () {
+      const unmanagedSecretNames = [
+        'OPENAI_API_KEY',
+        'CLAUDE_CODE_OAUTH_TOKEN',
+        'CODETINDER_CUSTOM_TOKEN',
+      ];
+      const outcome = yield* runAuth(['--agent', 'grok', '--mode', 'api-key', '--yes'], {
+        repoAgent: 'codex',
+        repoSecrets: [...unmanagedSecretNames, CODEX_SECRET],
+        env: { CODETINDER_XAI_API_KEY: 'xai-key' },
+      });
+      assert.include(outcome.output, `Codex set up by subscription; secrets ${CODEX_SECRET}.`);
+      assert.notInclude(outcome.output, 'OPENAI_API_KEY');
+      assert.notInclude(outcome.output, 'CLAUDE_CODE_OAUTH_TOKEN');
+      assert.notInclude(outcome.output, 'CODETINDER_CUSTOM_TOKEN');
+      assert.deepStrictEqual(outcome.ghWrites, [
+        setSecretLine('CODETINDER_XAI_API_KEY'),
+        setAgentLine('grok'),
+        deleteSecretLine(CODEX_SECRET),
+      ]);
+    }),
+  );
+
+  it.effect('changes nothing when the new login fails partway through a switch', () =>
+    Effect.gen(function* () {
+      const flags = [...CODEX_FLAGS, '--session', 'fresh', '--yes'];
+      const world = { ...ON_CLAUDE, env: { [PAT_SECRET]: PAT } };
+      for (const failure of [{ isLoginFileWritten: false }, { failing: 'codex login' }]) {
+        const { exit, ran, ghWrites } = yield* runAuth(flags, { ...world, ...failure });
+        assert.strictEqual(exit._tag, 'Failure');
+        assert.isTrue(ran.some(({ line }) => line === 'codex login'));
+        assert.deepStrictEqual(ghWrites, []);
+      }
+    }),
+  );
+
+  it.effect('names the old secrets it could not remove, with the new setup already active', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runAuth([...CLAUDE_FLAGS, '--yes'], {
+        ...ON_CODEX,
+        failing: deleteSecretLine(CODEX_SECRET),
+        env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+      });
+      assert.strictEqual(outcome.exit._tag, 'Failure');
+      assert.include(
+        JSON.stringify(outcome.exit),
+        `The new claude setup is active, but \`gh\` couldn't remove these old secrets: ${CODEX_SECRET} (HTTP 403: not allowed).`,
+      );
+      // The refusal of one doesn't spare the next.
+      assert.deepStrictEqual(outcome.ghWrites, [
+        setSecretLine(CLAUDE_SECRET),
+        setAgentLine('claude'),
+        deleteSecretLine(CODEX_SECRET),
+        deleteSecretLine(PAT_SECRET),
+      ]);
+      assert.include(outcome.output, `Removed old secret ${PAT_SECRET}`);
+    }),
+  );
+
+  it.effect(
+    'skips cleanup with a notice when secrets cannot be listed, and keeps secret inventory when only variables fail',
+    () =>
+      Effect.gen(function* () {
+        const noSecrets = yield* runAuth(['--agent', 'grok', '--mode', 'api-key', '--yes'], {
+          ...ON_CODEX,
+          failing: 'gh secret list',
+          env: { CODETINDER_XAI_API_KEY: 'xai-key' },
+        });
+        assert.strictEqual(noSecrets.exit._tag, 'Success');
+        assert.include(noSecrets.output, "Couldn't read existing secrets on ada/engine");
+        assert.include(noSecrets.output, `already has the secret ${GROK_SECRET}, delete it`);
+        assert.deepStrictEqual(noSecrets.ghWrites, [
+          setSecretLine('CODETINDER_XAI_API_KEY'),
+          setAgentLine('grok'),
+        ]);
+
+        const noVariables = yield* runAuth(['--agent', 'grok', '--mode', 'api-key', '--yes'], {
+          ...ON_CODEX,
+          failing: 'gh variable list',
+          env: { CODETINDER_XAI_API_KEY: 'xai-key' },
+        });
+        assert.strictEqual(noVariables.exit._tag, 'Success');
+        assert.include(noVariables.output, "Couldn't read existing variables on ada/engine");
+        assert.include(noVariables.output, 'active agent unknown');
+        assert.deepStrictEqual(noVariables.ghWrites, [
+          setSecretLine('CODETINDER_XAI_API_KEY'),
+          setAgentLine('grok'),
+          deleteSecretLine(CODEX_SECRET),
+          deleteSecretLine(PAT_SECRET),
+        ]);
+
+        const dryRun = yield* runAuth([...CODEX_FLAGS, '--dry-run'], {
+          ...ON_CODEX,
+          failing: 'gh secret list',
+        });
+        assert.strictEqual(dryRun.exit._tag, 'Success');
+        assert.include(dryRun.output, `${PAT_SECRET}: a fine-grained token`);
+      }),
+  );
+
+  it.effect('lists the secrets to remove by hand on a dry run, asking nothing', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runAuth([...CLAUDE_FLAGS, '--dry-run'], { ...ON_CODEX, typed: [] });
+      assert.notInclude(outcome.output, 'What would you like to do?');
+      assert.include(outcome.output, '3. Delete these old CodeTinder secrets');
+      assert.include(outcome.output, deleteSecretLine(CODEX_SECRET));
+      assert.deepStrictEqual(outcome.ghWrites, []);
+    }),
+  );
+
+  it.effect('shows a chosen agent that has no secret yet', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runAuth([...CODEX_FLAGS, '--dry-run'], { repoAgent: 'codex' });
+      assert.include(
+        outcome.output,
+        'ada/engine already has CodeTinder: active agent Codex; no CODETINDER_* secrets found.',
+      );
+      assert.notInclude(outcome.output, 'This removes');
+    }),
+  );
+
+  it.effect('asks for the agent as usual when several have secrets and none is chosen', () =>
+    Effect.gen(function* () {
+      // Claude, its subscription, yes.
+      const outcome = yield* runAuth([], {
+        repoSecrets: [CODEX_SECRET, GROK_SECRET],
+        typed: ['', '', 'y'],
+        env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+      });
+      assert.include(outcome.output, 'CODETINDER_AGENT names no agent');
+      assert.notInclude(outcome.output, 'What would you like to do?');
+      assert.deepStrictEqual(outcome.ghWrites, [
+        setSecretLine(CLAUDE_SECRET),
+        setAgentLine('claude'),
+        deleteSecretLine(CODEX_SECRET),
+        deleteSecretLine(GROK_SECRET),
+      ]);
+    }),
+  );
+});
+
+describe('summarizeExistingSetup', () => {
+  it('offers the active agent, else the only one with a secret', () => {
+    const active = summarizeExistingSetup(
+      [CODEX_SECRET, CLAUDE_SECRET],
+      [{ name: 'CODETINDER_AGENT', value: 'claude' }],
+    );
+    assert.strictEqual(active.primaryAgent, 'claude');
+    const sole = summarizeExistingSetup(
+      ['CODETINDER_GEMINI_API_KEY', 'CODETINDER_AGY_AUTH_JSON'],
+      [{ name: 'CODETINDER_AGENT', value: 'unknown' }],
+    );
+    assert.strictEqual(sole.activeAgent, undefined);
+    assert.strictEqual(sole.primaryAgent, 'agy');
+    assert.deepStrictEqual(sole.configuredAgents[0]?.modes, ['subscription', 'api-key']);
+    assert.strictEqual(
+      summarizeExistingSetup([CODEX_SECRET, CLAUDE_SECRET], []).primaryAgent,
+      undefined,
+    );
+  });
+
+  it('counts only the secrets CodeTinder manages', () => {
+    const summary = summarizeExistingSetup(
+      ['CODETINDER_CUSTOM_TOKEN', 'OPENAI_API_KEY', PAT_SECRET],
+      [],
+    );
+    assert.deepStrictEqual(summary.managedSecretNames, [PAT_SECRET]);
+    assert.deepStrictEqual(summary.configuredAgents, []);
+    assert.isTrue(summary.hasRotatingPat);
+  });
 });
 
 describe('parseRemoteUrl', () => {

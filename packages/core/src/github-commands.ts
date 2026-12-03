@@ -2,10 +2,18 @@ import type { AgentName } from './project-config';
 
 export type AgentProviderSpec = {
   readonly id: AgentName;
+  /** The agent alone, where `label` would be too long. */
+  readonly shortName: string;
   readonly label: string;
   readonly isRotating: boolean;
+  /** The GitHub Actions secret that holds a subscription. */
   readonly secretName: string;
+  /** The variable the agent reads that secret from; none for a login restored as a file. */
+  readonly secretEnvName: string | undefined;
+  /** The GitHub Actions secret that holds an API key. */
   readonly apiKeySecretName: string;
+  /** The variable the agent reads the API key from. */
+  readonly apiKeyEnvName: string;
   readonly acpxAgent: string;
   readonly localAuthRelativePath: string | undefined;
   readonly loginHint: string;
@@ -15,40 +23,53 @@ export type AgentProviderSpec = {
 export const AGENT_PROVIDERS = {
   claude: {
     id: 'claude',
+    shortName: 'Claude',
     label: 'Claude (Pro / Max subscription or Anthropic API key)',
     isRotating: false,
-    secretName: 'CLAUDE_CODE_OAUTH_TOKEN',
-    apiKeySecretName: 'ANTHROPIC_API_KEY',
+    secretName: 'CODETINDER_CLAUDE_CODE_OAUTH_TOKEN',
+    secretEnvName: 'CLAUDE_CODE_OAUTH_TOKEN',
+    apiKeySecretName: 'CODETINDER_ANTHROPIC_API_KEY',
+    apiKeyEnvName: 'ANTHROPIC_API_KEY',
     acpxAgent: 'claude',
     localAuthRelativePath: undefined,
-    loginHint: 'Run `claude setup-token` to mint a static CLAUDE_CODE_OAUTH_TOKEN.',
+    loginHint:
+      'Run `claude setup-token` to mint a static token for CODETINDER_CLAUDE_CODE_OAUTH_TOKEN.',
   },
   codex: {
     id: 'codex',
+    shortName: 'Codex',
     label: 'Codex (ChatGPT subscription or OpenAI API key)',
     isRotating: true,
-    secretName: 'CODEX_AUTH_JSON',
-    apiKeySecretName: 'OPENAI_API_KEY',
+    secretName: 'CODETINDER_CODEX_AUTH_JSON',
+    secretEnvName: undefined,
+    apiKeySecretName: 'CODETINDER_OPENAI_API_KEY',
+    apiKeyEnvName: 'OPENAI_API_KEY',
     acpxAgent: 'codex',
     localAuthRelativePath: '.codex/auth.json',
     loginHint: 'Run `codex login` in an isolated CODEX_HOME so GitHub CI has its own session.',
   },
   grok: {
     id: 'grok',
+    shortName: 'Grok',
     label: 'Grok (xAI subscription or xAI API key)',
     isRotating: true,
-    secretName: 'GROK_AUTH_JSON',
-    apiKeySecretName: 'XAI_API_KEY',
+    secretName: 'CODETINDER_GROK_AUTH_JSON',
+    secretEnvName: undefined,
+    apiKeySecretName: 'CODETINDER_XAI_API_KEY',
+    apiKeyEnvName: 'XAI_API_KEY',
     acpxAgent: 'grok-build',
     localAuthRelativePath: '.grok/auth.json',
     loginHint: 'Run `grok login` in an isolated HOME so GitHub CI has its own session.',
   },
   agy: {
     id: 'agy',
+    shortName: 'Antigravity',
     label: 'Antigravity (Google subscription or Gemini API key)',
     isRotating: true,
-    secretName: 'AGY_AUTH_JSON',
-    apiKeySecretName: 'GEMINI_API_KEY',
+    secretName: 'CODETINDER_AGY_AUTH_JSON',
+    secretEnvName: undefined,
+    apiKeySecretName: 'CODETINDER_GEMINI_API_KEY',
+    apiKeyEnvName: 'GEMINI_API_KEY',
     acpxAgent: 'agy acp',
     localAuthRelativePath: '.gemini/antigravity-cli/antigravity-oauth-token',
     loginHint:
@@ -58,6 +79,15 @@ export const AGENT_PROVIDERS = {
 
 export const ROTATING_SECRETS_PAT_NAME = 'CODETINDER_SECRETS_PAT';
 export const AGENT_VARIABLE_NAME = 'CODETINDER_AGENT';
+
+/** Every secret CodeTinder stores in a repository: the only ones it ever lists or deletes. */
+export const MANAGED_SECRET_NAMES: readonly string[] = [
+  ...Object.values(AGENT_PROVIDERS).flatMap(({ secretName, apiKeySecretName }) => [
+    secretName,
+    apiKeySecretName,
+  ]),
+  ROTATING_SECRETS_PAT_NAME,
+];
 
 export type GitHubCommentCommand = { readonly _tag: 'Round' };
 

@@ -5,7 +5,7 @@ import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as Path from 'effect/Path';
 import * as Schema from 'effect/Schema';
-import { AcpxAgentDriver, AgentDriver, type AgentMode, agentArgs } from './agent';
+import { AcpxAgentDriver, AGENT_LAUNCHES, AgentDriver, type AgentMode, agentArgs } from './agent';
 import { JOB_SECRETS, testLayer } from './test-support';
 
 const hostPath = process.env.PATH ?? '';
@@ -123,7 +123,8 @@ const leakedSecrets = (run: typeof RunSchema.Type): string[] => {
 
 describe('AcpxAgentDriver', () => {
   for (const agent of AGENT_NAMES) {
-    const { secretName, apiKeySecretName, localAuthRelativePath } = AGENT_PROVIDERS[agent];
+    const { secretName, secretEnvName, apiKeySecretName, apiKeyEnvName, localAuthRelativePath } =
+      AGENT_PROVIDERS[agent];
 
     it.live(`gives ${agent} its subscription and nothing else of the job's`, () =>
       withDriver({}, ({ ask, lastRun }) =>
@@ -131,10 +132,7 @@ describe('AcpxAgentDriver', () => {
           assert.strictEqual(yield* ask(agent), 'the answer');
           const run = yield* lastRun;
           const extraNames = Object.keys(run.env).filter(name => !ALLOWED_NAMES.has(name));
-          assert.deepStrictEqual(
-            extraNames,
-            localAuthRelativePath === undefined ? [secretName] : [],
-          );
+          assert.deepStrictEqual(extraNames, secretEnvName === undefined ? [] : [secretEnvName]);
           assert.deepStrictEqual(
             leakedSecrets({ ...run, homeFiles: {} }),
             localAuthRelativePath === undefined ? [secretName] : [],
@@ -155,7 +153,10 @@ describe('AcpxAgentDriver', () => {
           const run = yield* lastRun;
           const key = JOB_SECRETS[apiKeySecretName as keyof typeof JOB_SECRETS];
           const extras = Object.entries(run.env).filter(([name]) => !ALLOWED_NAMES.has(name));
-          assert.include(Object.fromEntries(extras), { [apiKeySecretName]: key });
+          assert.deepStrictEqual(
+            extras.map(([name]) => name).sort(),
+            [apiKeyEnvName, ...AGENT_LAUNCHES[agent].apiKeyAliases].sort(),
+          );
           // Under another name, it is still the one credential.
           assert.deepStrictEqual([...new Set(extras.map(([, value]) => value))], [key]);
           assert.deepStrictEqual(leakedSecrets(run), [apiKeySecretName]);
@@ -175,7 +176,7 @@ describe('AcpxAgentDriver', () => {
           assert.isUndefined(run.homeFiles['.gemini/antigravity-cli/settings.json']);
         }),
       );
-      yield* withDriver({ secrets: without('AGY_AUTH_JSON') }, ({ ask, lastRun }) =>
+      yield* withDriver({ secrets: without('CODETINDER_AGY_AUTH_JSON') }, ({ ask, lastRun }) =>
         Effect.gen(function* () {
           yield* ask('agy');
           const run = yield* lastRun;
@@ -324,8 +325,33 @@ describe('AcpxAgentDriver', () => {
       ({ ask }) =>
         Effect.gen(function* () {
           const { message } = Object(yield* ask('claude').pipe(Effect.flip));
-          assert.include(message, 'CLAUDE_CODE_OAUTH_TOKEN');
+          assert.include(message, 'repository secret CODETINDER_CLAUDE_CODE_OAUTH_TOKEN');
           assert.notInclude(message, 'superseded');
+        }),
+    ),
+  );
+
+  it.live('reads no credential from an unprefixed variable', () =>
+    withDriver(
+      { secrets: { CLAUDE_CODE_OAUTH_TOKEN: 'unprefixed', ANTHROPIC_API_KEY: 'unprefixed' } },
+      ({ ask }) =>
+        Effect.gen(function* () {
+          const error = yield* ask('claude').pipe(Effect.flip);
+          assert.include(error, { reason: 'MissingCredential' });
+        }),
+    ),
+  );
+
+  it.live('names the CodeTinder secret of a refused API key', () =>
+    withDriver(
+      {
+        secrets: without('CODETINDER_CODEX_AUTH_JSON'),
+        script: `process.stderr.write('[acpx] error: RUNTIME 401 Unauthorized\\n'); process.exit(1);`,
+      },
+      ({ ask }) =>
+        Effect.gen(function* () {
+          const { message } = Object(yield* ask('codex').pipe(Effect.flip));
+          assert.include(message, 'repository secret CODETINDER_OPENAI_API_KEY');
         }),
     ),
   );
@@ -360,7 +386,10 @@ describe('AcpxAgentDriver', () => {
       Effect.gen(function* () {
         const error = yield* ask('claude').pipe(Effect.flip);
         assert.include(error, { reason: 'MissingCredential' });
-        assert.include(Object(error).message, 'CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY');
+        assert.include(
+          Object(error).message,
+          'CODETINDER_CLAUDE_CODE_OAUTH_TOKEN or CODETINDER_ANTHROPIC_API_KEY',
+        );
       }),
     ),
   );

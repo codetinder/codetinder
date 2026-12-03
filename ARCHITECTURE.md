@@ -62,14 +62,17 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
     return the already-created delivery.
 - **Runner isolation (`apps/cli`, `@codetinder/cli` / `codetinder`)**:
   - `npx codetinder auth` configures a repository's GitHub Actions secrets and `CODETINDER_AGENT`
-    variable through `gh` only after displaying the full plan and receiving confirmation. Agent
-    secrets never touch `codetinder.dev`. Rotating subscription agents (`codex`, `grok`, `agy`)
+    variable through `gh` only after displaying the full plan and receiving confirmation. Every
+    secret is `CODETINDER_`-prefixed; the CLI maps it to the variable the agent reads. Run again, it
+    reads the names already there, offers to re-authenticate or switch, and after the new credential
+    and variable are written removes the secrets of `MANAGED_SECRET_NAMES` the new setup doesn't
+    use. Agent secrets never touch `codetinder.dev`. Rotating subscription agents (`codex`, `grok`, `agy`)
     guide a separate CI session so desktop and CI never race on a single-use refresh token, and
     persist rotated tokens only in a final workflow step isolated from agent/test steps. Antigravity
     runs with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and `AGY_CLI_DISABLE_AUTO_UPDATE=true` (storing
-    subscription OAuth JSON in `AGY_AUTH_JSON` at `.gemini/antigravity-cli/antigravity-oauth-token`,
+    subscription OAuth JSON in `CODETINDER_AGY_AUTH_JSON` at `.gemini/antigravity-cli/antigravity-oauth-token`,
     or writing `{"modelProvider":"gemini"}` to `.gemini/antigravity-cli/settings.json` for
-    `GEMINI_API_KEY`), and the generated workflow installs `agy` in its own secret-free step when
+    `CODETINDER_GEMINI_API_KEY`), and the generated workflow installs `agy` in its own secret-free step when
     `CODETINDER_AGENT == 'agy'`.
   - `generate` and `learn` run the coding agent via pinned `acpx` in a stripped temporary copy of
     the checkout (no `.git`, no `.claude`/`.codex`/`.gemini`/`.grok`/`.agents`/`.mcp.json`/`.npmrc`/

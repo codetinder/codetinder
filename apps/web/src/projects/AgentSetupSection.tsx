@@ -43,10 +43,11 @@ const AgentSetupRows = ({ repo }: { readonly repo: RepoSummary }) => (
         </Collapsible.Trigger>
         <Collapsible.Panel className={panelClass}>
           <p className="pb-2 pl-7 text-[0.95rem] leading-normal text-pretty text-ink-soft">
-            Claude subscriptions (<code className={codeClass}>CLAUDE_CODE_OAUTH_TOKEN</code>) and
-            API keys store one static secret. Codex, Grok, and Antigravity subscriptions store
-            rotating auth JSON with a single-repo <code className={codeClass}>Secrets: write</code>{' '}
-            PAT.
+            Claude subscriptions (
+            <code className={codeClass}>CODETINDER_CLAUDE_CODE_OAUTH_TOKEN</code>) and API keys
+            store one static secret. Codex, Grok, and Antigravity subscriptions store rotating auth
+            JSON with a single-repo <code className={codeClass}>Secrets: write</code> PAT. Every
+            secret CodeTinder stores starts with <code className={codeClass}>CODETINDER_</code>.
           </p>
         </Collapsible.Panel>
       </Collapsible.Root>

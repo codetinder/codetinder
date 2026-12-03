@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_PROVIDERS, parseGitHubCommentCommand } from './github-commands';
+import {
+  AGENT_PROVIDERS,
+  MANAGED_SECRET_NAMES,
+  parseGitHubCommentCommand,
+} from './github-commands';
 
 describe('parseGitHubCommentCommand', () => {
   it.each([
@@ -30,9 +34,16 @@ describe('AGENT_PROVIDERS', () => {
     expect(AGENT_PROVIDERS.codex.isRotating).toBe(true);
     expect(AGENT_PROVIDERS.grok.isRotating).toBe(true);
     expect(AGENT_PROVIDERS.agy.isRotating).toBe(true);
-    expect(AGENT_PROVIDERS.agy.secretName).toBe('AGY_AUTH_JSON');
+    expect(AGENT_PROVIDERS.agy.secretName).toBe('CODETINDER_AGY_AUTH_JSON');
     expect(AGENT_PROVIDERS.agy.localAuthRelativePath).toBe(
       '.gemini/antigravity-cli/antigravity-oauth-token',
     );
+  });
+});
+
+describe('MANAGED_SECRET_NAMES', () => {
+  it('holds nine secrets, every one prefixed with CODETINDER_', () => {
+    expect(MANAGED_SECRET_NAMES).toHaveLength(9);
+    expect(MANAGED_SECRET_NAMES.filter(name => !name.startsWith('CODETINDER_'))).toEqual([]);
   });
 });

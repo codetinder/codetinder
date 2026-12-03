@@ -17,15 +17,23 @@ give the repository your agent's credential:
 npx codetinder auth
 ```
 
-It shows every secret, variable and `gh` command it will use and asks before it runs one. It needs
-the [GitHub CLI](https://cli.github.com), signed in; without it, it prints how to do the same by hand.
+It shows every secret, variable and `gh` command that changes the repository and asks before it runs
+one. It needs the [GitHub CLI](https://cli.github.com), signed in; without it, it prints how to do the
+same by hand.
 
 | Agent | Subscription | API key |
 | --- | --- | --- |
-| `claude` | `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token` | `ANTHROPIC_API_KEY` |
-| `codex` | `CODEX_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `OPENAI_API_KEY` |
-| `grok` | `GROK_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `XAI_API_KEY` |
-| `agy` | `AGY_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `GEMINI_API_KEY` |
+| `claude` | `CODETINDER_CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token` | `CODETINDER_ANTHROPIC_API_KEY` |
+| `codex` | `CODETINDER_CODEX_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `CODETINDER_OPENAI_API_KEY` |
+| `grok` | `CODETINDER_GROK_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `CODETINDER_XAI_API_KEY` |
+| `agy` | `CODETINDER_AGY_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `CODETINDER_GEMINI_API_KEY` |
+
+`auth` takes a token or key from the environment variable of its secret's name, else asks for it.
+
+Run it again to switch agent or sign in anew. It says what the repository already has, asks which you
+want, and can keep the `CODETINDER_SECRETS_PAT` that is there. Once the new credential and the
+`CODETINDER_AGENT` variable are set, it removes the CodeTinder secrets the new setup has no use for.
+It lists and removes only the secrets named above, never another.
 
 Codex, Grok and Antigravity renew a subscription's login by trading its refresh token for a new one,
 so GitHub Actions needs a login that nothing else uses. `auth` makes one for it, in a temporary home
@@ -34,10 +42,11 @@ a file rather than your OS keychain). The workflow stores each renewed login wit
 `CODETINDER_SECRETS_PAT`, a fine-grained GitHub token for that one repository with
 "Secrets: Read and write" and nothing else.
 
-`auth` also runs in a script:
+`auth` also runs in a script (`--yes` keeps an existing `CODETINDER_SECRETS_PAT` unless set in the
+environment, and deletes stale managed secrets after writing the new ones):
 
 ```sh
-CLAUDE_CODE_OAUTH_TOKEN=… npx codetinder auth --repo owner/repo --agent claude --mode subscription --yes
+CODETINDER_CLAUDE_CODE_OAUTH_TOKEN=… npx codetinder auth --repo owner/repo --agent claude --mode subscription --yes
 npx codetinder auth --agent codex --mode subscription --dry-run   # what it would set, and how by hand
 ```
 

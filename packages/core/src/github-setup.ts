@@ -5,7 +5,7 @@ import { PROJECT_CONFIG_PATH, type ProjectConfig, ProjectConfigSchema } from './
 import type { RepoFile, SetupFile, SetupPlan, Toolchain } from './setup';
 
 export const CODETINDER_WORKFLOW_PATH = '.github/workflows/codetinder.yml';
-export const CODETINDER_CLI_VERSION = '0.1.1';
+export const CODETINDER_CLI_VERSION = '0.1.2';
 export const SETUP_PR_BRANCH = 'codetinder/setup';
 export const SETUP_PR_TITLE = 'Add CodeTinder 💘';
 export const REMOVAL_PR_BRANCH = 'codetinder/remove';
@@ -109,14 +109,14 @@ jobs:
           CODETINDER_URL: https://codetinder.dev
           CODETINDER_AGENT: \${{ vars.CODETINDER_AGENT }}
           CODETINDER_ROTATED_AUTH_OUT: \${{ runner.temp }}/codetinder-rotated-auth.json
-          CLAUDE_CODE_OAUTH_TOKEN: \${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
-          XAI_API_KEY: \${{ secrets.XAI_API_KEY }}
-          GEMINI_API_KEY: \${{ secrets.GEMINI_API_KEY }}
-          CODEX_AUTH_JSON: \${{ secrets.CODEX_AUTH_JSON }}
-          GROK_AUTH_JSON: \${{ secrets.GROK_AUTH_JSON }}
-          AGY_AUTH_JSON: \${{ secrets.AGY_AUTH_JSON }}
+          CODETINDER_CLAUDE_CODE_OAUTH_TOKEN: \${{ secrets.CODETINDER_CLAUDE_CODE_OAUTH_TOKEN }}
+          CODETINDER_ANTHROPIC_API_KEY: \${{ secrets.CODETINDER_ANTHROPIC_API_KEY }}
+          CODETINDER_OPENAI_API_KEY: \${{ secrets.CODETINDER_OPENAI_API_KEY }}
+          CODETINDER_XAI_API_KEY: \${{ secrets.CODETINDER_XAI_API_KEY }}
+          CODETINDER_GEMINI_API_KEY: \${{ secrets.CODETINDER_GEMINI_API_KEY }}
+          CODETINDER_CODEX_AUTH_JSON: \${{ secrets.CODETINDER_CODEX_AUTH_JSON }}
+          CODETINDER_GROK_AUTH_JSON: \${{ secrets.CODETINDER_GROK_AUTH_JSON }}
+          CODETINDER_AGY_AUTH_JSON: \${{ secrets.CODETINDER_AGY_AUTH_JSON }}
         run: |
           CLI="\${{ runner.temp }}/codetinder-cli/node_modules/.bin/codetinder"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$MODE" = "learn" ]; then
@@ -138,9 +138,9 @@ jobs:
             exit 0
           fi
           case "$CODETINDER_AGENT" in
-            codex) SECRET_NAME="CODEX_AUTH_JSON" ;;
-            grok) SECRET_NAME="GROK_AUTH_JSON" ;;
-            agy) SECRET_NAME="AGY_AUTH_JSON" ;;
+            codex) SECRET_NAME="CODETINDER_CODEX_AUTH_JSON" ;;
+            grok) SECRET_NAME="CODETINDER_GROK_AUTH_JSON" ;;
+            agy) SECRET_NAME="CODETINDER_AGY_AUTH_JSON" ;;
             *) exit 0 ;;
           esac
           gh secret set "$SECRET_NAME" --repo "\${{ github.repository }}" < "$ROTATED_AUTH_FILE"
