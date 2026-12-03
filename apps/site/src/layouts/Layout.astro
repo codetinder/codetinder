@@ -1,0 +1,51 @@
+---
+// Every page's head, from the shared marketing layout: the head, PostHog and its consent banner.
+// Visits are counted by the site's own PostHog project; what is sent and what never is lives in
+// `src/analytics.ts`.
+import MarketingLayout from '@internal/marketing/Layout.astro';
+import '../styles/global.css';
+
+type Props = {
+  readonly title: string;
+  readonly description: string;
+  readonly structuredData?: Record<string, unknown>;
+};
+
+// The public key of the site's own PostHog project (codetinder.dev); safe to commit.
+const POSTHOG_API_KEY = 'phc_yxG5MFtmK3Mptsk2ExoaNVypKWxHqqCcVGghBa9hQfHh';
+
+const { title, description, structuredData } = Astro.props;
+---
+
+<MarketingLayout
+  title={title}
+  description={description}
+  ogSiteName="CodeTinder"
+  ogImage={{
+    path: '/og-image.jpg',
+    alt: 'CodeTinder: swipe for the love of code',
+    width: 1200,
+    height: 630,
+  }}
+  themeColor="#fdcbe0"
+  htmlLang="en"
+  fontHref={null}
+  icons={[{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }]}
+  structuredData={structuredData}
+  posthogApiKey={POSTHOG_API_KEY}
+  privacyPolicyHref="/privacy"
+>
+  <link slot="head" rel="sitemap" href="/sitemap-index.xml" />
+  <slot />
+
+  {/* Bundled, not is:inline, so it can import the analytics. One listener for every link that signs in. */}
+  <script>
+    import { trackSignInCtaClick } from '../analytics';
+
+    document.addEventListener('click', event => {
+      if (!(event.target instanceof Element)) return;
+      const link = event.target.closest<HTMLAnchorElement>('a[data-sign-in-cta]');
+      if (link !== null) trackSignInCtaClick(link.dataset.signInCta);
+    });
+  </script>
+</MarketingLayout>

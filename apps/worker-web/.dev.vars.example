@@ -1,0 +1,9 @@
+# Copy to .dev.vars for `pnpm -F @codetinder/worker-web dev`. With these placeholders the pages and the
+# signed-out API work; signing in needs a GitHub App of your own whose callback URL is
+# http://localhost:8791/auth/github/callback.
+CODETINDER_URL=http://localhost:8791
+GITHUB_APP_ID=1
+GITHUB_APP_CLIENT_ID=placeholder
+GITHUB_APP_CLIENT_SECRET=placeholder
+GITHUB_APP_PRIVATE_KEY=placeholder
+SESSION_SECRET=local-development-only-not-a-secret

@@ -1,0 +1,50 @@
+{
+  "name": "@codetinder/cli",
+  "version": "0.1.0",
+  "license": "MIT",
+  "homepage": "https://codetinder.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codetinder/codetinder.git",
+    "directory": "apps/cli"
+  },
+  "type": "module",
+  "description": "The codetinder CLI: set a GitHub repository up for CodeTinder, then make rounds of cards and learn your coding taste from the swipes in GitHub Actions. codetinder.dev",
+  "engines": {
+    "node": ">=26"
+  },
+  "bin": {
+    "codetinder": "./dist/bin.js"
+  },
+  "exports": {
+    "./bin": "./dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "THIRD_PARTY_LICENSES"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "prepack": "pnpm build",
+    "cli": "pnpm build && node dist/bin.js",
+    "test": "vitest run",
+    "check:effect": "effect-tsgo diagnostics --project tsconfig.src.json --format text"
+  },
+  "devDependencies": {
+    "@codetinder/api": "workspace:*",
+    "@codetinder/core": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "tsdown": "catalog:",
+    "vitest": "catalog:"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      "./bin": "./dist/bin.js"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/core" },
+    { "path": "./packages/api" },
+    { "path": "./packages/github" },
+    { "path": "./packages/gitlab" },
+    { "path": "./packages/flow-steps" },
+    { "path": "./packages/flows" },
+    { "path": "./packages/learn-bench" },
+    { "path": "./packages/ui" },
+    { "path": "./apps/server" },
+    { "path": "./apps/web" },
+    { "path": "./apps/site" },
+    { "path": "./apps/worker-web" },
+    { "path": "./apps/cli" },
+    { "path": "./internal/cf-deploy" },
+    { "path": "./internal/cookie-consent" },
+    { "path": "./internal/effect-api" },
+    { "path": "./internal/effect-worker" },
+    { "path": "./internal/marketing" }
+  ]
+}

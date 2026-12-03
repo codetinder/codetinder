@@ -1,0 +1,62 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "codetinder-web",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "account_id": "ef1db00eff7bafcb12e7acb5754d1377",
+  "dev": { "port": 8791, "inspector_port": 9241 },
+  // dist/ is the marketing site (@codetinder/site), the swiping app (@codetinder/web: its shell in
+  // _app/, its built files in assets/) and _headers, put together by scripts/assemble-assets.ts. The
+  // paths below run the Worker: the API, the sign-in, and the app's pages, which it answers with the
+  // shell. Every other path is a file of the site or the site's 404 page with status 404.
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*", "/auth/*", "/projects", "/projects/*", "/rounds/*"]
+  },
+  "vars": {
+    "GITHUB_APP_SLUG": "codetinder",
+    // Our own origin: what a workflow run's OIDC token must name as its audience, and the only one a
+    // session may write from.
+    "CODETINDER_URL": "https://codetinder.dev",
+    // What one repository may claim and store in a UTC day, and what every round together may take of
+    // D1's 10 GB (src/services/round-store/rounds.ts).
+    "DAILY_ROUND_LIMIT": "5000",
+    "DAILY_REPO_BYTES": "262144000",
+    "MAX_TOTAL_ROUND_BYTES": "8589934592"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "codetinder",
+      // Pinned to the EU jurisdiction: it holds personal data, and a jurisdiction can only be set when a database is created.
+      "database_id": "aaa8a2d6-b97e-4507-95a1-f20d5aaf7aa9",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Requests to /api and /auth per client IP (src/http/request-policy.ts), counted in each Cloudflare
+  // location on its own. The namespace id is unique across the account: two bindings sharing one
+  // share their counters.
+  "ratelimits": [
+    {
+      "name": "API_LIMIT",
+      "namespace_id": "2001",
+      "simple": { "limit": 240, "period": 60 }
+    }
+  ],
+  // Daily prune of expired GitHub sign-in sessions so expired tokens never linger past 30 days.
+  "triggers": {
+    "crons": ["0 3 * * *"]
+  },
+  // The domains are not declared here: a route would make `wrangler dev` answer every local request
+  // as that host. The `deploy` script (package.json) passes them (`--domains`).
+  "workers_dev": false,
+  "preview_urls": false,
+  // Workers Logs keep the Worker's own console and error logs. The per-request invocation logs are
+  // off: each records the request's URL, which for the sign-in's callback carries a code, and "details
+  // such as the Request, Response and related metadata", which the docs do not list, and no IP address
+  // is to be kept.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }
+}

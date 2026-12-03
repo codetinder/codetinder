@@ -1,2 +1,106 @@
-# codetinder
-Review a sample of your agent's code, not every line: swipe on small changes and your agents learn your taste.
+# CodeTinder
+
+**Review a sample of your agent's code, not every line.** [codetinder.dev](https://codetinder.dev)
+
+Agents write thousands of lines of code easily; reviewing them is the bottleneck, and has been
+since AI arrived. CodeTinder closes that gap by sampling. On each pull request it picks one
+function and shows you a handful of cards, each that function with one small change; you swipe
+like or dislike. Your swipes become a versioned **coding-principles doc** in the repo that agents
+read, and an agent rewrites the pull request in that style as a proposal you review. You judge a
+sample instead of reading every line, and each round adds to the evidence that the agent writes
+code the way you would.
+
+CodeTinder won **Best Supervised Agent** and **Most Creative** at the
+[GitLab Transcend hackathon](https://gitlab-transcend.devpost.com/), "Life After Code".
+
+## Open beta for GitHub
+
+CodeTinder runs as a GitHub Actions workflow using your own coding agent (Claude, Codex, Grok, or
+Antigravity through `acpx`) and your own GitHub Secrets — agent credentials never touch
+`codetinder.dev`.
+
+1. **Sign in at [codetinder.dev](https://codetinder.dev)** with GitHub and install the CodeTinder
+   GitHub App on the repositories you want to swipe on.
+2. **Open the setup pull request** from `/projects`: CodeTinder proposes
+   `.github/workflows/codetinder.yml`, `.codetinder/config.json`, `.codetinder/principles.md`, and
+   a short pointer section in your agent guide (`AGENTS.md` / `CLAUDE.md`).
+3. **Add your agent credential to GitHub Secrets**:
+
+   ```sh
+   npx codetinder auth
+   ```
+
+   `codetinder auth` prints the exact repository, secret names, and `gh secret set` commands and
+   asks for confirmation before writing anything.
+4. **Open a pull request** (or comment `/codetinder round` on any pull request, including drafts).
+   CodeTinder comments with a link and QR code to your round. Swipe through the cards and press
+   **Done** to update `.codetinder/principles.md` and propose the rewrite.
+
+## How it works
+
+On each pull request:
+
+1. **Pick.** Your agent picks one changed function worth judging and writes 4 to 8 cards: the
+   function with one change each (extract a function, swap a loop for a pipeline, a guard clause
+   for a nested `if`), each testing one principle. Every card must pass the project's own test
+   command (and, in TypeScript, its typecheck) before it is shown; a card that fails is dropped.
+2. **Invite.** `codetinder[bot]` posts a comment on the pull request with a link and QR code.
+3. **Swipe** each card, shown as a diff: like or dislike. Teammates with push access swipe the same
+   round; anyone who can read the repository can browse the cards read-only.
+4. **Learn.** **Done** starts the `learn` workflow on GitHub Actions: it infers the preferences
+   behind the frozen swipes and updates `.codetinder/principles.md`, adding, narrowing,
+   strengthening, weakening or dropping principles.
+5. **Rewrite.** Your agent rewrites the pull request's changed code to the learned principles. The
+   rewrite must pass the project's test command too, then lands as a proposal pull request (or a
+   commit on the branch if configured).
+
+Tests are the gate, not a proof: a card or rewrite is only as safe as the project's test command
+is thorough. Taste is function-level only, no architecture or folder structure yet.
+
+## Privacy and analytics
+
+`codetinder.dev` stores your encrypted GitHub sign-in tokens in a Cloudflare D1 database in the EU
+for up to 30 days (with only your GitHub user ID and username), alongside your repositories' rounds
+and swipes. Agent secrets live only in your own GitHub Actions secrets. The marketing site counts
+visits with PostHog (EU cloud, cookieless until consent, session replay off); the swiping app runs
+no third-party analytics.
+
+## What is in this repository
+
+| Path | What | State |
+| --- | --- | --- |
+| [`apps/site`](apps/site/) | the Astro marketing site and interactive swipe demo | live |
+| [`apps/web`](apps/web/) | the swiping app and repository dashboard (React SPA) | live |
+| [`apps/worker-web`](apps/worker-web/) | the Cloudflare Worker serving the site, app, GitHub sign-in, and round API over D1 | live |
+| [`apps/cli`](apps/cli/), [`packages/codetinder`](packages/codetinder/) | `@codetinder/cli` and `codetinder`: `auth`, `generate`, and `learn` commands | live |
+| [`packages/github`](packages/github/) | GitHub App JWT, OAuth PKCE, OIDC JWT verification, REST/GraphQL client, QR PNG encoder | live |
+| [`packages/api`](packages/api/) | the Effect `HttpApi` contracts (`@codetinder/api/github` live; legacy round API parked) | live and parked |
+| [`packages/core`](packages/core/), [`packages/ui`](packages/ui/) | the pure TypeScript domain and shared design system | live |
+| [`apps/server`](apps/server/), [`packages/gitlab`](packages/gitlab/), [`packages/flow-steps`](packages/flow-steps/), [`packages/flows`](packages/flows/), [`packages/learn-bench`](packages/learn-bench/) | the parked GitLab Duo hackathon version and learn benchmark | parked |
+
+**Parked** code is kept, built and tested by CI, but not deployed. [ARCHITECTURE.md](ARCHITECTURE.md)
+describes the live GitHub beta architecture and, below it, the parked hackathon design.
+
+## Run it locally
+
+Needs Node 26 and pnpm.
+
+```sh
+pnpm install
+cp projects/codetinder/apps/worker-web/.dev.vars.example projects/codetinder/apps/worker-web/.dev.vars
+pnpm -F @codetinder/worker-web build
+pnpm -F @codetinder/worker-web dev        # :8791: site, app, and API over local D1
+pnpm check && pnpm typecheck && pnpm test
+```
+
+`CODETINDER_WORKER_PORT` changes the Worker's port. The marketing site alone runs on port 5174
+(`pnpm -F @codetinder/site dev`), and the swiping app alone runs on port 5173
+(`pnpm -F @codetinder/web dev`).
+
+This repository is cut from a private monorepo, and every commit on `main` is deployed to
+codetinder.dev by [`cd.yml`](.github/workflows/cd.yml). Issues are welcome. Please open one before
+a pull request, since a change has to be applied upstream.
+
+## License
+
+[MIT](LICENSE)

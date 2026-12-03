@@ -1,0 +1,23 @@
+/* The site's stylesheet: Tailwind and the shared design world. Components style themselves with utilities. */
+@import "tailwindcss";
+@import "@codetinder/ui/theme.css";
+/* Tailwind skips node_modules, so the shared packages' classes are found by path: the design
+   world's components, and the marketing shell's body classes. */
+@source "../../../../packages/ui/src";
+@source "../../../../../../packages/marketing/src";
+
+/* The marketing shell's body classes, in the design world's colours. */
+@theme inline {
+  --color-background: var(--blush);
+  --color-foreground: var(--wine);
+}
+
+/* What the shared cookie banner reads (@internal/cookie-consent): a white card on the pink page,
+   its text in Ink like the site's other cards, its quiet text and hairlines in Ink Soft and Petal.
+   Its background is --card, the design world's white. */
+:root {
+  --foreground: var(--ink);
+  --muted-foreground: var(--ink-soft);
+  --border: var(--petal);
+  --accent: var(--lipstick);
+}

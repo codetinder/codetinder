@@ -1,0 +1,233 @@
+import * as Effect from 'effect/Effect';
+import * as HttpClientRequest from 'effect/http/HttpClientRequest';
+import * as Option from 'effect/Option';
+import * as Schema from 'effect/Schema';
+import { type GitHubApi, type GitHubError, missingAsNone, type RepoAccess, repoPath } from '../api';
+
+const PullRequestSchema = Schema.Struct({
+  number: Schema.Int,
+  html_url: Schema.String,
+  state: Schema.Literals(['open', 'closed']),
+  draft: Schema.optionalKey(Schema.Boolean),
+  head: Schema.Struct({
+    sha: Schema.String,
+    ref: Schema.String,
+    // Null when the fork it came from is gone.
+    repo: Schema.NullOr(Schema.Struct({ id: Schema.Int })),
+  }),
+  base: Schema.Struct({ ref: Schema.String, repo: Schema.Struct({ id: Schema.Int }) }),
+});
+
+export type PullRequest = {
+  readonly number: number;
+  readonly url: string;
+  readonly isOpen: boolean;
+  readonly isDraft: boolean;
+  readonly isFromFork: boolean;
+  readonly headSha: string;
+  readonly headBranch: string;
+  readonly baseBranch: string;
+};
+
+const toPullRequest = ({
+  number,
+  html_url: url,
+  state,
+  draft,
+  head,
+  base,
+}: typeof PullRequestSchema.Type): PullRequest => ({
+  number,
+  url,
+  isOpen: state === 'open',
+  isDraft: draft === true,
+  isFromFork: head.repo?.id !== base.repo.id,
+  headSha: head.sha,
+  headBranch: head.ref,
+  baseBranch: base.ref,
+});
+
+const ChangedFilesSchema = Schema.Array(
+  Schema.Struct({ filename: Schema.String, status: Schema.String }),
+);
+
+const IssueCommentSchema = Schema.Struct({
+  id: Schema.Int,
+  html_url: Schema.String,
+  issue_url: Schema.String,
+  body: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  user: Schema.NullOr(Schema.Struct({ login: Schema.String })),
+  performed_via_github_app: Schema.optionalKey(Schema.NullOr(Schema.Struct({ id: Schema.Int }))),
+});
+
+export type IssueComment = {
+  readonly issueNumber: number;
+  readonly body: string;
+  /** Undefined when the account is gone. */
+  readonly username: string | undefined;
+};
+
+const CollaboratorPermissionSchema = Schema.Struct({
+  // The base of any custom role; `maintain` reads as `write` here.
+  permission: Schema.String,
+});
+const WRITE_PERMISSIONS: ReadonlySet<string> = new Set(['admin', 'maintain', 'write']);
+
+type PrAccess = RepoAccess & { readonly prNumber: number };
+
+export type PullRequestsMethods = {
+  readonly getPullRequest: (
+    pullRequest: PrAccess,
+  ) => Effect.Effect<Option.Option<PullRequest>, GitHubError>;
+  /** The open PR from this repository's own `headBranch`, never a fork's branch of that name. */
+  readonly findOpenPrByBranch: (
+    branch: RepoAccess & { readonly headBranch: string },
+  ) => Effect.Effect<Option.Option<PullRequest>, GitHubError>;
+  /** What the PR adds or changes, without the files it deletes. GitHub lists 3,000 at most. */
+  readonly listPullRequestFiles: (
+    pullRequest: PrAccess,
+  ) => Effect.Effect<readonly string[], GitHubError>;
+  readonly getIssueComment: (
+    comment: RepoAccess & { readonly commentId: number },
+  ) => Effect.Effect<Option.Option<IssueComment>, GitHubError>;
+  /** Whether the user may push to the repository now: write, maintain or admin. */
+  readonly hasWritePermission: (
+    collaborator: RepoAccess & { readonly username: string },
+  ) => Effect.Effect<boolean, GitHubError>;
+  /** Posts `body`, or finds the comment of ours that already carries `marker`. */
+  readonly postIdempotentComment: (
+    comment: PrAccess & { readonly marker: string; readonly body: string },
+  ) => Effect.Effect<{ readonly url: string }, GitHubError>;
+  /** Closes an open pull request without merging it. */
+  readonly closePullRequest: (pullRequest: PrAccess) => Effect.Effect<void, GitHubError>;
+};
+
+export const findOpenPr = Effect.fnUntraced(function* (
+  api: GitHubApi,
+  { token, headBranch, ...repository }: RepoAccess & { readonly headBranch: string },
+) {
+  const pullRequests = yield* api.json(
+    token,
+    HttpClientRequest.get(`${repoPath(repository)}/pulls`).pipe(
+      HttpClientRequest.setUrlParams({
+        state: 'open',
+        head: `${repository.owner}:${headBranch}`,
+        per_page: 100,
+      }),
+    ),
+    Schema.Array(PullRequestSchema),
+  );
+  return Option.fromUndefinedOr(
+    pullRequests
+      .map(toPullRequest)
+      .find(pullRequest => !pullRequest.isFromFork && pullRequest.headBranch === headBranch),
+  );
+});
+
+export const pullRequests = (
+  api: GitHubApi,
+  { appId }: { readonly appId: string },
+): PullRequestsMethods => ({
+  getPullRequest: Effect.fn('GitHubClient.getPullRequest')(function* ({ prNumber, ...repository }) {
+    const pullRequest = yield* missingAsNone(
+      api.json(
+        repository.token,
+        HttpClientRequest.get(`${repoPath(repository)}/pulls/${prNumber}`),
+        PullRequestSchema,
+      ),
+    );
+    return Option.map(pullRequest, toPullRequest);
+  }),
+
+  findOpenPrByBranch: Effect.fn('GitHubClient.findOpenPrByBranch')(branch =>
+    findOpenPr(api, branch),
+  ),
+
+  listPullRequestFiles: Effect.fn('GitHubClient.listPullRequestFiles')(function* ({
+    prNumber,
+    ...repository
+  }) {
+    const files = yield* api.pages(
+      repository.token,
+      HttpClientRequest.get(`${repoPath(repository)}/pulls/${prNumber}/files`),
+      ChangedFilesSchema,
+      page => page,
+    );
+    return files.filter(({ status }) => status !== 'removed').map(({ filename }) => filename);
+  }),
+
+  getIssueComment: Effect.fn('GitHubClient.getIssueComment')(function* ({
+    commentId,
+    ...repository
+  }) {
+    const comment = yield* missingAsNone(
+      api.json(
+        repository.token,
+        HttpClientRequest.get(`${repoPath(repository)}/issues/comments/${commentId}`),
+        IssueCommentSchema,
+      ),
+    );
+    return Option.map(comment, ({ issue_url, body, user }) => ({
+      issueNumber: Number(issue_url.slice(issue_url.lastIndexOf('/') + 1)),
+      body: body ?? '',
+      username: user?.login,
+    }));
+  }),
+
+  hasWritePermission: Effect.fn('GitHubClient.hasWritePermission')(function* ({
+    username,
+    ...repository
+  }) {
+    const collaborator = yield* missingAsNone(
+      api.json(
+        repository.token,
+        HttpClientRequest.get(
+          `${repoPath(repository)}/collaborators/${encodeURIComponent(username)}/permission`,
+        ),
+        CollaboratorPermissionSchema,
+      ),
+    );
+    return Option.exists(collaborator, ({ permission }) => WRITE_PERMISSIONS.has(permission));
+  }),
+
+  postIdempotentComment: Effect.fn('GitHubClient.postIdempotentComment')(function* ({
+    prNumber,
+    marker,
+    body,
+    ...repository
+  }) {
+    const commentsPath = `${repoPath(repository)}/issues/${prNumber}/comments`;
+    const comments = yield* api.pages(
+      repository.token,
+      HttpClientRequest.get(commentsPath),
+      Schema.Array(IssueCommentSchema),
+      page => page,
+    );
+    // Anyone can paste a marker, so only a comment this app wrote counts.
+    const posted = comments.find(
+      comment =>
+        String(comment.performed_via_github_app?.id) === appId &&
+        comment.body?.includes(marker) === true,
+    );
+    if (posted !== undefined) return { url: posted.html_url };
+    const created = yield* api.json(
+      repository.token,
+      HttpClientRequest.post(commentsPath).pipe(HttpClientRequest.bodyJsonUnsafe({ body })),
+      IssueCommentSchema,
+    );
+    return { url: created.html_url };
+  }),
+
+  closePullRequest: Effect.fn('GitHubClient.closePullRequest')(function* ({
+    prNumber,
+    ...repository
+  }) {
+    yield* api.json(
+      repository.token,
+      HttpClientRequest.patch(`${repoPath(repository)}/pulls/${prNumber}`).pipe(
+        HttpClientRequest.bodyJsonUnsafe({ state: 'closed' }),
+      ),
+      PullRequestSchema,
+    );
+  }),
+});

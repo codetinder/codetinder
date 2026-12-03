@@ -1,0 +1,63 @@
+# @codetinder/cli
+
+The `codetinder` command, for [CodeTinder](https://codetinder.dev). CodeTinder eases the review
+bottleneck of agent-written code by sampling it: on each pull request it deals you one function as
+cards, learns your taste from your swipes, and proposes the code rewritten your way. Also published
+as [`codetinder`](https://www.npmjs.com/package/codetinder).
+
+Your coding agent runs in your own GitHub Actions job, on your own subscription or API key. The
+credential is a GitHub Actions secret: it never reaches codetinder.dev.
+
+## Set a repository up
+
+Add the repository at [codetinder.dev](https://codetinder.dev), merge the pull request it opens, then
+give the repository your agent's credential:
+
+```sh
+npx codetinder auth
+```
+
+It shows every secret, variable and `gh` command it will use and asks before it runs one. It needs
+the [GitHub CLI](https://cli.github.com), signed in; without it, it prints how to do the same by hand.
+
+| Agent | Subscription | API key |
+| --- | --- | --- |
+| `claude` | `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token` | `ANTHROPIC_API_KEY` |
+| `codex` | `CODEX_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `OPENAI_API_KEY` |
+| `grok` | `GROK_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `XAI_API_KEY` |
+| `agy` | `AGY_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `GEMINI_API_KEY` |
+
+Codex, Grok and Antigravity renew a subscription's login by trading its refresh token for a new one,
+so GitHub Actions needs a login that nothing else uses. `auth` makes one for it, in a temporary home
+it deletes after (for Antigravity, with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so the login stays in
+a file rather than your OS keychain). The workflow stores each renewed login with
+`CODETINDER_SECRETS_PAT`, a fine-grained GitHub token for that one repository with
+"Secrets: Read and write" and nothing else.
+
+`auth` also runs in a script:
+
+```sh
+CLAUDE_CODE_OAUTH_TOKEN=… npx codetinder auth --repo owner/repo --agent claude --mode subscription --yes
+npx codetinder auth --agent codex --mode subscription --dry-run   # what it would set, and how by hand
+```
+
+## In GitHub Actions
+
+The workflow in the setup pull request runs these; there is nothing to call yourself.
+
+- `codetinder generate` makes a round for a pull request. The agent picks a function and writes small
+  changes to it, and the cards your project's tests pass on go up to swipe.
+- `codetinder learn --round <id> --ask <id>` learns from a round when you press Done. It proposes your
+  updated `.codetinder/principles.md`, with the pull request's code rewritten to follow it when your
+  tests pass on that.
+
+The agent runs through [acpx](https://github.com/openclaw/acpx) in a copy of the pull request without
+its agent configuration. It may read the copy, and edit it for a rewrite, but is refused commands. It
+gets its own credential and no other secret of the job, and your install and test commands get none.
+Those run from the repository's root with the files under test in `CODETINDER_TARGET_FILES` (a JSON
+array) and, when there is one, its path in `CODETINDER_TARGET_FILE`.
+
+`agy` isn't on npm: when `CODETINDER_AGENT` is set to `agy`, the generated workflow installs it
+automatically from `https://antigravity.google/cli/install.sh` before running CodeTinder.
+
+Source and licence (MIT): [codetinder/codetinder](https://github.com/codetinder/codetinder).
