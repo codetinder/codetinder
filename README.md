@@ -72,16 +72,18 @@ the swiping app runs no third-party analytics.
 
 ## What is in this repository
 
-| Path | What | State |
-| --- | --- | --- |
-| [`apps/site`](apps/site/) | the Astro marketing site, waitlist form, and interactive swipe demo | live |
-| [`apps/web`](apps/web/) | the swiping app and repository dashboard (React SPA) | live |
-| [`apps/worker-web`](apps/worker-web/) | the Cloudflare Worker serving the site, waitlist API, app, GitHub sign-in, and round API over D1 | live |
-| [`apps/cli`](apps/cli/), [`packages/codetinder`](packages/codetinder/) | `@codetinder/cli` and `codetinder`: `auth`, `generate`, and `learn` commands | live |
-| [`packages/github`](packages/github/) | GitHub App JWT, OAuth PKCE, OIDC JWT verification, REST/GraphQL client, QR PNG encoder | live |
-| [`packages/api`](packages/api/) | the Effect `HttpApi` contracts (`@codetinder/api/waitlist` and `@codetinder/api/github` live; legacy round API parked) | live and parked |
-| [`packages/core`](packages/core/), [`packages/ui`](packages/ui/) | the pure TypeScript domain and shared design system | live |
-| [`apps/server`](apps/server/), [`packages/gitlab`](packages/gitlab/), [`packages/flow-steps`](packages/flow-steps/), [`packages/flows`](packages/flows/), [`packages/learn-bench`](packages/learn-bench/) | the parked GitLab Duo hackathon version and learn benchmark | parked |
+| Path | What | State | Licence |
+| --- | --- | --- | --- |
+| [`apps/site`](apps/site/) | the Astro marketing site, waitlist form, and interactive swipe demo | live | AGPL-3.0 |
+| [`apps/web`](apps/web/) | the swiping app and repository dashboard (React SPA) | live | AGPL-3.0 |
+| [`apps/worker-web`](apps/worker-web/) | the Cloudflare Worker serving the site, waitlist API, app, GitHub sign-in, and round API over D1 | live | AGPL-3.0 |
+| [`apps/cli`](apps/cli/), [`packages/codetinder`](packages/codetinder/) | `@codetinder/cli` and `codetinder`: `auth`, `generate`, and `learn` commands | live | MIT |
+| [`packages/github`](packages/github/) | GitHub App JWT, OAuth PKCE, OIDC JWT verification, REST/GraphQL client, QR PNG encoder | live | AGPL-3.0 |
+| [`packages/api`](packages/api/) | the Effect `HttpApi` contracts (`@codetinder/api/waitlist` and `@codetinder/api/github` live; legacy round API parked) | live and parked | MIT |
+| [`packages/core`](packages/core/) | the pure TypeScript domain (cards, principles, GitHub setup, notes, commands) | live | MIT |
+| `internal/effect-api` | Effect `HttpApi` helpers bundled by `@codetinder/api` and the CLI | live | MIT |
+| [`packages/ui`](packages/ui/) | the shared React design system | live | AGPL-3.0 |
+| [`apps/server`](apps/server/), [`packages/gitlab`](packages/gitlab/), [`packages/flow-steps`](packages/flow-steps/), [`packages/flows`](packages/flows/), [`packages/learn-bench`](packages/learn-bench/) | the parked GitLab Duo hackathon version and learn benchmark | parked | AGPL-3.0 |
 
 **Parked** code is kept, built and tested by CI, but not deployed. [ARCHITECTURE.md](ARCHITECTURE.md)
 describes the live GitHub beta architecture and, below it, the parked hackathon design.
@@ -106,6 +108,10 @@ This repository is cut from a private monorepo, and every commit on `main` is de
 codetinder.dev by [`cd.yml`](.github/workflows/cd.yml). Issues are welcome. Please open one before
 a pull request, since a change has to be applied upstream.
 
-## License
+## Licence
 
-[MIT](LICENSE)
+[AGPL-3.0](LICENSE) for the Worker, the swiping app, the landing page, and every package without a
+different licence declared in its manifest. The CLI (`@codetinder/cli`, `codetinder`) and the
+packages it bundles (`packages/api`, `packages/core`, `internal/effect-api`) are
+[MIT](apps/cli/LICENSE), so they can go into any repository or CI job; `internal/effect-worker` and
+`internal/cf-deploy` also declare MIT in their own manifests.

@@ -11,4 +11,4 @@ npx codetinder --help
 npm install -g codetinder
 ```
 
-Source and licence (MIT): [codetinder/codetinder](https://github.com/codetinder/codetinder).
+This package is MIT-licensed ([LICENSE](https://github.com/codetinder/codetinder/blob/main/packages/codetinder/LICENSE)); source lives at [codetinder/codetinder](https://github.com/codetinder/codetinder) (server and web apps are AGPL-3.0).

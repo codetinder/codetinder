@@ -2,7 +2,7 @@
   "name": "@codetinder/flow-steps",
   "version": "0.0.0",
   "private": true,
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "bin": {
     "flow-steps": "./dist/flow-steps.js"

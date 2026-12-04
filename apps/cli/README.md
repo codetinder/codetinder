@@ -69,4 +69,4 @@ array) and, when there is one, its path in `CODETINDER_TARGET_FILE`.
 `agy` isn't on npm: when `CODETINDER_AGENT` is set to `agy`, the generated workflow installs it
 automatically from `https://antigravity.google/cli/install.sh` before running CodeTinder.
 
-Source and licence (MIT): [codetinder/codetinder](https://github.com/codetinder/codetinder).
+This package is MIT-licensed ([LICENSE](https://github.com/codetinder/codetinder/blob/main/apps/cli/LICENSE)); source lives at [codetinder/codetinder](https://github.com/codetinder/codetinder) (server and web apps are AGPL-3.0).

@@ -2,7 +2,7 @@
   "name": "@codetinder/worker-web",
   "version": "0.0.0",
   "private": true,
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "codetinder.dev's one Worker (codetinder-web): the marketing site and the swiping app as static assets, GitHub sign-in, and the round API over D1.",
   "scripts": {
