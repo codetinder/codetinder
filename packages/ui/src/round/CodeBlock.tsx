@@ -62,9 +62,11 @@ export const NUMBERED_LAYOUTS: Record<
   // and the numbers stay put as they scroll, on their line's ground. Scrolling past the edge never
   // turns into the trackpad's back gesture.
   'wrap-on-touch': {
-    pre: 'whitespace-pre-wrap wrap-anywhere pointer-fine:whitespace-pre pointer-fine:wrap-normal pointer-fine:overscroll-x-contain',
+    // `isolate` scopes the gutter's `z-1` inside `<pre>` so card drag stamps stay on top.
+    pre: 'isolate whitespace-pre-wrap wrap-anywhere pointer-fine:whitespace-pre pointer-fine:wrap-normal pointer-fine:overscroll-x-contain',
     code: 'pointer-fine:block pointer-fine:w-max pointer-fine:min-w-full',
-    gutter: 'pointer-fine:sticky pointer-fine:left-0 bg-inherit',
+    // `z-1` keeps the pinned gutter above dimmed unchanged lines (`opacity-62` creates a stacking context).
+    gutter: 'pointer-fine:sticky pointer-fine:left-0 pointer-fine:z-1 bg-inherit',
   },
 };
 
@@ -85,7 +87,7 @@ const NumberedCode = ({
       <code className={classes.code}>
         {lines.map(({ indent, tokens }, lineIndex) => (
           // A line is its place in the text: the text is fixed for the block's life.
-          <span key={lineIndex} className="flex">
+          <span key={lineIndex} className={cn('flex', layout === 'wrap-on-touch' && 'bg-card')}>
             <span
               className={cn(
                 'flex-none pr-[1.25ch] text-right text-ink-faint/55 tabular-nums select-none',

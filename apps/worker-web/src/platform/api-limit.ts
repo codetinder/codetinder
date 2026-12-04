@@ -4,6 +4,13 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 
+/** Counts one request against `key`'s allowance in `binding`, and says whether it is still within it. */
+export const countAgainst = (binding: RateLimit) =>
+  Effect.fn('RateLimit.allows')(function* (key: string) {
+    const { success } = yield* Effect.tryPromise(() => binding.limit({ key })).pipe(Effect.orDie);
+    return success;
+  });
+
 export class ApiLimit extends Context.Service<
   ApiLimit,
   {
@@ -12,17 +19,7 @@ export class ApiLimit extends Context.Service<
   }
 >()('@codetinder/worker-web/platform/ApiLimit') {
   static readonly layer = (binding: RateLimit) =>
-    Layer.succeed(
-      ApiLimit,
-      ApiLimit.of({
-        allows: Effect.fn('ApiLimit.allows')(function* (key) {
-          const { success } = yield* Effect.tryPromise(() => binding.limit({ key })).pipe(
-            Effect.orDie,
-          );
-          return success;
-        }),
-      }),
-    );
+    Layer.succeed(ApiLimit, ApiLimit.of({ allows: countAgainst(binding) }));
 }
 
 const IPV6_GROUPS = 8;

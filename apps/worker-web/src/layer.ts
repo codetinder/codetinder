@@ -7,6 +7,7 @@ import * as FetchHttpClient from 'effect/http/FetchHttpClient';
 import * as Layer from 'effect/Layer';
 import * as Str from 'effect/String';
 import { ApiLimit } from './platform/api-limit';
+import { SignupLimit } from './platform/signup-limit';
 import { SiteAssets } from './platform/site-assets';
 import { BrowserRounds } from './services/browser-rounds';
 import { CiLearn } from './services/ci-learn';
@@ -15,13 +16,20 @@ import { Repositories } from './services/repositories';
 import { RoundStore } from './services/round-store';
 import { Sessions } from './services/sessions';
 import { Setup } from './services/setup';
+import { Waitlist } from './services/waitlist';
 
 const GitHubLive = GitHubClient.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(GitHubApp.layer, GitHubOAuth.layer, GitHubOidcVerifier.layer)),
 );
 
 export const makeWorkerLayer = (env: Env) =>
-  Layer.mergeAll(Setup.layer, BrowserRounds.layer, CiRounds.layer, CiLearn.layer).pipe(
+  Layer.mergeAll(
+    Setup.layer,
+    BrowserRounds.layer,
+    CiRounds.layer,
+    CiLearn.layer,
+    Waitlist.layer,
+  ).pipe(
     Layer.provideMerge(Layer.mergeAll(Repositories.layer, RoundStore.layer, Sessions.layer)),
     Layer.provideMerge(GitHubLive),
     Layer.provideMerge(
@@ -29,6 +37,7 @@ export const makeWorkerLayer = (env: Env) =>
         D1Client.layer({ db: env.DB, transformResultNames: Str.snakeToCamel }),
         FetchHttpClient.layer,
         ApiLimit.layer(env.API_LIMIT),
+        SignupLimit.layer(env.SIGNUP_LIMIT),
         SiteAssets.layer(env.ASSETS),
       ),
     ),

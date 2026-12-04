@@ -1,7 +1,6 @@
 import type { Principle } from '@codetinder/core';
 import { CodeHeart } from '@codetinder/ui/react';
-import { HeartIcon } from '@phosphor-icons/react';
-import { SignInLink } from './SignInLink';
+import { WaitlistLink } from './WaitlistLink';
 
 /** Where the demo round ends: what the swipes said, and what to do about it. */
 export const DemoFinale = ({
@@ -34,12 +33,10 @@ export const DemoFinale = ({
           </>
         )}
       </p>
-      <SignInLink
+      <WaitlistLink
         placement="demo_finale"
         className="mt-[0.4em] gap-[0.4em] px-[1.4em] py-[0.7em] text-[0.95em]"
-      >
-        Try it on GitHub <HeartIcon weight="fill" aria-hidden="true" />
-      </SignInLink>
+      />
       <button
         type="button"
         className="cursor-pointer p-[0.2em] text-[0.85em] font-semibold text-ink-soft underline underline-offset-[0.2em]"

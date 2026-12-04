@@ -36,14 +36,19 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Requests to /api and /auth per client IP (src/http/request-policy.ts), counted in each Cloudflare
-  // location on its own. The namespace id is unique across the account: two bindings sharing one
-  // share their counters.
+  // Per client IP: requests to /api and /auth (src/http/request-policy.ts), and the stricter one on
+  // waitlist signups (src/http/waitlist-guards.ts), each counted in each Cloudflare location on its
+  // own. A namespace id is unique across the account: two bindings sharing one share their counters.
   "ratelimits": [
     {
       "name": "API_LIMIT",
       "namespace_id": "2001",
       "simple": { "limit": 240, "period": 60 }
+    },
+    {
+      "name": "SIGNUP_LIMIT",
+      "namespace_id": "2006",
+      "simple": { "limit": 5, "period": 60 }
     }
   ],
   // Daily prune of expired GitHub sign-in sessions so expired tokens never linger past 30 days.

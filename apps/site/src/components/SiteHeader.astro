@@ -1,6 +1,6 @@
 ---
-import { GitHubMark, Wordmark } from '@codetinder/ui/react';
-import { SIGN_IN_PATH } from './SignInLink';
+import { Wordmark } from '@codetinder/ui/react';
+import { HeartIcon } from '@phosphor-icons/react';
 
 // On the landing page a link to one of its sections stays in the document, so the visit's UTM tags
 // stay in its URL for every event after the click; from another page it goes there.
@@ -19,12 +19,12 @@ const sectionHref = (id: string) => (isLanding ? `#${id}` : `/#${id}`);
       How it works
     </a>
     <a
-      href={SIGN_IN_PATH}
-      data-sign-in-cta="nav"
+      href={sectionHref('join')}
+      data-waitlist-cta="nav"
       class="inline-flex items-center gap-[0.6rem] whitespace-nowrap rounded-[0.9rem] bg-lipstick px-6 py-[0.8rem] text-[1.1rem] font-semibold text-white shadow-button transition-[background-color] duration-[160ms] ease-out hover:bg-lipstick-hover max-sm:gap-1.5 max-sm:px-3.5 max-sm:py-2 max-sm:text-[0.875rem] max-[23rem]:px-2.5 max-[23rem]:text-[0.82rem]"
     >
-      <GitHubMark className="size-5 max-sm:size-4 max-[23rem]:hidden" />
-      <span>Sign in with GitHub</span>
+      <HeartIcon weight="fill" aria-hidden="true" className="size-5 text-[#ffd9e2] max-sm:size-4 max-[23rem]:hidden" />
+      <span>Join the waitlist</span>
     </a>
   </nav>
 </header>

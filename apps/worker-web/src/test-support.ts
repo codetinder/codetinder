@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Tests run the REAL code (real SQL through the real `D1Client` over an in-memory `node:sqlite` with
 // every migration applied, the real services, HTTP app and guards) and fake only the edges: GitHub,
-// the assets and the rate limit binding.
+// the assets and the rate limit bindings.
 import { fileURLToPath } from 'node:url';
 import type { Round } from '@codetinder/core';
 import { generateRsaKey, privateKeyForms } from '@codetinder/github/testing';
@@ -111,11 +111,13 @@ export const testWorld = ({
   const d1 = createTestD1({ migrationsDir });
   const github = fakeGitHub({ jwks });
   const limit = fakeRateLimit(requestLimit);
+  const signupLimit = fakeRateLimit(SIGNUP_ALLOWANCE);
   const logging = captureLogs();
   const env = {
     DB: d1.d1,
     ASSETS: fakeAssets,
     API_LIMIT: limit,
+    SIGNUP_LIMIT: signupLimit,
     GITHUB_APP_SLUG: 'codetinder',
     CODETINDER_URL: ORIGIN,
     DAILY_ROUND_LIMIT: '5000',
@@ -209,7 +211,11 @@ export const testWorld = ({
     ...d1,
     github,
     limit,
+    signupLimit,
     logs: logging.logs,
+    api: (request: Request) => handler(request),
+    entries: () =>
+      d1.sqlite.prepare('SELECT * FROM waitlist_entry ORDER BY id').all() as unknown as EntryRow[],
     send,
     sendStream,
     sendJson,
@@ -223,6 +229,48 @@ export const testWorld = ({
 };
 
 export type World = ReturnType<typeof testWorld>;
+
+export type EntryRow = {
+  id: number;
+  email: string;
+  email_normalised: string;
+  platform: string | null;
+  consent_version: string;
+  joined_at: number;
+};
+
+/**
+ * A signup as the site's form sends it: JSON bytes with their Content-Length, from our own origin. A
+ * header given as `undefined` is left off. The body is bytes, so the runtime adds no Content-Type of
+ * its own.
+ */
+export const jsonRequest = (
+  body: unknown,
+  headers: Record<string, string | undefined> = {},
+  method = 'POST',
+  path = '/api/waitlist',
+) => {
+  const bytes = new TextEncoder().encode(typeof body === 'string' ? body : JSON.stringify(body));
+  const sent = {
+    'content-type': 'application/json',
+    'content-length': String(bytes.length),
+    'cf-connecting-ip': '203.0.113.7',
+    origin: ORIGIN,
+    ...headers,
+  };
+  return new Request(`${ORIGIN}${path}`, {
+    method,
+    headers: Object.fromEntries(
+      Object.entries(sent).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    ),
+    ...(method === 'GET' || method === 'OPTIONS' ? {} : { body: bytes }),
+  });
+};
+
+export const VALID = { email: 'ada@example.com', consent: 'v1' } as const;
+
+/** How many signups per client the fake allows, as `SIGNUP_LIMIT` does in a minute. */
+export const SIGNUP_ALLOWANCE = 5;
 
 export const RUN_A = 'aaaaaaaa-0000-4000-8000-000000000000';
 export const RUN_B = 'bbbbbbbb-0000-4000-8000-000000000000';

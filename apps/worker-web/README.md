@@ -1,10 +1,12 @@
 # @codetinder/worker-web
 
 codetinder.dev's one Worker, `codetinder-web`: the marketing site (`@codetinder/site`) and the swiping
-app (`@codetinder/web`) as static assets, signing in with GitHub, and the round API over D1.
+app (`@codetinder/web`) as static assets, the waitlist, signing in with GitHub, and the round API over
+D1.
 
 | Path | Who answers |
 | --- | --- |
+| `POST /api/waitlist` | the landing page's signup form (`GET`, `HEAD`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` return `405`) |
 | `/api/auth`, `/api/repos`, `/api/rounds` | the API for a signed-in person's pages, by session cookie |
 | `/api/ci` | the API for a run of `.github/workflows/codetinder.yml`, by its OIDC token |
 | `/auth/github/start`, `/auth/github/callback`, `POST /auth/logout` | signing in and out |
@@ -12,7 +14,8 @@ app (`@codetinder/web`) as static assets, signing in with GitHub, and the round 
 | `/rounds/<id>/qr.png` | a QR code of the round's link |
 | anything else | a file of the site, or its 404 page |
 
-The API's contract is `@codetinder/api/github`; what it does on GitHub is `@codetinder/github`. In
+The API's contract is `@codetinder/api/github`, and the waitlist's `@codetinder/api/waitlist`; what
+the API does on GitHub is `@codetinder/github`. In
 `src/`, `http/` is the transport, `services/` the domain, and `platform/` the bindings and config.
 
 ## What it trusts
@@ -61,9 +64,14 @@ It needs no webhook.
 
 ## The waitlist
 
-Signups are closed: there is no endpoint any more. The table (`migrations/0001_waitlist.sql`, whose
-comments say what each column is for) keeps what people left there, so **it is never edited or
-dropped without a decision**.
+Signups are open on the landing page. `POST /api/waitlist` adds an address and answers
+`{"status":"joined"}`, whether it was new or already listed. Each client address gets 5 signups a
+minute (`SIGNUP_LIMIT`), apart from the allowance of the rest of `/api`; the body is JSON of at most
+1,024 bytes, with no query string, and a browser may post it only from our own origin
+(`CODETINDER_URL`). A filled hidden field is a bot: answered as a success, stored nowhere.
+
+The table (`migrations/0001_waitlist.sql`, whose comments say what each column is for) holds what
+people left there, so **it is never edited or dropped without a decision**.
 
 ### Reading the list
 

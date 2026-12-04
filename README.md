@@ -13,14 +13,18 @@ code the way you would.
 CodeTinder won **Best Supervised Agent** and **Most Creative** at the
 [GitLab Transcend hackathon](https://gitlab-transcend.devpost.com/), "Life After Code".
 
-## Open beta for GitHub
+## Status: waitlist open (GitHub beta in dogfooding)
 
-CodeTinder runs as a GitHub Actions workflow using your own coding agent (Claude, Codex, Grok, or
+The landing page at [codetinder.dev](https://codetinder.dev) is taking waitlist signups while we
+finish the auth and privacy architecture; the GitHub beta remains live for dogfooding and
+self-hosting.
+
+The GitHub beta workflow runs in GitHub Actions using your own coding agent (Claude, Codex, Grok, or
 Antigravity through `acpx`) and your own GitHub Secrets — agent credentials never touch
 `codetinder.dev`.
 
-1. **Sign in at [codetinder.dev](https://codetinder.dev)** with GitHub and install the CodeTinder
-   GitHub App on the repositories you want to swipe on.
+1. **Install and sign in** with GitHub on a running beta instance (e.g. your self-hosted Worker)
+   and install the GitHub App on the repositories you want to swipe on.
 2. **Open the setup pull request** from `/projects`: CodeTinder proposes
    `.github/workflows/codetinder.yml`, `.codetinder/config.json`, `.codetinder/principles.md`, and
    a short pointer section in your agent guide (`AGENTS.md` / `CLAUDE.md`).
@@ -59,22 +63,23 @@ is thorough. Taste is function-level only, no architecture or folder structure y
 
 ## Privacy and analytics
 
-`codetinder.dev` stores your encrypted GitHub sign-in tokens in a Cloudflare D1 database in the EU
-for up to 30 days (with only your GitHub user ID and username), alongside your repositories' rounds
-and swipes. Agent secrets live only in your own GitHub Actions secrets. The marketing site counts
-visits with PostHog (EU cloud, cookieless until consent, session replay off); the swiping app runs
-no third-party analytics.
+Waitlist signups store your email address, optional platform choice, consent wording, and join time
+in a Cloudflare D1 database in the EU. For beta users, `codetinder.dev` also stores encrypted GitHub
+sign-in tokens for up to 30 days (with only your GitHub user ID and username), alongside
+repositories' rounds and swipes. Agent secrets live only in your own GitHub Actions secrets. The
+marketing site counts visits with PostHog (EU cloud, cookieless until consent, session replay off);
+the swiping app runs no third-party analytics.
 
 ## What is in this repository
 
 | Path | What | State |
 | --- | --- | --- |
-| [`apps/site`](apps/site/) | the Astro marketing site and interactive swipe demo | live |
+| [`apps/site`](apps/site/) | the Astro marketing site, waitlist form, and interactive swipe demo | live |
 | [`apps/web`](apps/web/) | the swiping app and repository dashboard (React SPA) | live |
-| [`apps/worker-web`](apps/worker-web/) | the Cloudflare Worker serving the site, app, GitHub sign-in, and round API over D1 | live |
+| [`apps/worker-web`](apps/worker-web/) | the Cloudflare Worker serving the site, waitlist API, app, GitHub sign-in, and round API over D1 | live |
 | [`apps/cli`](apps/cli/), [`packages/codetinder`](packages/codetinder/) | `@codetinder/cli` and `codetinder`: `auth`, `generate`, and `learn` commands | live |
 | [`packages/github`](packages/github/) | GitHub App JWT, OAuth PKCE, OIDC JWT verification, REST/GraphQL client, QR PNG encoder | live |
-| [`packages/api`](packages/api/) | the Effect `HttpApi` contracts (`@codetinder/api/github` live; legacy round API parked) | live and parked |
+| [`packages/api`](packages/api/) | the Effect `HttpApi` contracts (`@codetinder/api/waitlist` and `@codetinder/api/github` live; legacy round API parked) | live and parked |
 | [`packages/core`](packages/core/), [`packages/ui`](packages/ui/) | the pure TypeScript domain and shared design system | live |
 | [`apps/server`](apps/server/), [`packages/gitlab`](packages/gitlab/), [`packages/flow-steps`](packages/flow-steps/), [`packages/flows`](packages/flows/), [`packages/learn-bench`](packages/learn-bench/) | the parked GitLab Duo hackathon version and learn benchmark | parked |
 

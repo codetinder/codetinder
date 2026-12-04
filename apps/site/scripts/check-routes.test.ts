@@ -137,6 +137,15 @@ describe('findClashes', () => {
     ]);
   });
 
+  it("reports a page that would shadow the waitlist's endpoint", () => {
+    expect(
+      findClashes([
+        { name: 'site', paths: marketingPaths(['api/waitlist.astro'], []) },
+        { name: 'worker', paths: WORKER_PATHS },
+      ]),
+    ).toEqual([['site /api/waitlist', 'worker /api/*']]);
+  });
+
   it('does not report paths that only look alike', () => {
     expect(siteAppClashes(['/privacy'], ['/projects'])).toEqual([]);
     expect(siteAppClashes(['/blogs/*'], ['/blog/*'])).toEqual([]);

@@ -38,14 +38,14 @@ const { title, description, structuredData } = Astro.props;
   <link slot="head" rel="sitemap" href="/sitemap-index.xml" />
   <slot />
 
-  {/* Bundled, not is:inline, so it can import the analytics. One listener for every link that signs in. */}
+  {/* Bundled, not is:inline, so it can import the analytics. One listener for every link that jumps to the signup card. */}
   <script>
-    import { trackSignInCtaClick } from '../analytics';
+    import { trackWaitlistCtaClick } from '../analytics';
 
     document.addEventListener('click', event => {
       if (!(event.target instanceof Element)) return;
-      const link = event.target.closest<HTMLAnchorElement>('a[data-sign-in-cta]');
-      if (link !== null) trackSignInCtaClick(link.dataset.signInCta);
+      const link = event.target.closest<HTMLAnchorElement>('a[data-waitlist-cta]');
+      if (link !== null) trackWaitlistCtaClick(link.dataset.waitlistCta);
     });
   </script>
 </MarketingLayout>

@@ -1,12 +1,12 @@
 ---
-import { pillVariants } from '@codetinder/ui';
 import heartNoElse from '@codetinder/ui/plates/heart-no-else.webp';
 import SiteHeader from '../components/SiteHeader.astro';
 import { SiteFooter } from '../components/SiteFooter';
+import { WaitlistLink } from '../components/WaitlistLink';
 import Layout from '../layouts/Layout.astro';
 ---
 
-<!-- Every path the site doesn't have lands here, with status 404. -->
+<!-- Every file the site doesn't have lands here, with status 404. The app's paths are the Worker's. -->
 <Layout
   title="Page not found · CodeTinder"
   description="This CodeTinder page couldn't be found."
@@ -23,11 +23,9 @@ import Layout from '../layouts/Layout.astro';
         No match here.
       </h1>
       <p class="mt-4 max-w-[44ch] text-balance text-[clamp(1.15rem,0.95rem_+_0.6vw,1.5rem)] font-semibold leading-[1.4] text-wine">
-        This page isn't here. Check the link, or head back to CodeTinder.
+        This page isn't here. CodeTinder isn't open yet.
       </p>
-      <a href="/" class={pillVariants({ className: 'mt-8 px-10 py-4 text-[1.3rem]' })}>
-        Back to CodeTinder
-      </a>
+      <WaitlistLink placement="not_found" className="mt-8 gap-[0.6rem] px-10 py-4 text-[1.3rem]" />
       <a href="/#demo" class="mt-5 text-[1.05rem] font-semibold text-wine underline">
         Try the demo
       </a>

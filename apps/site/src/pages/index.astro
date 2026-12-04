@@ -2,19 +2,19 @@
 import dashLeft from '@codetinder/ui/plates/dash-left.webp';
 import dashRight from '@codetinder/ui/plates/dash-right.webp';
 import { CandyHearts } from '../components/CandyHearts';
+import { ComingSoon } from '../components/ComingSoon';
 import { DemoLoop } from '../components/DemoLoop';
-import { GetStartedCard } from '../components/GetStartedCard';
 import { HowItWorks } from '../components/HowItWorks';
-import OpenBetaCard from '../components/OpenBetaCard.astro';
 import { SiteFooter } from '../components/SiteFooter';
 import SiteHeader from '../components/SiteHeader.astro';
+import WaitlistCard from '../components/WaitlistCard.astro';
 import WinStatement from '../components/WinStatement.astro';
 import Layout from '../layouts/Layout.astro';
 
 const lead =
   'Your agents write more code than you can read. CodeTinder picks a little of it from every pull request and tries small changes, one at a time. Swipe right on the ones you love, and your agents learn your type.';
 const description =
-  'Swipe on small code changes from your GitHub pull requests to teach coding agents your taste. Free open beta for GitHub repos.';
+  'Swipe on small code changes to teach your agents your taste. Join the CodeTinder waitlist.';
 
 const structuredData = {
   '@context': 'https://schema.org',
@@ -55,7 +55,7 @@ const structuredData = {
           </p>
           <img class="w-11 flex-none max-sm:hidden last:self-start" src={dashRight.src} alt="" />
         </div>
-        <OpenBetaCard />
+        <WaitlistCard />
         <WinStatement />
       </div>
 
@@ -68,7 +68,7 @@ const structuredData = {
     </section>
 
     <HowItWorks />
-    <GetStartedCard />
+    <ComingSoon />
     <SiteFooter />
   </div>
 </Layout>

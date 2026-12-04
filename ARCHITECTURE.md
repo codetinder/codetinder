@@ -49,7 +49,8 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
     metadata, comments, and commenter write permissions are always read from GitHub, never trusted
     from the runner.
 - **D1 schema and invariants** (`apps/worker-web/migrations/`):
-  - `0001_waitlist.sql`: closed waitlist table preserved untouched (`POST /api/waitlist` returns 404).
+  - `0001_waitlist.sql`: `waitlist_entry`, written by `POST /api/waitlist` (the landing page's form,
+    `@codetinder/api/waitlist`) under its own per-client rate limit.
   - `0002_rounds.sql`: `sessions`, `claims`, `rounds`, `swipes`, `storage_stats`, and `publications`.
   - One round per commit is enforced by `claims(project_id, pr_number, head_sha)` with optimistic
     `version` CAS via `RETURNING`. Storing a round and linking its claim run in one D1 `batch`;
@@ -81,7 +82,7 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
     credentials or GitHub/OIDC tokens, passing target paths via `CODETINDER_TARGET_FILE` and
     `CODETINDER_TARGET_FILES` (never shell interpolation).
 - **Analytics and logs**: The marketing site (`apps/site`) sends page views and closed-list events
-  (`sign_in_cta_clicked`, `demo_swiped`, `demo_finished`) to PostHog (EU cloud) behind the shared
+  (`waitlist_*`, `demo_swiped`, `demo_finished`) to PostHog (EU cloud) behind the shared
   cookie banner, with session replay off. The swiping app (`apps/web`) runs no PostHog. Worker
   per-request invocation logs stay off so OAuth callback URLs and visitor IPs are not retained.
 - **Deploy**: Merges to `main` are gated by `ci.yml` and deployed by `cd.yml` via
@@ -436,8 +437,8 @@ released together by CI.
 packages/core        the domain: functions, context, cards and their diff, rounds, swipes,
                      principles, the doc format, GitHub setup/notes/commands, and each LLM step's
                      task and output schema. Pure TypeScript, no I/O.
-packages/api         the API contracts (`HttpApi`): `@codetinder/api/github` (live) and the parked
-                     round/waitlist contracts.
+packages/api         the API contracts (`HttpApi`): `@codetinder/api/github` and
+                     `@codetinder/api/waitlist` (live), and the parked round contract.
 packages/github      the GitHub adapter: App JWT, OAuth PKCE, Actions OIDC verification, REST/GraphQL
                      client (Git Trees & Git Data commits), and pure-TS QR PNG encoder. Live.
 packages/ui          the design both front ends share: Tailwind theme, `cn`, the brand marks,

@@ -47,7 +47,7 @@ export const RequestPolicy = HttpRouter.middleware(
       httpEffect: Effect.Effect<HttpServerResponse.HttpServerResponse, Types.unhandled>,
     ) {
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const path = request.url.split('?')[0] ?? '';
+      const path = (request.url.split('?')[0] ?? '').toLowerCase();
       if (!path.startsWith('/api/') && !path.startsWith('/auth/')) return yield* httpEffect;
 
       yield* HttpEffect.appendPreResponseHandler((_request, response) =>

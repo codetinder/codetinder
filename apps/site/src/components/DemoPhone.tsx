@@ -33,7 +33,7 @@ const FINALE_CARD: DemoCard = { kind: 'finale', id: 'finale' };
 /**
  * A phone running the real round screen on the demo round, for the visitor to swipe: a swiped
  * card dissolves where it was let go, and its verdict comes with that place. The last card shows
- * what the swipes said and the way to sign in; it won't swipe away, only spring back. Done,
+ * what the swipes said and the way to the waitlist; it won't swipe away, only spring back. Done,
  * as in the app, ends the round early, once there is a swipe to learn from.
  */
 export const DemoPhone = ({

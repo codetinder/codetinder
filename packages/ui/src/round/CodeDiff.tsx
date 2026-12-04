@@ -229,9 +229,9 @@ export const CodeDiff = ({
                     />
                   </span>
                   <span className="w-[2ch]" />
-                </span>
-                <span className="whitespace-nowrap text-[0.92em] font-semibold pointer-fine:sticky pointer-fine:left-[calc(var(--card-inset,0px)_+_2ch)]">
-                  {count} unchanged lines
+                  <span className="whitespace-nowrap text-[0.92em] font-semibold">
+                    {count} unchanged lines
+                  </span>
                 </span>
               </button>
             );
