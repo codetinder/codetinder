@@ -245,7 +245,7 @@ export const RoundScreen = ({ details }: { readonly details: BrowserRoundDetail 
       {alert ??
         (details.isPrHeadMoved === true && (
           <p className={roundNoticeClass}>
-            New commits were pushed after this round. You can still swipe — learn updates your
+            New commits were pushed after this round. You can still swipe. Learn updates your
             principles without rewriting the newer code.
           </p>
         ))}

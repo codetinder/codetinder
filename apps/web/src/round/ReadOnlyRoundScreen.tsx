@@ -84,7 +84,7 @@ export const ReadOnlyRoundScreen = ({ details }: { readonly details: BrowserRoun
         Card {index + 1} of {cards.length}.
       </p>
       <p className={roundNoticeClass}>
-        Read-only — you need push access to {details.repoFullName} to swipe and trigger learn.
+        Read-only: you need push access to {details.repoFullName} to swipe and trigger learn.
         {details.isPrHeadMoved === true && ' New commits were pushed after this round.'}
       </p>
     </RoundFrame>

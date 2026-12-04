@@ -1,8 +1,9 @@
 import {
-  AUTH_KEY_SECRET_NAME,
   CODETINDER_WORKFLOW_PATH,
   PRINCIPLES_PATH,
   PROJECT_CONFIG_PATH,
+  ProjectConfigSchema,
+  REPO_PRIVATE_KEY_SECRET_NAME,
   renderGitHubWorkflow,
 } from '@codetinder/core';
 import { assert, describe, it } from '@effect/vitest';
@@ -13,8 +14,10 @@ import * as Layer from 'effect/Layer';
 import * as Path from 'effect/Path';
 import * as ChildProcess from 'effect/process/ChildProcess';
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
+import * as Schema from 'effect/Schema';
 import * as Stdio from 'effect/Stdio';
 import * as Stream from 'effect/Stream';
+import { deriveRepoPublicKey } from './agent-auth-crypto';
 import { CliLayer, cli } from './app';
 import { git } from './shell';
 import {
@@ -27,6 +30,8 @@ import {
 } from './test-support';
 
 const ORIGIN_URL = 'git@github.com:ada/engine.git';
+const SECRETS_URL = 'https://github.com/ada/engine/settings/secrets/actions';
+const SAVE_KEY_LINE = `gh secret set ${REPO_PRIVATE_KEY_SECRET_NAME} --repo github.com/ada/engine`;
 const PR_URL = 'https://github.com/ada/engine/pull/7';
 
 type Ran = {
@@ -171,7 +176,7 @@ const runSetup = (
         if (line.startsWith('gh pr list')) {
           return endedProcess({ stdout: JSON.stringify(openPullRequests.map(url => ({ url }))) });
         }
-        return endedProcess({ stdout: line.startsWith('gh secret list') ? '[]' : '' });
+        return endedProcess({});
       });
 
     const before = yield* snapshot(checkout);
@@ -216,6 +221,12 @@ const runSetup = (
       branchNames,
       readCommit,
       readFile: (branch: string, file: string) => git(bare, ['show', `${branch}:${file}`]),
+      /** The private key each `gh secret set` was piped. */
+      savedKeys: ran.filter(({ line }) => line === SAVE_KEY_LINE).map(({ stdin }) => stdin),
+      readConfig: (branch: string) =>
+        git(bare, ['show', `${branch}:${PROJECT_CONFIG_PATH}`]).pipe(
+          Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(ProjectConfigSchema))),
+        ),
       pullRequest: ran.find(({ line }) => line.startsWith('gh pr create')),
       opened: ran
         .filter(({ line }) => /^(?:open|xdg-open|rundll32) /.test(line))
@@ -235,6 +246,17 @@ const INSTALLED = {
   [PROJECT_CONFIG_PATH]: '{}\n',
   [PRINCIPLES_PATH]: '# Ours\n',
 };
+
+const SETTINGS = {
+  version: 1,
+  install: 'make deps',
+  test: 'make test',
+  proposal: 'pull-request',
+  tone: 'plain',
+} as const;
+const configWith = (fields: Readonly<Record<string, string>>) =>
+  `${JSON.stringify({ ...SETTINGS, ...fields }, null, 2)}\n`;
+const PUBLIC_KEY = `v1.${'public-key-'.padEnd(43, 'A')}`;
 
 const test = (
   name: string,
@@ -280,13 +302,35 @@ describe('codetinder setup', () => {
         `create ${CODETINDER_WORKFLOW_PATH}`,
         'update CLAUDE.md',
         PR_URL,
-        'Next: run `npx codetinder auth --repo ada/engine`',
+        `Adds publicKey in ${PROJECT_CONFIG_PATH}`,
+        `Saves ${REPO_PRIVATE_KEY_SECRET_NAME} in GitHub Secrets`,
+        SAVE_KEY_LINE,
       ]) {
         assert.include(outcome.output, text);
       }
+      const [privateKey = '', ...otherKeys] = outcome.savedKeys;
+      assert.deepStrictEqual(otherKeys, []);
+      const { publicKey } = yield* outcome.readConfig('codetinder/setup');
+      assert.strictEqual(publicKey, yield* deriveRepoPublicKey(privateKey));
+      assert.notInclude(outcome.output, privateKey);
+      assert.include(
+        outcome.output,
+        `Next: run \`npx codetinder auth --repo ada/engine --public-key ${publicKey}\``,
+      );
+      // Saved as soon as the branch is there, before anything else can stop the run.
+      const lines = outcome.ran.map(({ line }) => line);
+      const saveIndex = lines.indexOf(SAVE_KEY_LINE);
+      assert.isAbove(
+        saveIndex,
+        lines.findIndex(line => line.includes(' push ')),
+      );
+      assert.isBelow(
+        saveIndex,
+        lines.findIndex(line => line.startsWith('gh pr create')),
+      );
       for (const { env } of outcome.ran) {
-        assert.property(env, AUTH_KEY_SECRET_NAME);
-        assert.isUndefined(env[AUTH_KEY_SECRET_NAME]);
+        assert.property(env, REPO_PRIVATE_KEY_SECRET_NAME);
+        assert.isUndefined(env[REPO_PRIVATE_KEY_SECRET_NAME]);
       }
       // Set in a git hook, it would lead every command to the developer's own repository.
       for (const { env } of outcome.ran.filter(({ line }) => line.startsWith('git '))) {
@@ -316,18 +360,116 @@ describe('codetinder setup', () => {
       assert.include(changes, 'A AGENTS.md');
     }));
 
-  test('opens a filled-in page in the browser without gh', () =>
+  test('without gh, has the key saved by hand, then offers the filled-in page', () =>
     Effect.gen(function* () {
-      // Yes, then no agent for now.
-      const outcome = yield* runSetup([], { files: FILES, isGhReady: false, typed: ['y', 'n'] });
+      const world = { files: FILES, isGhReady: false };
+      for (const [choice, isOpened] of [
+        [[''], true],
+        [['down', ''], false],
+      ] as const) {
+        // Yes, how to save the key, saved, then whether to open the page, and no agent for now.
+        const outcome = yield* runSetup([], { ...world, typed: ['y', '', '', ...choice, 'n'] });
+        assert.strictEqual(outcome.exit._tag, 'Success');
+        assert.include(outcome.branchNames, 'codetinder/setup');
+        assert.include(outcome.output, '(no `gh` needed)');
+        assert.include(outcome.output, `Save it at:   ${SECRETS_URL}`);
+        assert.include(outcome.output, COMPARE_URL);
+        assert.include(outcome.output, "I've opened it");
+        const [secretsPage, ...pages] = outcome.opened;
+        assert.strictEqual(secretsPage, SECRETS_URL);
+        assert.strictEqual(pages.length, isOpened ? 1 : 0);
+        assert.isTrue(pages.every(url => url.startsWith(COMPARE_URL)));
+        assert.isUndefined(outcome.pullRequest);
+        assert.include(outcome.output, 'Next: run `npx codetinder auth');
+      }
+      // Stopped at that prompt, it has opened no page of its own accord.
+      const stopped = yield* runSetup([], { ...world, typed: ['y', '', ''] });
+      assert.include(stopped.output, COMPARE_URL);
+      assert.include(stopped.output, 'Stopped.');
+      assert.deepStrictEqual(stopped.opened, [SECRETS_URL]);
+    }));
+
+  test('pushes nothing without gh when nobody is there to save the key', () =>
+    Effect.gen(function* () {
+      for (const [args, typed, says] of [
+        [['--yes'], [], '--yes requires `gh` to save'],
+        [['--yes'], undefined, 'without a terminal to copy'],
+        [[], undefined, 'without a terminal to copy'],
+      ] as const) {
+        const outcome = yield* runSetup(args, {
+          files: FILES,
+          isGhReady: false,
+          ...(typed === undefined ? {} : { typed }),
+        });
+        assert.include(outcome.failure, `Nothing was pushed: ${says}`);
+        assert.include(outcome.failure, 'gh auth login');
+        assert.deepStrictEqual(outcome.branchNames, ['main']);
+      }
+    }));
+
+  test('has the key saved by hand when gh fails, and says how to recover if that is stopped', () =>
+    Effect.gen(function* () {
+      const world = { files: FILES, failing: 'gh secret set' };
+      // Yes, how to save the key, saved, then no agent for now.
+      const rescued = yield* runSetup([], { ...world, typed: ['y', '', '', 'n'] });
+      assert.strictEqual(rescued.exit._tag, 'Success');
+      assert.include(
+        rescued.output,
+        "couldn't save CODETINDER_REPO_PRIVATE_KEY: the server said no",
+      );
+      assert.deepStrictEqual(rescued.opened, [SECRETS_URL]);
+      assert.include(rescued.output, PR_URL);
+
+      const recovery = 'git push origin --delete codetinder/setup';
+      const stopped = yield* runSetup([], { ...world, typed: ['y'] });
+      assert.strictEqual(stopped.exit._tag, 'Success');
+      assert.include(stopped.output, recovery);
+      assert.include(stopped.output, 'npx codetinder setup --rotate-key');
+      assert.include(stopped.output, 'Stopped.');
+      assert.isUndefined(stopped.pullRequest);
+
+      const scripted = yield* runSetup(['--yes'], world);
+      assert.include(scripted.failure, recovery);
+      assert.isUndefined(scripted.pullRequest);
+    }));
+
+  test("keeps a repository's public key, and its private one as it is", () =>
+    Effect.gen(function* () {
+      // Without gh, too: there is no new key to save.
+      for (const isGhReady of [true, false]) {
+        const outcome = yield* runSetup(['--yes'], {
+          files: { ...FILES, [PROJECT_CONFIG_PATH]: configWith({ publicKey: PUBLIC_KEY }) },
+          isGhReady,
+        });
+        assert.strictEqual(outcome.exit._tag, 'Success');
+        const { changes } = yield* outcome.readCommit('codetinder/setup');
+        assert.isFalse(changes.some(change => change.endsWith(PROJECT_CONFIG_PATH)));
+        assert.deepStrictEqual(outcome.savedKeys, []);
+        assert.notInclude(outcome.output, 'new key pair');
+        assert.include(outcome.output, `--public-key ${PUBLIC_KEY}`);
+      }
+    }));
+
+  test('adds a public key to a configuration without one, and changes nothing else in it', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runSetup(['--yes'], {
+        files: { ...FILES, [PROJECT_CONFIG_PATH]: configWith({ agent: 'grok' }) },
+      });
+      const { publicKey, ...settings } = yield* outcome.readConfig('codetinder/setup');
+      assert.strictEqual(publicKey, yield* deriveRepoPublicKey(outcome.savedKeys[0] ?? ''));
+      assert.deepStrictEqual(settings, { ...SETTINGS, agent: 'grok' });
+    }));
+
+  test("makes no key for a configuration it can't read, and offers no agent", () =>
+    Effect.gen(function* () {
+      const outcome = yield* runSetup([], {
+        files: { ...FILES, [PROJECT_CONFIG_PATH]: '{}\n' },
+        typed: ['y'],
+      });
       assert.strictEqual(outcome.exit._tag, 'Success');
-      assert.include(outcome.branchNames, 'codetinder/setup');
-      assert.include(outcome.output, '(no `gh` needed)');
-      assert.include(outcome.output, COMPARE_URL);
-      assert.strictEqual(outcome.opened.length, 1);
-      assert.isTrue(outcome.opened[0]?.startsWith(COMPARE_URL));
-      assert.isUndefined(outcome.pullRequest);
-      assert.include(outcome.output, 'Next: run `npx codetinder auth');
+      assert.deepStrictEqual(outcome.savedKeys, []);
+      assert.include(outcome.output, `Next: ${PROJECT_CONFIG_PATH} needs a publicKey`);
+      assert.notInclude(outcome.output, 'agent now?');
     }));
 
   test('falls back to that page, with why, when gh cannot open the pull request', () =>
@@ -380,10 +522,8 @@ describe('codetinder setup', () => {
       // Yes, connect one now, the first agent, its subscription, then no to the plan.
       const connected = yield* runSetup([], { files: FILES, typed: ['y', 'y', '', '', 'n'] });
       assert.include(connected.output, 'Connect a coding agent now?');
-      assert.include(
-        connected.output,
-        'gh secret set CODETINDER_AUTH_KEY --repo github.com/ada/engine',
-      );
+      // The key isn't in this checkout yet, but `auth` has it all the same.
+      assert.include(connected.output, 'Connect Claude to ada/engine?');
       const skipped = yield* runSetup(['--skip-auth'], { files: FILES, typed: ['y'] });
       assert.strictEqual(skipped.exit._tag, 'Success');
       assert.include(skipped.output, PR_URL);
@@ -528,6 +668,90 @@ describe('the remote codetinder setup uses', () => {
       });
       assert.strictEqual(outcome.exit._tag, 'Success');
       assert.include(outcome.branchNames, 'codetinder/setup');
+    }));
+});
+
+describe('codetinder setup --rotate-key', () => {
+  const ROTATED = {
+    files: {
+      ...FILES,
+      [CODETINDER_WORKFLOW_PATH]: 'name: An older CodeTinder\n',
+      [PROJECT_CONFIG_PATH]: configWith({ publicKey: PUBLIC_KEY }),
+    },
+  };
+
+  test('replaces the key pair, and nothing else', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runSetup(['--rotate-key', '--yes'], ROTATED);
+      assert.strictEqual(outcome.exit._tag, 'Success');
+      const { changes, subject } = yield* outcome.readCommit('codetinder/rotate-key');
+      assert.deepStrictEqual(changes, [`M ${PROJECT_CONFIG_PATH}`]);
+      assert.strictEqual(subject, 'Rotate CodeTinder repository key');
+      const { publicKey, ...settings } = yield* outcome.readConfig('codetinder/rotate-key');
+      assert.notStrictEqual(publicKey, PUBLIC_KEY);
+      assert.strictEqual(publicKey, yield* deriveRepoPublicKey(outcome.savedKeys[0] ?? ''));
+      assert.deepStrictEqual(settings, SETTINGS);
+      assert.include(outcome.pullRequest?.line, '--head codetinder/rotate-key');
+      assert.include(outcome.pullRequest?.stdin, `\`${publicKey}\``);
+      for (const text of [
+        `Updates publicKey in ${PROJECT_CONFIG_PATH}`,
+        `Replaces ${REPO_PRIVATE_KEY_SECRET_NAME} in GitHub Secrets`,
+        SAVE_KEY_LINE,
+        'until you run `npx codetinder auth` again',
+        "also revoke or renew your agent's token",
+        `Next: run \`npx codetinder auth --repo ada/engine --public-key ${publicKey}\` (or remove the old stored credential on https://codetinder.dev/projects/ada/engine).`,
+      ]) {
+        assert.include(outcome.output, text);
+      }
+    }));
+
+  test('goes on to connect an agent, and says what is next when that is skipped', () =>
+    Effect.gen(function* () {
+      // Yes, connect one now, the first agent, its subscription, then no to the plan.
+      const connected = yield* runSetup(['--rotate-key'], {
+        ...ROTATED,
+        typed: ['y', 'y', '', '', 'n'],
+      });
+      assert.include(connected.output, 'Connect Claude to ada/engine?');
+      const skipped = yield* runSetup(['--rotate-key', '--skip-auth'], {
+        ...ROTATED,
+        typed: ['y'],
+      });
+      assert.notInclude(skipped.output, 'agent now?');
+      assert.include(skipped.output, 'remove the old stored credential');
+    }));
+
+  test('saves no key on a dry run, when declined, or when the push fails', () =>
+    Effect.gen(function* () {
+      for (const [args, world] of [
+        [['--dry-run'], {}],
+        [[], { typed: ['n'] }],
+        [['--yes'], { failing: 'git -c core.hooksPath=/dev/null push' }],
+      ] as const) {
+        const outcome = yield* runSetup(['--rotate-key', ...args], { ...ROTATED, ...world });
+        assert.deepStrictEqual(outcome.savedKeys, []);
+        assert.deepStrictEqual(outcome.branchNames, ['main']);
+      }
+    }));
+
+  test('needs gh or a terminal, and a configuration to change', () =>
+    Effect.gen(function* () {
+      for (const [world, says] of [
+        [{ ...ROTATED, isGhReady: false }, 'Nothing was pushed: without a terminal'],
+        [{ files: FILES }, `has no ${PROJECT_CONFIG_PATH} on main. Run \`npx codetinder setup\``],
+        [{ files: INSTALLED }, `${PROJECT_CONFIG_PATH} on main isn't valid.`],
+      ] as const) {
+        const outcome = yield* runSetup(['--rotate-key', '--yes'], world);
+        assert.include(outcome.failure, says);
+        assert.deepStrictEqual(outcome.branchNames, ['main']);
+      }
+    }));
+
+  test("can't be combined with --uninstall", () =>
+    Effect.gen(function* () {
+      const outcome = yield* runSetup(['--rotate-key', '--uninstall', '--yes'], ROTATED);
+      assert.include(outcome.failure, 'Use either --uninstall or --rotate-key, not both.');
+      assert.deepStrictEqual(outcome.ran, []);
     }));
 });
 

@@ -55,7 +55,8 @@ describe('an upload waiting for a decision', () => {
     expect(markup).toContain('Match this code with your terminal');
     expect(markup).toContain('7KQ4-M2XP');
     expect(markup).toContain(`Expires at ${formatLocalTime(expiresAt, { timeStyle: 'short' })}`);
-    expect(markup).toContain('codetinder.dev stores only ciphertext, without the key');
+    expect(markup).toContain('codetinder.dev stores only ciphertext and never receives');
+    expect(markup).toContain('>CODETINDER_REPO_PRIVATE_KEY</code>');
     expect(markup).not.toContain('Replaces');
     expect(markup).not.toContain('GitHub App');
     expect(markup).not.toContain('disabled=""');
@@ -112,6 +113,13 @@ describe('an upload with nothing left to decide', () => {
     expect(markup).toContain(text);
     expect(markup).not.toContain('7KQ4-M2XP');
     expect(markup).not.toContain('>Approve<');
+  });
+
+  it('says the GitHub secret stays as it is once approved', async () => {
+    const markup = await render({ status: 'approved' });
+    expect(markup).toContain(
+      '>CODETINDER_REPO_PRIVATE_KEY</code> in GitHub Secrets stays unchanged',
+    );
   });
 
   it("leads to the repo's page once approved, which needs the GitHub App", async () => {

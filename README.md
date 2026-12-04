@@ -20,8 +20,9 @@ finish the auth and privacy architecture; the GitHub beta remains live for dogfo
 self-hosting.
 
 The GitHub beta workflow runs in GitHub Actions using your own coding agent (Claude, Codex, Grok, or
-Antigravity through `acpx`). Your agent credential is encrypted on your computer: `codetinder.dev`
-stores only the ciphertext, and the key to it lives only in your GitHub Secrets.
+Antigravity through `acpx`). Your agent credential is encrypted on your computer with your
+repository's public key: `codetinder.dev` stores only the ciphertext, and the private key that opens
+it lives only in your GitHub Secrets.
 
 1. **Install and sign in** with GitHub on a running beta instance (e.g. your self-hosted Worker)
    and install the GitHub App on the repositories you want to swipe on. (The App requests neither
@@ -32,20 +33,26 @@ stores only the ciphertext, and the key to it lives only in your GitHub Secrets.
    npx codetinder setup
    ```
 
-   `codetinder setup` previews every change and asks first. From a temporary shallow clone (never
-   touching your working tree), it pushes a `codetinder/setup` branch proposing
-   `.github/workflows/codetinder.yml`, `.codetinder/config.json`, `.codetinder/principles.md`, and
-   a short pointer section in your agent guide (`AGENTS.md` / `CLAUDE.md`), opens the pull request
-   via `gh` (or prints a prefilled GitHub compare URL if `gh` isn't installed), and offers to
-   connect your coding agent right after. To connect or switch your agent standalone:
+   `codetinder setup` previews every change and asks first. It makes a keypair for the repository
+   and saves the private key once as the GitHub secret `CODETINDER_REPO_PRIVATE_KEY` (through `gh`,
+   or via clipboard copy-paste). From a temporary shallow clone (never touching your working tree),
+   it pushes a `codetinder/setup` branch proposing `.github/workflows/codetinder.yml`,
+   `.codetinder/config.json` (which pins the `publicKey`), `.codetinder/principles.md`, and a short
+   pointer section in your agent guide (`AGENTS.md` / `CLAUDE.md`), opens the pull request via `gh`
+   (or gives a prefilled GitHub compare URL if `gh` isn't installed), and offers to connect your
+   coding agent right after. To connect or switch your agent, or renew a subscription:
 
    ```sh
    npx codetinder auth
    ```
 
-   It encrypts the credential locally, opens a page where you check a code and press **Approve**,
-   then saves `CODETINDER_AUTH_KEY` to GitHub Secrets (through `gh`, or via clipboard copy-paste).
-   No repository variables are required. To remove the workflow later, run
+   It encrypts the credential locally with that public key and gives you a page where you check a
+   code and press **Approve**. It needs no `gh` and never touches GitHub Secrets. Codex, Grok and
+   Antigravity subscriptions sign in inside a temporary home, so your own logins stay as they are.
+   Before either command opens a link, it asks you.
+
+   `npx codetinder setup --rotate-key` replaces the keypair without touching the workflow; run
+   `auth` again afterwards. No repository variables are required. To remove the workflow later, run
    `npx codetinder setup --uninstall`.
 3. **Open a pull request** (or comment `@codetinder round` on any pull request, including drafts).
    CodeTinder comments with a link and QR code to your round. Swipe through the cards and press
@@ -77,10 +84,11 @@ is thorough. Taste is function-level only, no architecture or folder structure y
 Waitlist signups store your email address, optional platform choice, consent wording, and join time
 in a Cloudflare D1 database in the EU. For beta users, `codetinder.dev` also stores encrypted GitHub
 sign-in tokens for up to 30 days (with only your GitHub user ID and username), alongside
-repositories' rounds and swipes, and agent credentials as AES-256-GCM ciphertext. The key that
-decrypts one, `CODETINDER_AUTH_KEY`, lives only in your own GitHub Actions secrets, which CodeTinder's
-GitHub App has no permission to read. The marketing site counts visits with PostHog (EU cloud, cookieless until consent, session replay off);
-the swiping app runs no third-party analytics.
+repositories' rounds and swipes, and agent credentials as ciphertext sealed to each repository's
+public key. The private key that opens one, `CODETINDER_REPO_PRIVATE_KEY`, lives only in your own
+GitHub Actions secrets, which CodeTinder's GitHub App has no permission to read. You can remove a
+stored credential from the repository's page. The marketing site counts visits with PostHog (EU
+cloud, cookieless until consent, session replay off); the swiping app runs no third-party analytics.
 
 ## What is in this repository
 
@@ -89,7 +97,7 @@ the swiping app runs no third-party analytics.
 | [`apps/site`](apps/site/) | the Astro marketing site, waitlist form, and interactive swipe demo | live | AGPL-3.0 |
 | [`apps/web`](apps/web/) | the swiping app and repository dashboard (React SPA) | live | AGPL-3.0 |
 | [`apps/worker-web`](apps/worker-web/) | the Cloudflare Worker serving the site, waitlist API, app, GitHub sign-in, and round API over D1 | live | AGPL-3.0 |
-| [`apps/cli`](apps/cli/), [`packages/codetinder`](packages/codetinder/) | `@codetinder/cli` and `codetinder`: `auth`, `generate`, and `learn` commands | live | MIT |
+| [`apps/cli`](apps/cli/), [`packages/codetinder`](packages/codetinder/) | `@codetinder/cli` and `codetinder`: `setup`, `auth`, `prepare`, `generate`, and `learn` commands | live | MIT |
 | [`packages/github`](packages/github/) | GitHub App JWT, OAuth PKCE, OIDC JWT verification, REST/GraphQL client, QR PNG encoder | live | AGPL-3.0 |
 | [`packages/api`](packages/api/) | the Effect `HttpApi` contracts (`@codetinder/api/waitlist` and `@codetinder/api/github` live; legacy round API parked) | live and parked | MIT |
 | [`packages/core`](packages/core/) | the pure TypeScript domain (cards, principles, GitHub setup, notes, commands) | live | MIT |

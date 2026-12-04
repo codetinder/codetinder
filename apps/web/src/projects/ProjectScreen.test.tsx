@@ -60,6 +60,15 @@ describe('ProjectScreen', () => {
     expect(markup).toMatch(/Connected: Claude \(encrypted\) · updated [^<]*2026/u);
   });
 
+  it('offers Remove credential only to someone who can push, once an agent is connected', async () => {
+    const agentAuth = { agent: 'claude', updatedAt: '2026-12-04T12:00:00.000Z' } as const;
+    expect(await render({ principles: empty, agentAuth })).toContain('>Remove credential</button>');
+    expect(await render({ principles: empty })).not.toContain('Remove credential');
+    expect(await render({ principles: empty, agentAuth, canManage: false })).not.toContain(
+      'Remove credential',
+    );
+  });
+
   it('puts what it learned first after that, the setup folded into one row under it', async () => {
     const markup = await render({ principles: learned });
     expect(markup).toContain('Handle special cases with early returns.');

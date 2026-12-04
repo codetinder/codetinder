@@ -20,7 +20,7 @@ describe('doneFailure', () => {
     const repo = makeRepo({ setupState: 'SetupOpen', setupPrUrl, defaultBranch: 'trunk' });
     const missing = new ConflictError({ reason: 'WorkflowMissing', message: 'not found' });
     expect(doneFailure({ ...given, repo, error: missing })).toEqual({
-      text: "Merge the setup PR first — the learn workflow isn't on trunk yet. Your swipes are saved.",
+      text: "Merge the setup PR first. The learn workflow isn't on trunk yet. Your swipes are saved.",
       link: { label: 'Review setup PR', href: setupPrUrl },
     });
   });
@@ -67,7 +67,7 @@ describe('doneFailure', () => {
 
   it('asks for another try when GitHub or CodeTinder gave no answer, never showing theirs', () => {
     for (const error of [upstream, undefined]) {
-      expect(doneFailure({ ...given, error }).text).toMatch(/press Done to try again/);
+      expect(doneFailure({ ...given, error }).text).toMatch(/Press Done to try again/);
     }
   });
 });

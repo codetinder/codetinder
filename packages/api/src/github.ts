@@ -333,6 +333,16 @@ export class GitHubReposGroup extends HttpApiGroup.make('repos')
         coded(UpstreamError),
       ],
     }),
+    HttpApiEndpoint.delete('clearAgentAuth', '/:owner/:repo/agent-auth', {
+      params: repoParams,
+      success: HttpApiSchema.NoContent,
+      error: [
+        coded(UnauthorizedError),
+        coded(ForbiddenError),
+        coded(NotFoundError),
+        coded(UpstreamError),
+      ],
+    }),
   )
   .middleware(GitHubSessionAuth)
   .prefix('/repos') {}

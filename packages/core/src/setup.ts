@@ -274,7 +274,7 @@ const FILE_PURPOSE: Readonly<Record<string, string>> = {
   [AGENT_CONFIG_PATH]:
     'grants the Duo flow access to `codetinder.dev` and your package registry to run tests on every card, and installs `libatomic`, which newer Node versions need',
   [PROJECT_CONFIG_PATH]:
-    'project settings (how to install dependencies, run tests, and deliver style proposals). Every field here is a guess based on your repository — check and correct them in this MR',
+    'project settings (how to install dependencies, run tests, and deliver style proposals). Every field here is a guess based on your repository; check and correct them in this MR',
   [PRINCIPLES_PATH]:
     'your coding principles document, where learned style preferences are recorded after you swipe',
 };

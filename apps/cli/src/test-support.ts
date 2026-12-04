@@ -21,15 +21,14 @@ import { WorkerClient } from './worker-client';
 /** The machine's own PATH, which the real git and shell of these tests need. */
 const hostPath = process.env.PATH ?? '';
 
+export const AUTH_EPOCH = 'an-epoch-'.padEnd(22, 'A');
+
 /** A key of the right form that is easy to spot where it shouldn't be. */
-export const AUTH_KEY = {
-  epoch: 'secret-epoch-'.padEnd(22, 'A'),
-  keyBase64Url: 'secret-key-'.padEnd(43, 'A'),
-} as const;
+export const REPO_PRIVATE_KEY = `v1.${'secret-key-'.padEnd(43, 'A')}`;
 
 /** Every secret a job may hold. None of these values may reach a child process that isn't its own. */
 export const JOB_SECRETS = {
-  CODETINDER_AUTH_KEY: `v1.${AUTH_KEY.epoch}.${AUTH_KEY.keyBase64Url}`,
+  CODETINDER_REPO_PRIVATE_KEY: REPO_PRIVATE_KEY,
   GITHUB_TOKEN: 'secret-github-token',
   GH_TOKEN: 'secret-gh-token',
   ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret-oidc-request-token',

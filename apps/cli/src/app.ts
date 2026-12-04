@@ -16,7 +16,7 @@ import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import { AcpxAgentDriver, AgentAuthStore } from './agent';
 import { CliAuthBrowserOpener, CliAuthClient } from './approval';
-import { AUTH_MODES, auth, SESSION_SOURCES } from './auth';
+import { AUTH_MODES, auth } from './auth';
 import { findRoot } from './checkout';
 import { Clipboard } from './clipboard';
 import { generate } from './generate';
@@ -66,6 +66,12 @@ export const setupCommand = Command.make(
       Flag.withDefault(false),
       Flag.withDescription('Open a pull request that removes CodeTinder instead'),
     ),
+    rotateKey: Flag.Boolean('rotate-key').pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Replace the repository's key pair instead: publicKey by pull request, CODETINDER_REPO_PRIVATE_KEY in GitHub Secrets",
+      ),
+    ),
     skipAuth: Flag.Boolean('skip-auth').pipe(
       Flag.withDefault(false),
       Flag.withDescription("Don't offer to connect a coding agent afterwards"),
@@ -73,7 +79,9 @@ export const setupCommand = Command.make(
     yes: Flag.Boolean('yes').pipe(
       Flag.withAlias('y'),
       Flag.withDefault(false),
-      Flag.withDescription('Push the branch and open the pull request without asking first'),
+      Flag.withDescription(
+        'Push, save the private key and open the pull request without asking first; saving a new key this way needs `gh`',
+      ),
     ),
     dryRun: Flag.Boolean('dry-run').pipe(
       Flag.withDefault(false),
@@ -83,7 +91,7 @@ export const setupCommand = Command.make(
   flags => setup(flags).pipe(Effect.provide(DeveloperLayer), reportFailure),
 ).pipe(
   Command.withDescription(
-    "Add CodeTinder to a GitHub repository. It opens a pull request with the GitHub Actions workflow, CodeTinder's settings and an empty principles document, then offers to connect your coding agent. The branch is made in a temporary clone and pushed with your own git, so your working tree stays as it is. It shows everything first and asks before it pushes. With --uninstall, the pull request removes the workflow and the settings, and keeps your principles.",
+    "Add CodeTinder to a GitHub repository. It opens a pull request with the GitHub Actions workflow, CodeTinder's settings and an empty principles document, and saves the repository's new private key in GitHub Secrets as CODETINDER_REPO_PRIVATE_KEY. Then it offers to connect your coding agent. The branch is made in a temporary clone and pushed with your own git, so your working tree stays as it is. It shows everything first and asks before it pushes. With --uninstall, the pull request removes the workflow and the settings, and keeps your principles. With --rotate-key, it replaces only the key pair.",
   ),
   Command.withShortDescription('Add CodeTinder to a GitHub repository, or remove it'),
 );
@@ -100,9 +108,10 @@ export const authCommand = Command.make(
       Flag.withDescription('How the agent signs in: with your subscription, or an API key'),
       Flag.optional,
     ),
-    session: Flag.Literals('session', SESSION_SOURCES).pipe(
+    publicKey: Flag.String('public-key').pipe(
+      Flag.withMetavar('v1.<key>'),
       Flag.withDescription(
-        'For a Codex, Grok, or Antigravity subscription: sign in afresh for GitHub Actions, or hand over the login on this computer',
+        "The repository's public key to encrypt with; publicKey in this checkout's .codetinder/config.json by default",
       ),
       Flag.optional,
     ),
@@ -110,18 +119,18 @@ export const authCommand = Command.make(
       Flag.withAlias('y'),
       Flag.withDefault(false),
       Flag.withDescription(
-        'Set the secret without asking first, which needs `gh`; you still approve in your browser',
+        'Encrypt and upload without asking first; you still approve in your browser',
       ),
     ),
     dryRun: Flag.Boolean('dry-run').pipe(
       Flag.withDefault(false),
-      Flag.withDescription('Show what would be uploaded and set, then stop'),
+      Flag.withDescription('Show what would be uploaded, then stop'),
     ),
   },
   flags => auth(flags).pipe(Effect.provide(DeveloperLayer), reportFailure),
 ).pipe(
   Command.withDescription(
-    "Connect your coding agent to a GitHub repository. Your credential is encrypted on this computer, and codetinder.dev stores only the ciphertext, once you approve it in your browser; the key that opens it goes only to GitHub, as the one GitHub Actions secret CODETINDER_AUTH_KEY. The GitHub CLI (gh) sets that secret when it is signed in; without it, you copy the key into GitHub yourself. It shows everything it will do and asks before it does any of it. The credential comes from your agent's own login, from stdin, from a hidden prompt, or from an environment variable such as CODETINDER_ANTHROPIC_API_KEY.",
+    "Connect your coding agent to a GitHub repository. Your credential is encrypted on this computer, and codetinder.dev stores only the ciphertext, once you approve it in your browser. It is encrypted with the repository's public key, so only the private key that `setup` saved in GitHub Secrets, CODETINDER_REPO_PRIVATE_KEY, opens it. A subscription signs in again in a temporary home, so your local login stays untouched. An API key comes from stdin, a hidden prompt, or an environment variable such as CODETINDER_ANTHROPIC_API_KEY.",
   ),
   Command.withShortDescription('Connect your coding agent to a GitHub repository'),
 );
@@ -130,7 +139,7 @@ export const prepareCommand = Command.make('prepare', {}, () =>
   prepare(AgentAuthStore.layerFromWorkerClient.pipe(Layer.provide(WorkerClient.layer))),
 ).pipe(
   Command.withDescription(
-    "Install the connected agent's command-line tool when npm doesn't have it, as for Antigravity. Runs in CodeTinder's GitHub Actions workflow, in a step without CODETINDER_AUTH_KEY. It never fails the job: the step after it reports what is missing.",
+    "Install the connected agent's command-line tool when npm doesn't have it, as for Antigravity. Runs in CodeTinder's GitHub Actions workflow, in a step without CODETINDER_REPO_PRIVATE_KEY. It never fails the job: the step after it reports what is missing.",
   ),
   Command.withShortDescription("Install the connected agent's CLI in a GitHub Actions job"),
 );

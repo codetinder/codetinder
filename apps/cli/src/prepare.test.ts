@@ -7,7 +7,7 @@ import * as Layer from 'effect/Layer';
 import * as Path from 'effect/Path';
 import { AgentAuthStore, AgentAuthStoreError } from './agent';
 import { prepare } from './prepare';
-import { AUTH_KEY, consoleText, JOB_SECRETS, testLayer } from './test-support';
+import { AUTH_EPOCH, consoleText, JOB_SECRETS, testLayer } from './test-support';
 import { WorkerClient } from './worker-client';
 
 const storeOf = (stored: AgentName | AgentAuthStoreError['reason']) =>
@@ -17,7 +17,7 @@ const storeOf = (stored: AgentName | AgentAuthStoreError['reason']) =>
         ? Effect.succeed<CiAgentAuthSuccess>({
             projectId: 'gh:42',
             agent: stored,
-            epoch: AUTH_KEY.epoch,
+            epoch: AUTH_EPOCH,
             generation: 1,
             ciphertext: 'A'.repeat(40),
             updatedAt: '2026-01-01T00:00:00Z',

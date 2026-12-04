@@ -8,10 +8,12 @@ import {
   type AgentAuthMode,
   type AgentAuthPayload,
   type AgentName,
-  AUTH_KEY_SECRET_NAME,
-  formatAgentAuthKey,
+  formatRepoPrivateKey,
   oneLine,
-  parseAgentAuthKey,
+  parseRepoPrivateKey,
+  REPO_KEY_VERSION,
+  REPO_PRIVATE_KEY_SECRET_NAME,
+  type RepoPrivateKey,
 } from '@codetinder/core';
 import * as Cause from 'effect/Cause';
 import * as Config from 'effect/Config';
@@ -28,7 +30,7 @@ import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
 import * as Redacted from 'effect/Redacted';
 import * as Ref from 'effect/Ref';
 import * as Schema from 'effect/Schema';
-import { decryptAgentAuth, encryptAgentAuth } from './agent-auth-crypto';
+import { decryptAgentAuth, deriveRepoPublicKey, encryptAgentAuth } from './agent-auth-crypto';
 import { type ChildEnv, inheritEnv, runCaptured } from './shell';
 import { messageOf } from './user-error';
 import { WorkerClient } from './worker-client';
@@ -302,11 +304,11 @@ type ActiveAgentAuth = {
   readonly agent: AgentName;
   readonly mode: AgentAuthMode;
   readonly epoch: string;
-  readonly keyBase64Url: string;
+  readonly privateKey: Redacted.Redacted<RepoPrivateKey>;
   /** The version on codetinder.dev this run last read or wrote. */
   readonly generation: number;
   readonly credential: Credential;
-  /** `npx codetinder auth` has replaced the key: what this run holds must not overwrite it. */
+  /** `npx codetinder auth` has replaced the credential: what this run holds must not overwrite it. */
   readonly isEpochStale: boolean;
   /** The login was renewed, and its save hasn't been acknowledged yet. */
   readonly pendingRotation: PendingRotation | undefined;
@@ -315,20 +317,23 @@ type ActiveAgentAuth = {
 const missingCredential = (message: string) =>
   new AgentFailedError({ reason: 'MissingCredential', message });
 
-const readAuthKey = Effect.fn('agent.readAuthKey')(function* () {
-  const rawKey = yield* Config.Redacted(AUTH_KEY_SECRET_NAME).pipe(Config.option, Effect.orDie);
+const readPrivateKey = Effect.fn('agent.readPrivateKey')(function* () {
+  const rawKey = yield* Config.Redacted(REPO_PRIVATE_KEY_SECRET_NAME).pipe(
+    Config.option,
+    Effect.orDie,
+  );
   if (Option.isNone(rawKey) || Redacted.value(rawKey.value).trim() === '') {
     return yield* missingCredential(
-      `${AUTH_KEY_SECRET_NAME} is not set — run \`npx codetinder auth\` to connect an agent.`,
+      `${REPO_PRIVATE_KEY_SECRET_NAME} is not set. Run \`npx codetinder setup --rotate-key\` to make and save a new one.`,
     );
   }
-  const parsedKey = parseAgentAuthKey(Redacted.value(rawKey.value));
+  const parsedKey = parseRepoPrivateKey(Redacted.value(rawKey.value));
   if (parsedKey === undefined) {
     return yield* missingCredential(
-      `${AUTH_KEY_SECRET_NAME} isn't a CodeTinder key — run \`npx codetinder auth\` to set it again.`,
+      `${REPO_PRIVATE_KEY_SECRET_NAME} isn't a CodeTinder key. Run \`npx codetinder setup --rotate-key\` to replace it.`,
     );
   }
-  return parsedKey;
+  return Redacted.make(formatRepoPrivateKey(parsedKey.keyBase64Url));
 });
 
 const isGitHubActions = Config.String('GITHUB_ACTIONS').pipe(
@@ -384,6 +389,8 @@ export const agentEnv = Effect.fn('agent.env')(function* ({
     TMPDIR: path.join(home, 'tmp'),
     XDG_CONFIG_HOME: path.join(home, '.config'),
     CODEX_HOME: path.join(home, '.codex'),
+    GROK_HOME: path.join(home, '.grok'),
+    GROK_AUTH_PATH: path.join(home, '.grok', 'auth.json'),
     GEMINI_HOME: path.join(home, '.gemini'),
     ...AGENT_LAUNCHES[agent].runtimeEnv,
     ...Object.fromEntries(names.map(name => [name, Redacted.value(credential.value)])),
@@ -449,15 +456,18 @@ const maskInJobLog = Effect.fn('agent.maskInJobLog')(function* (credential: stri
   );
 });
 
-/** The repository's credential, fetched from codetinder.dev and decrypted with the job's key. */
+/**
+ * The repository's credential, fetched from codetinder.dev and decrypted with the job's private key.
+ * The key's public half comes from it too, never from the checkout, which is the pull request's.
+ */
 const loadAgentAuth = Effect.fn('agent.loadAgentAuth')(function* () {
-  const { epoch, keyBase64Url } = yield* readAuthKey();
+  const privateKey = yield* readPrivateKey();
   const store = yield* AgentAuthStore;
-  const stored = yield* store.get().pipe(
+  const { agent, epoch, generation, ciphertext } = yield* store.get().pipe(
     Effect.mapError(({ reason, message }) =>
       reason === 'NotFound'
         ? missingCredential(
-            'codetinder.dev has no credential for this repository — run `npx codetinder auth` to connect an agent.',
+            'codetinder.dev has no credential for this repository. Run `npx codetinder auth` to connect an agent.',
           )
         : new AgentFailedError({
             reason: 'Failed',
@@ -465,36 +475,27 @@ const loadAgentAuth = Effect.fn('agent.loadAgentAuth')(function* () {
           }),
     ),
   );
-  if (stored.epoch !== epoch) {
-    return yield* missingCredential(
-      `${AUTH_KEY_SECRET_NAME} doesn't match the stored encrypted credential — re-run \`npx codetinder auth\` to replace both.`,
-    );
-  }
-  const { agent, generation, ciphertext } = stored;
   const payload = yield* decryptAgentAuth({
-    keyBase64Url,
+    privateKey: Redacted.value(privateKey),
     agent,
     epoch,
     generation,
     ciphertext,
   }).pipe(
-    Effect.mapError(({ message }) =>
+    Effect.mapError(({ reason, message }) =>
       missingCredential(
-        `couldn't decrypt the stored credential: ${message} — re-run \`npx codetinder auth\`.`,
+        reason === 'DecryptFailed'
+          ? `${REPO_PRIVATE_KEY_SECRET_NAME} doesn't match the stored credential. Merge any pending key-rotation pull request and re-run \`npx codetinder auth\`, or run \`npx codetinder setup --rotate-key\` if the private key was lost.`
+          : `couldn't decrypt the stored credential: ${message}. Re-run \`npx codetinder auth\`.`,
       ),
     ),
   );
-  if (payload.agent !== agent) {
-    return yield* missingCredential(
-      `the stored credential is for ${payload.agent}, not ${agent} — re-run \`npx codetinder auth\`.`,
-    );
-  }
   yield* maskInJobLog(payload.secret);
   return {
     agent,
     mode: payload.mode,
     epoch,
-    keyBase64Url,
+    privateKey,
     generation,
     credential: yield* toCredential(payload),
     isEpochStale: false,
@@ -503,7 +504,7 @@ const loadAgentAuth = Effect.fn('agent.loadAgentAuth')(function* () {
 });
 
 const explainFailure = ({
-  activeAuth: { agent, credential, epoch, keyBase64Url },
+  activeAuth: { agent, credential, privateKey },
   renewedCredential,
   exitCode,
   stderr,
@@ -520,25 +521,26 @@ const explainFailure = ({
       return new AgentFailedError({
         reason: 'SessionSuperseded',
         message:
-          'Your rotating agent session was superseded by another run or local login — start a new run or re-run `npx codetinder auth`',
+          'Your rotating agent session was superseded by another run or a new login: start a new run or re-run `npx codetinder auth`',
       });
     }
     return missingCredential(
-      `${label} refused the encrypted credential that ${AUTH_KEY_SECRET_NAME} opens — renew it with \`npx codetinder auth\``,
+      `${label} refused the encrypted credential that ${REPO_PRIVATE_KEY_SECRET_NAME} opens: renew it with \`npx codetinder auth\``,
     );
   }
   if (agent === 'agy' && COMMAND_MISSING.test(stderr)) {
     return new AgentFailedError({
       reason: 'NotInstalled',
       message:
-        "the Antigravity CLI (`agy`) isn't installed on this runner — run `npx codetinder setup` to update the workflow, whose `codetinder prepare` step installs it, or install it with `curl -fsSL https://antigravity.google/cli/install.sh | bash`",
+        "the Antigravity CLI (`agy`) isn't installed on this runner. Run `npx codetinder setup` to update the workflow, whose `codetinder prepare` step installs it, or install it with `curl -fsSL https://antigravity.google/cli/install.sh | bash`",
     });
   }
   const line = [
     ...secretStrings(Redacted.value(credential.value)),
     ...secretStrings(Redacted.value(renewedCredential.value)),
-    formatAgentAuthKey({ epoch, keyBase64Url }),
-    keyBase64Url,
+    Redacted.value(privateKey),
+    // The key without its version, as a decoder would quote it.
+    Redacted.value(privateKey).slice(`${REPO_KEY_VERSION}.`.length),
   ].reduce((text, secret) => text.replaceAll(secret, '***'), failureLine(stderr));
   return new AgentFailedError({
     reason: 'Failed',
@@ -594,27 +596,20 @@ const makeAcpxAgentDriver = Effect.gen(function* () {
     Effect.provideService(AgentAuthStore, store),
   );
 
-  const sealRotation = (
-    { agent, mode, epoch, keyBase64Url }: ActiveAgentAuth,
+  const sealRotation = Effect.fnUntraced(function* (
+    { agent, mode, epoch, privateKey }: ActiveAgentAuth,
     expectedGeneration: number,
     secret: string,
-  ) =>
-    encryptAgentAuth({
-      keyBase64Url,
+  ) {
+    const ciphertext = yield* encryptAgentAuth({
+      publicKey: yield* deriveRepoPublicKey(Redacted.value(privateKey)),
       agent,
       epoch,
       generation: expectedGeneration + 1,
       payload: { v: 1, agent, mode, secret },
-    }).pipe(
-      Effect.map(
-        (ciphertext): CiRotateAgentAuthPayload => ({
-          agent,
-          epoch,
-          expectedGeneration,
-          ciphertext,
-        }),
-      ),
-    );
+    });
+    return { agent, epoch, expectedGeneration, ciphertext } satisfies CiRotateAgentAuthPayload;
+  });
 
   const reportTransientRotationFailure = (
     state: ActiveAgentAuth,
@@ -747,7 +742,7 @@ const makeAcpxAgentDriver = Effect.gen(function* () {
       .makeTempDirectoryScoped({ prefix: 'codetinder-agent-' })
       .pipe(Effect.flatMap(fs.realPath), Effect.orDie);
     yield* Effect.forEach(
-      ['tmp', '.config', '.codex', '.gemini', 'launch'],
+      ['tmp', '.config', '.codex', '.grok', '.gemini', 'launch'],
       name => fs.makeDirectory(path.join(home, name), { mode: 0o700 }),
       { discard: true },
     ).pipe(Effect.orDie);

@@ -22,6 +22,9 @@ export const ReposHandlers = HttpApiBuilder.group(
       closeSetupPr: Effect.fn(function* ({ params }) {
         return yield* setup.closeSetupPr({ user: yield* CurrentSessionUser, ...params });
       }),
+      clearAgentAuth: Effect.fn(function* ({ params }) {
+        return yield* setup.clearAgentAuth({ user: yield* CurrentSessionUser, ...params });
+      }),
     });
   }),
 );

@@ -3,6 +3,14 @@ import * as Schema from 'effect/Schema';
 /** Where a project's CodeTinder config lives, relative to the repo root. */
 export const PROJECT_CONFIG_PATH = '.codetinder/config.json';
 
+export const REPO_KEY_VERSION = 'v1';
+
+/** Versioned 32-byte raw X25519 public key (`v1.<43 base64url chars>`), safe to commit to git. */
+export const RepoPublicKeySchema = Schema.String.check(
+  Schema.isPattern(/^v1\.[A-Za-z0-9_-]{43}$/u),
+);
+export type RepoPublicKey = typeof RepoPublicKeySchema.Type;
+
 export const AGENT_NAMES = ['claude', 'codex', 'grok', 'agy'] as const;
 export const AgentNameSchema = Schema.Literals(AGENT_NAMES);
 export type AgentName = typeof AgentNameSchema.Type;
@@ -27,6 +35,12 @@ export const ProjectConfigSchema = Schema.Struct({
     AgentNameSchema.annotate({
       description:
         'Optional default agent CLI run through acpx (GitHub Actions uses the connected credential)',
+    }),
+  ),
+  publicKey: Schema.optionalKey(
+    RepoPublicKeySchema.annotate({
+      description:
+        'X25519 public key used to seal repository credentials locally for GitHub Actions',
     }),
   ),
 });

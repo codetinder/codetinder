@@ -42,7 +42,7 @@ describe('AGENT_PROVIDERS', () => {
 });
 
 describe('MANAGED_SECRET_NAMES', () => {
-  it('holds only CODETINDER_AUTH_KEY', () => {
-    expect(MANAGED_SECRET_NAMES).toEqual(['CODETINDER_AUTH_KEY']);
+  it('holds only CODETINDER_REPO_PRIVATE_KEY', () => {
+    expect(MANAGED_SECRET_NAMES).toEqual(['CODETINDER_REPO_PRIVATE_KEY']);
   });
 });

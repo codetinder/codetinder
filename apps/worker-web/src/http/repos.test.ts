@@ -162,7 +162,7 @@ describe('POST /api/repos/:owner/:repo/setup/close', () => {
       body: {
         code: 'ConflictError',
         message:
-          'No open setup pull request was found on acme/web — it may already be closed or merged.',
+          'No open setup pull request was found on acme/web. It may already be closed or merged.',
       },
     });
   });

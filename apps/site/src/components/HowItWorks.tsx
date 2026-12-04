@@ -20,7 +20,7 @@ const STAGES: readonly Stage[] = [
   },
   {
     title: 'Swipe',
-    body: "Each card is one change, shown as a diff. Swipe right on the ones you'd keep, left on the ones you wouldn't — on desktop or phone. Anyone with push access can swipe.",
+    body: "Each card is one change, shown as a diff. Swipe right on the ones you'd keep, left on the ones you wouldn't, on desktop or phone. Anyone with push access can swipe.",
     visual: (
       // Drawn at the demo phone's scale.
       <div className="p-[1em] pr-[2.5em] text-[calc(19_*_var(--u))]">

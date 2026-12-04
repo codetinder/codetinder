@@ -24,12 +24,14 @@ describe('RemoveProjectDialog', () => {
     const markup = await render({ setupState: 'SetupOpen', setupPrUrl });
     expect(markup).toContain('Close setup PR');
     expect(markup).toContain('Cancel');
+    expect(markup).toContain('>CODETINDER_REPO_PRIVATE_KEY</code>');
     expect(markup).not.toContain('npx codetinder setup');
   });
 
   it('hands over the uninstall command once CodeTinder is merged', async () => {
     const markup = await render({ setupState: 'Ready' });
     expect(markup).toContain('>npx codetinder setup --uninstall</code>');
+    expect(markup).toContain('>CODETINDER_REPO_PRIVATE_KEY</code>');
     expect(markup).toContain('>Copy</span>');
     expect(markup).toContain('>Close</button>');
     expect(markup).not.toContain('Close setup PR');

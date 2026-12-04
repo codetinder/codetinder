@@ -13,7 +13,7 @@ import { messageOf, userError } from './user-error';
 const AGY_INSTALLER_URL = 'https://antigravity.google/cli/install.sh';
 
 /**
- * All a vendor's installer inherits. The step holds no `CODETINDER_AUTH_KEY`, but it does hold what
+ * All a vendor's installer inherits. The step holds no `CODETINDER_REPO_PRIVATE_KEY`, but it does hold what
  * mints the job's OIDC token, which would fetch or replace the repository's stored credential.
  */
 const INSTALLER_ENV_NAMES = [

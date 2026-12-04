@@ -1,6 +1,5 @@
 import {
   AGENT_INSTRUCTION_FILES,
-  AUTH_KEY_SECRET_NAME,
   CODETINDER_WORKFLOW_PATH,
   type GitHubRepoFile,
   githubComparePrUrl,
@@ -9,12 +8,18 @@ import {
   PROJECT_CONFIG_PATH,
   REMOVAL_PR_BRANCH,
   REMOVAL_PR_TITLE,
+  REPO_PRIVATE_KEY_SECRET_NAME,
+  type RepoPublicKey,
+  ROTATE_KEY_PR_BRANCH,
+  ROTATE_KEY_PR_TITLE,
   removalGitHubPlan,
   removalPullRequestDescription,
+  rotateKeyPullRequestDescription,
   SETUP_PR_BRANCH,
   SETUP_PR_TITLE,
   setupGitHubPlan,
   setupPullRequestDescription,
+  withConfigPublicKey,
 } from '@codetinder/core';
 import * as Console from 'effect/Console';
 import * as Prompt from 'effect/cli/Prompt';
@@ -24,11 +29,13 @@ import * as Option from 'effect/Option';
 import * as Path from 'effect/Path';
 import * as Schema from 'effect/Schema';
 import * as Stdio from 'effect/Stdio';
-import { CliAuthBrowserOpener } from './approval';
+import { generateRepoKeyPair, type RepoKeyPair } from './agent-auth-crypto';
+import { CliAuthClient, offerToOpen } from './approval';
 import { auth } from './auth';
-import { decodeUtf8 } from './checkout';
+import { decodeProjectConfig, decodeUtf8 } from './checkout';
 import { githubRepoArg, isGhReady, runGh } from './gh';
 import { type GitHubRemote, resolveRemote } from './remotes';
+import { saveKeyArgs, saveRepoPrivateKey, secretsUrl } from './repo-key';
 import { developerGit } from './shell';
 import { userError } from './user-error';
 
@@ -36,6 +43,7 @@ export type SetupFlags = {
   readonly repo: Option.Option<string>;
   readonly remote: Option.Option<string>;
   readonly uninstall: boolean;
+  readonly rotateKey: boolean;
   readonly skipAuth: boolean;
   readonly yes: boolean;
   readonly dryRun: boolean;
@@ -171,6 +179,10 @@ type Proposal = {
   )[];
   /** What the developer should know besides: the files left alone, what is theirs to do. */
   readonly notes: readonly string[];
+  /** Made for this pull request. Its private half still has to reach GitHub Secrets. */
+  readonly newKeyPair?: RepoKeyPair;
+  /** The public key the repository has, or will once this is merged. */
+  readonly publicKey?: RepoPublicKey | undefined;
 };
 
 const planSetup = Effect.fn('setup.planSetup')(function* (root: string) {
@@ -180,12 +192,20 @@ const planSetup = Effect.fn('setup.planSetup')(function* (root: string) {
       Effect.map(file => (file._tag === 'Missing' ? [] : [{ path, file }])),
     ),
   );
+  const existingConfig = yield* readRepoFile(root, PROJECT_CONFIG_PATH);
+  const config =
+    existingConfig._tag === 'Text' ? decodeProjectConfig(existingConfig.content) : Option.none();
+  const existingPublicKey = Option.getOrUndefined(config)?.publicKey;
+  const isKeyMissing =
+    existingConfig._tag === 'Missing' || (Option.isSome(config) && existingPublicKey === undefined);
+  const newKeyPair = isKeyMissing ? yield* generateRepoKeyPair() : undefined;
   const plan = setupGitHubPlan({
     toolchain: guessToolchain(yield* fs.readDirectory(root)),
     existingWorkflow: yield* readRepoFile(root, CODETINDER_WORKFLOW_PATH),
-    existingConfig: yield* readRepoFile(root, PROJECT_CONFIG_PATH),
+    existingConfig,
     existingPrinciples: yield* readRepoFile(root, PRINCIPLES_PATH),
     agentInstructions: instructions.flat(),
+    ...(newKeyPair === undefined ? {} : { publicKey: newKeyPair.publicKey }),
   });
   return {
     branch: SETUP_PR_BRANCH,
@@ -198,6 +218,43 @@ const planSetup = Effect.fn('setup.planSetup')(function* (root: string) {
       ),
       ...plan.notices,
     ],
+    ...(newKeyPair === undefined ? {} : { newKeyPair }),
+    publicKey: newKeyPair?.publicKey ?? existingPublicKey,
+  } satisfies Proposal;
+});
+
+/** A new key pair for a repository that is set up: its configuration's `publicKey`, and nothing else. */
+const planRotation = Effect.fn('setup.planRotation')(function* (
+  root: string,
+  repoFullName: string,
+  baseBranch: string,
+) {
+  const config = yield* readRepoFile(root, PROJECT_CONFIG_PATH);
+  if (config._tag === 'Missing') {
+    return yield* userError(
+      `${repoFullName} has no ${PROJECT_CONFIG_PATH} on ${baseBranch}. Run \`npx codetinder setup\` first, and merge its pull request.`,
+    );
+  }
+  const newKeyPair = yield* generateRepoKeyPair();
+  const { publicKey } = newKeyPair;
+  const content =
+    config._tag === 'Text' ? withConfigPublicKey(config.content, publicKey) : undefined;
+  if (content === undefined) {
+    return yield* userError(
+      `${PROJECT_CONFIG_PATH} on ${baseBranch} isn't valid. Fix it, then run this again.`,
+    );
+  }
+  const { origin } = yield* CliAuthClient;
+  return {
+    branch: ROTATE_KEY_PR_BRANCH,
+    title: ROTATE_KEY_PR_TITLE,
+    body: rotateKeyPullRequestDescription(publicKey),
+    files: [{ action: 'update', path: PROJECT_CONFIG_PATH, content }],
+    notes: [
+      `The new key can't open the credential stored on ${origin}, so CodeTinder can't run your agent until you run \`npx codetinder auth\` again. If the old key leaked, also revoke or renew your agent's token.`,
+    ],
+    newKeyPair,
+    publicKey,
   } satisfies Proposal;
 });
 
@@ -222,25 +279,48 @@ const planRemoval = Effect.fn('setup.planRemoval')(function* (root: string, repo
     files: plan.filesToDelete.map(path => ({ action: 'delete', path })),
     notes: [
       `${PRINCIPLES_PATH} stays: your coding principles are yours to keep.`,
-      `The secret ${AUTH_KEY_SECRET_NAME} isn't in the repository's files. Delete it at https://github.com/${repoFullName}/settings/secrets/actions`,
+      `The secret ${REPO_PRIVATE_KEY_SECRET_NAME} isn't in the repository's files. Delete it at ${secretsUrl(repoFullName)}`,
     ],
   } satisfies Proposal;
 });
 
+const describeNewKey = ({
+  repoFullName,
+  isRotation,
+  hasGh,
+}: {
+  readonly repoFullName: string;
+  readonly isRotation: boolean;
+  readonly hasGh: boolean;
+}): string => {
+  const [publicKeyVerb, privateKeyVerb] = isRotation ? ['Updates', 'Replaces'] : ['Adds', 'Saves'];
+  return `The repository gets a new key pair, made on this computer:\n${indented([
+    `${publicKeyVerb} publicKey in ${PROJECT_CONFIG_PATH}`,
+    `${privateKeyVerb} ${REPO_PRIVATE_KEY_SECRET_NAME} in GitHub Secrets`,
+  ])}\n${
+    hasGh
+      ? `The private key is piped over stdin to:\n  gh ${saveKeyArgs(repoFullName).join(' ')}`
+      : `You copy the private key into GitHub yourself (no \`gh\` needed), at:\n  ${secretsUrl(repoFullName)}`
+  }`;
+};
+
 const describeProposal = ({
   remote: { name, repoFullName },
   baseBranch,
-  proposal: { branch, files, notes },
+  proposal: { branch, files, notes, newKeyPair },
+  isRotation,
   hasGh,
 }: {
   readonly remote: GitHubRemote;
   readonly baseBranch: string;
   readonly proposal: Proposal;
+  readonly isRotation: boolean;
   readonly hasGh: boolean;
 }): string => {
   const sections = [
     `Repository:   ${repoFullName}\nRemote:       ${name}\nBase branch:  ${baseBranch}\nNew branch:   ${branch}`,
     `The pull request will:\n${indented(files.map(({ action, path }) => `${action} ${path}`))}`,
+    ...(newKeyPair === undefined ? [] : [describeNewKey({ repoFullName, isRotation, hasGh })]),
     ...notes,
     `The branch is made in a temporary clone, so your working tree stays as it is. ${
       hasGh
@@ -353,16 +433,15 @@ const openPullRequest = Effect.fn('setup.openPullRequest')(function* ({
   proposal: { branch, title, body },
   compareUrl,
   hasGh,
-  isInteractive,
+  canPrompt,
 }: {
   readonly repoFullName: string;
   readonly baseBranch: string;
   readonly proposal: Proposal;
   readonly compareUrl: string;
   readonly hasGh: boolean;
-  readonly isInteractive: boolean;
+  readonly canPrompt: boolean;
 }) {
-  yield* Console.log(`Pushed the branch ${branch}.`);
   if (hasGh) {
     const created = yield* runGh(
       [
@@ -393,40 +472,54 @@ const openPullRequest = Effect.fn('setup.openPullRequest')(function* ({
     }
   }
   yield* Console.log(`Open the pull request here, then merge it:\n\n${compareUrl}\n`);
-  if (!isInteractive) return;
-  const browser = yield* CliAuthBrowserOpener;
-  yield* browser.open(compareUrl);
+  if (!canPrompt) return;
+  yield* offerToOpen({
+    message: 'Open the pull request',
+    url: compareUrl,
+    doneTitle: "I've opened it",
+  });
 });
 
-/** Proposes the change as a pull request. Whether the repository has it, or is about to. */
+const PROPOSAL_BRANCHES = {
+  setup: SETUP_PR_BRANCH,
+  uninstall: REMOVAL_PR_BRANCH,
+  'rotate-key': ROTATE_KEY_PR_BRANCH,
+} as const;
+
+type SetupAction = keyof typeof PROPOSAL_BRANCHES;
+
+/** The repository's key to connect an agent with; none for a configuration CodeTinder can't read. */
+type InPlace = { readonly publicKey: RepoPublicKey | undefined };
+
+/** Proposes the change as a pull request; none unless the repository has it, or is about to. */
 const propose = Effect.fn('setup.propose')(function* ({
   remote,
-  uninstall,
+  action,
   yes,
   dryRun,
   isInteractive,
-}: Pick<SetupFlags, 'uninstall' | 'yes' | 'dryRun'> & {
+}: Pick<SetupFlags, 'yes' | 'dryRun'> & {
   readonly remote: GitHubRemote;
+  readonly action: SetupAction;
   readonly isInteractive: boolean;
 }) {
   const { repoFullName } = remote;
   yield* Console.log(`Reading ${repoFullName}…`);
-  const { baseBranch, hasBranch } = yield* readRemoteBranches(
-    remote,
-    uninstall ? REMOVAL_PR_BRANCH : SETUP_PR_BRANCH,
-  );
+  const { baseBranch, hasBranch } = yield* readRemoteBranches(remote, PROPOSAL_BRANCHES[action]);
   const root = yield* cloneBase(remote, baseBranch);
-  const proposal: Proposal = uninstall
-    ? yield* planRemoval(root, repoFullName)
-    : yield* planSetup(root);
-  const { branch, title, body, files, notes } = proposal;
+  const proposal: Proposal = yield* (() => {
+    if (action === 'uninstall') return planRemoval(root, repoFullName);
+    if (action === 'rotate-key') return planRotation(root, repoFullName, baseBranch);
+    return planSetup(root);
+  })();
+  const { branch, title, body, files, notes, newKeyPair, publicKey } = proposal;
   if (files.length === 0) {
     yield* Console.log(
-      uninstall
+      action === 'uninstall'
         ? `Nothing to remove: ${repoFullName} has no CodeTinder workflow or config.`
         : [`${repoFullName} already has CodeTinder set up.`, ...notes].join('\n\n'),
     );
-    return true;
+    return Option.some<InPlace>({ publicKey });
   }
 
   const hasGh = yield* isGhReady;
@@ -439,22 +532,38 @@ const propose = Effect.fn('setup.propose')(function* ({
   });
   if (hasBranch) {
     yield* reportExistingBranch({ remote, branch, compareUrl, hasGh });
-    return false;
+    return Option.none<InPlace>();
   }
-  yield* Console.log(describeProposal({ remote, baseBranch, proposal, hasGh }));
+  // The private key would be made and lost, with nobody there to copy it.
+  if (newKeyPair !== undefined && !hasGh && !dryRun && (yes || !isInteractive)) {
+    return yield* userError(
+      isInteractive
+        ? `Nothing was pushed: --yes requires \`gh\` to save ${REPO_PRIVATE_KEY_SECRET_NAME}. Install and sign in to \`gh\` (\`gh auth login\`), or run without --yes to copy it yourself.`
+        : `Nothing was pushed: without a terminal to copy ${REPO_PRIVATE_KEY_SECRET_NAME} in, install and sign in to \`gh\` (\`gh auth login\`).`,
+    );
+  }
+  yield* Console.log(
+    describeProposal({
+      remote,
+      baseBranch,
+      proposal,
+      isRotation: action === 'rotate-key',
+      hasGh,
+    }),
+  );
   if (dryRun) {
     yield* Console.log('Dry run: nothing was pushed.');
-    return false;
+    return Option.none<InPlace>();
   }
   if (!yes && !isInteractive) {
     yield* Console.log('Nothing was pushed: without a terminal to confirm in, pass --yes.');
-    return false;
+    return Option.none<InPlace>();
   }
   const isConfirmed =
     yes || (yield* Prompt.Confirm({ message: `Open this pull request on ${repoFullName}?` }));
   if (!isConfirmed) {
     yield* Console.log('Nothing was pushed.');
-    return false;
+    return Option.none<InPlace>();
   }
   yield* pushProposal({
     root,
@@ -462,23 +571,53 @@ const propose = Effect.fn('setup.propose')(function* ({
     ...(remote.pushUrl === undefined ? {} : { pushUrl: remote.pushUrl }),
     proposal,
   });
+  yield* Console.log(`Pushed the branch ${branch}.`);
+  // Before anything else can stop the run: the private key is kept nowhere else.
+  if (newKeyPair !== undefined) {
+    const command = `npx codetinder setup${action === 'rotate-key' ? ' --rotate-key' : ''}`;
+    yield* saveRepoPrivateKey({
+      repo: repoFullName,
+      privateKey: newKeyPair.privateKey,
+      hasGh,
+      isInteractive,
+      yes,
+      recovery: `To make a new one, delete the branch with \`git push ${remote.name} --delete ${branch}\` and run \`${command}\` again, or run \`npx codetinder setup --rotate-key\` once its pull request is merged.`,
+    });
+  }
   yield* openPullRequest({
     repoFullName,
     baseBranch,
     proposal,
     compareUrl,
     hasGh,
-    isInteractive,
+    canPrompt: isInteractive && !yes,
   });
-  return true;
+  return Option.some<InPlace>({ publicKey });
 }, Effect.scoped);
 
 /**
- * Adds CodeTinder to a GitHub repository, or with `uninstall` removes it, as a pull request pushed
- * with the developer's own git. Nothing is pushed until they have seen it all and said yes.
+ * Adds CodeTinder to a GitHub repository, removes it with `uninstall`, or replaces its key pair with
+ * `rotateKey`, as a pull request pushed with the developer's own git. Nothing is pushed until they
+ * have seen it all and said yes.
  */
 export const setup = Effect.fn('setup.run')(
-  function* ({ repo, remote: remoteName, uninstall, skipAuth, yes, dryRun }: SetupFlags) {
+  function* ({
+    repo,
+    remote: remoteName,
+    uninstall,
+    rotateKey,
+    skipAuth,
+    yes,
+    dryRun,
+  }: SetupFlags) {
+    if (uninstall && rotateKey) {
+      return yield* userError('Use either --uninstall or --rotate-key, not both.');
+    }
+    const action = ((): SetupAction => {
+      if (uninstall) return 'uninstall';
+      if (rotateKey) return 'rotate-key';
+      return 'setup';
+    })();
     const stdio = yield* Stdio.Stdio;
     const isInteractive = yield* stdio.stdinIsTerminal;
     const remote = yield* resolveRemote({
@@ -486,24 +625,38 @@ export const setup = Effect.fn('setup.run')(
       remote: remoteName,
       canAsk: isInteractive && !yes && !dryRun,
     });
-    const isInPlace = yield* propose({ remote, uninstall, yes, dryRun, isInteractive });
-    if (!isInPlace || uninstall || skipAuth || dryRun) return;
+    const inPlace = yield* propose({ remote, action, yes, dryRun, isInteractive });
+    if (Option.isNone(inPlace) || uninstall || dryRun) return;
+    // A rotation leaves the stored credential unreadable, so what is next is said whatever was skipped.
+    if (skipAuth && !rotateKey) return;
 
     const { repoFullName } = remote;
+    const { publicKey } = inPlace.value;
+    if (publicKey === undefined) {
+      return yield* Console.log(
+        `\nNext: ${PROJECT_CONFIG_PATH} needs a publicKey before you can connect an agent. Make it a regular file with valid settings, then run \`npx codetinder setup\` again.`,
+      );
+    }
     const shouldConnect =
       isInteractive &&
       !yes &&
+      !skipAuth &&
       (yield* Prompt.Confirm({ message: 'Connect a coding agent now?', initial: true }));
     if (!shouldConnect) {
+      // The key is named: this checkout won't have it until the pull request is merged and pulled.
+      const authCommand = `npx codetinder auth --repo ${repoFullName} --public-key ${publicKey}`;
+      const { origin } = yield* CliAuthClient;
       return yield* Console.log(
-        `\nNext: run \`npx codetinder auth --repo ${repoFullName}\` to connect a coding agent.`,
+        rotateKey
+          ? `\nNext: run \`${authCommand}\` (or remove the old stored credential on ${origin}/projects/${repoFullName}).`
+          : `\nNext: run \`${authCommand}\` to connect a coding agent.`,
       );
     }
     yield* auth({
       repo: Option.some(repoFullName),
       agent: Option.none(),
       mode: Option.none(),
-      session: Option.none(),
+      publicKey: Option.some(publicKey),
       yes: false,
       dryRun: false,
     });

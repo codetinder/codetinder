@@ -196,7 +196,7 @@ const rewriteSection = (tone: ProjectConfig['tone'], rewrite: RewriteOutcome): s
   }
   if (rewrite._tag === 'Unchanged') {
     return tone === 'mischievous'
-      ? 'Your changed code already fits your principles — nothing to rewrite.'
+      ? 'Your changed code already fits your principles. Nothing to rewrite.'
       : 'No code changes were needed to match the principles.';
   }
   return tone === 'mischievous'
@@ -229,12 +229,12 @@ export const githubLearnNote = ({
   const heading = (() => {
     if (tone === 'mischievous') {
       return delivery._tag === 'PullRequest'
-        ? `💘 **Learned your type — opened #${delivery.number}**`
-        : `💘 **Learned your type — pushed ${code(delivery.sha.slice(0, 7))}**`;
+        ? `💘 **Learned your type: opened #${delivery.number}**`
+        : `💘 **Learned your type: pushed ${code(delivery.sha.slice(0, 7))}**`;
     }
     return delivery._tag === 'PullRequest'
-      ? `**CodeTinder learned from your swipes — opened #${delivery.number}**`
-      : `**CodeTinder learned from your swipes — pushed ${code(delivery.sha.slice(0, 7))}**`;
+      ? `**CodeTinder learned from your swipes: opened #${delivery.number}**`
+      : `**CodeTinder learned from your swipes: pushed ${code(delivery.sha.slice(0, 7))}**`;
   })();
   const deliveryLine =
     delivery._tag === 'PullRequest'

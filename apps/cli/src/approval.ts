@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import {
   type CliAuthCreateRequestPayload,
   type CliAuthCreateRequestSuccess,
@@ -6,6 +7,7 @@ import {
 import { AGENT_AUTH_REQUEST_TTL_MS, type AgentAuthRequestStatus } from '@codetinder/core';
 import * as Console from 'effect/Console';
 import * as Context from 'effect/Context';
+import * as Prompt from 'effect/cli/Prompt';
 import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
 import * as FetchHttpClient from 'effect/http/FetchHttpClient';
@@ -16,7 +18,7 @@ import * as ChildProcess from 'effect/process/ChildProcess';
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
 import * as Schedule from 'effect/Schedule';
 import * as Schema from 'effect/Schema';
-import { CREDENTIAL_ENV_NAMES, dropEnv } from './shell';
+import { cleanToolEnv } from './shell';
 import { messageOf, userError } from './user-error';
 import { readOrigin } from './worker-client';
 
@@ -152,7 +154,8 @@ export class CliAuthBrowserOpener extends Context.Service<
             const { command, args } = openerFor(parsedUrl.href);
             const opener = yield* spawner.spawn(
               ChildProcess.make(command, args, {
-                env: dropEnv(CREDENTIAL_ENV_NAMES),
+                cwd: tmpdir(),
+                env: yield* cleanToolEnv(),
                 extendEnv: true,
                 stdin: 'ignore',
                 stdout: 'ignore',
@@ -170,6 +173,28 @@ export class CliAuthBrowserOpener extends Context.Service<
   );
 }
 
+/** Opens a page in the browser if the developer wants that; they may have been there already. */
+export const offerToOpen = Effect.fn('approval.offerToOpen')(function* ({
+  message,
+  url,
+  doneTitle,
+}: {
+  readonly message: string;
+  readonly url: string;
+  readonly doneTitle: string;
+}) {
+  const choice = yield* Prompt.Select({
+    message,
+    choices: [
+      { title: 'Open in browser', value: 'open' },
+      { title: doneTitle, value: 'done' },
+    ],
+  });
+  if (choice === 'done') return;
+  const browser = yield* CliAuthBrowserOpener;
+  yield* browser.open(url);
+});
+
 /**
  * Has the developer approve storing an encrypted credential, signed in to GitHub in their browser.
  * It ends well only when they have: codetinder.dev then holds the ciphertext.
@@ -177,26 +202,32 @@ export class CliAuthBrowserOpener extends Context.Service<
 export const requestApproval = Effect.fn('approval.request')(function* ({
   payload,
   isInteractive,
+  yes,
 }: {
   readonly payload: CliAuthCreateRequestPayload;
   readonly isInteractive: boolean;
+  readonly yes: boolean;
 }) {
   const { origin, createRequest, getRequestStatus } = yield* CliAuthClient;
   const request = yield* createRequest(payload).pipe(
     Effect.mapError(({ message }) =>
       userError(
-        `Couldn't upload the encrypted credential to ${origin}: ${message.replace(/\.$/, '')}. Nothing in GitHub Secrets was changed.`,
+        `Couldn't upload the encrypted credential to ${origin}: ${message.replace(/\.$/, '')}. Nothing was stored.`,
       ),
     ),
   );
   const { approveUrl, userCode } = request;
   yield* Console.log(
-    `\nConfirmation code:  ${userCode}\nApprove in browser: ${approveUrl}\n(Expires in 10 minutes — confirm the code matches before approving.)\n`,
+    `\nConfirmation code:  ${userCode}\nApprove in browser: ${approveUrl}\n(Expires in 10 minutes. Confirm the code matches before approving.)\n`,
   );
-  if (isInteractive) {
-    const browser = yield* CliAuthBrowserOpener;
-    yield* browser.open(approveUrl);
+  if (isInteractive && !yes) {
+    yield* offerToOpen({
+      message: 'Approve the upload',
+      url: approveUrl,
+      doneTitle: "I've already approved it",
+    });
   }
+  yield* Console.log('Waiting for approval...');
 
   const readStatus = getRequestStatus(request).pipe(
     Effect.catchTag('CliAuthClientError', ({ reason }) =>
@@ -217,11 +248,9 @@ export const requestApproval = Effect.fn('approval.request')(function* ({
   );
   if (status === 'approved') return;
   if (status === 'rejected') {
-    return yield* userError(
-      'Upload was rejected in the browser. Nothing in GitHub Secrets was changed.',
-    );
+    return yield* userError('Upload was rejected in the browser. Nothing was stored.');
   }
   return yield* userError(
-    'Approval link expired before it was approved. Run `npx codetinder auth` again; nothing in GitHub Secrets was changed.',
+    'Approval link expired before it was approved. Nothing was stored. Run `npx codetinder auth` again.',
   );
 });

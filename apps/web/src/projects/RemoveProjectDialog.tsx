@@ -1,9 +1,9 @@
 import type { RepoSummary } from '@codetinder/api/github';
 import {
-  AUTH_KEY_SECRET_NAME,
   CODETINDER_WORKFLOW_PATH,
   PRINCIPLES_PATH,
   PROJECT_CONFIG_PATH,
+  REPO_PRIVATE_KEY_SECRET_NAME,
 } from '@codetinder/core';
 import { cn } from '@codetinder/ui';
 import { useAtom } from '@effect/atom-react';
@@ -106,14 +106,15 @@ export const RemoveProjectDialog = ({
         <p className={dialogChangeTextClass}>
           {isSetupOpen ? (
             <>
-              Delete <code className={dialogCodeClass}>{AUTH_KEY_SECRET_NAME}</code> in GitHub
-              Secrets to revoke any connected agent.
+              Delete <code className={dialogCodeClass}>{REPO_PRIVATE_KEY_SECRET_NAME}</code> in
+              GitHub Secrets to make any stored credential unreadable.
             </>
           ) : (
             <>
-              Past rounds stay on codetinder.dev. Delete{' '}
-              <code className={dialogCodeClass}>{AUTH_KEY_SECRET_NAME}</code> in GitHub Secrets to
-              revoke the stored credential.
+              Past rounds stay on codetinder.dev. Use Remove credential on the repo page, or delete{' '}
+              <code className={dialogCodeClass}>{REPO_PRIVATE_KEY_SECRET_NAME}</code> in GitHub
+              Secrets to make it unreadable (revoke the underlying token with your provider if
+              needed).
             </>
           )}
         </p>

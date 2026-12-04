@@ -1,6 +1,6 @@
-// Owns `agent_auth` and `agent_auth_requests` (migrations/0003_agent_auth.sql and
-// 0004_agent_auth_request_repo.sql). The credentials pass through as ciphertext: the key is in the
-// repository's GitHub Actions secrets and never comes here.
+// Owns `agent_auth` and `agent_auth_requests` (migrations 0003 to 0005). The credentials pass through
+// as ciphertext: only CODETINDER_REPO_PRIVATE_KEY, in the repository's GitHub Actions secrets, opens
+// them, and it never comes here.
 import { timingSafeEqual } from 'node:crypto';
 import {
   BadRequestError,
@@ -163,6 +163,15 @@ export class AgentAuth extends Context.Service<
     readonly getSummary: (
       projectId: GitHubProjectId,
     ) => Effect.Effect<Option.Option<RepoAgentAuthSummary>>;
+    /**
+     * Wipes everything held that was encrypted for the repository's key, so none of it outlives a
+     * deleted or replaced `CODETINDER_REPO_PRIVATE_KEY`. A new table of such ciphertext is cleared
+     * here too.
+     */
+    readonly clearEncryptedRepoData: (repository: {
+      readonly projectId: GitHubProjectId;
+      readonly repoFullName: string;
+    }) => Effect.Effect<void>;
     readonly pruneExpiredRequests: () => Effect.Effect<void>;
   }
 >()('@codetinder/worker-web/services/AgentAuth') {
@@ -432,6 +441,20 @@ export class AgentAuth extends Context.Service<
             reason: 'GenerationMismatch',
             message: `The agent credential is at generation ${generation}, not ${expectedGeneration}: another run rotated it.`,
           });
+        }),
+
+        clearEncryptedRepoData: Effect.fn('AgentAuth.clearEncryptedRepoData')(function* ({
+          projectId,
+          repoFullName,
+        }) {
+          // ponytail: an upload still waiting under a name from before a rename expires on its own.
+          yield* sql
+            .batch([
+              sql`DELETE FROM agent_auth WHERE project_id = ${projectId}`,
+              sql`DELETE FROM agent_auth_requests
+                  WHERE repo_key = ${repoFullName.toLowerCase()} AND status = 'pending'`,
+            ])
+            .pipe(Effect.orDie);
         }),
 
         getSummary,

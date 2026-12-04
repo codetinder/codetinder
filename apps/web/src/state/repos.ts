@@ -5,8 +5,8 @@ import { ApiClient, faultsAsDefects } from './client';
 export type RepoName = { readonly owner: string; readonly repo: string };
 
 /**
- * Reactivity key of where CodeTinder stands in the visitor's repos: closing a setup PR and deciding
- * on a credential name it, as does a refusal that how the repo stands now explains.
+ * Reactivity key of where CodeTinder stands in the visitor's repos: closing a setup PR, and deciding
+ * on or removing a credential, name it, as does a refusal that how the repo stands now explains.
  */
 export const REPOS = 'repos';
 
@@ -35,6 +35,15 @@ export const setupPlanAtom = Atom.family(({ owner, repo }: RepoName) =>
 export const closeSetupPrAtom = ApiClient.runtime.fn(
   ({ owner, repo }: RepoName) =>
     ApiClient.use(client => client.repos.closeSetupPr({ params: { owner, repo } })).pipe(
+      faultsAsDefects,
+    ),
+  { reactivityKeys: [REPOS] },
+);
+
+/** Deletes the repo's stored encrypted credential, and any upload of one still waiting. */
+export const clearAgentAuthAtom = ApiClient.runtime.fn(
+  ({ owner, repo }: RepoName) =>
+    ApiClient.use(client => client.repos.clearAgentAuth({ params: { owner, repo } })).pipe(
       faultsAsDefects,
     ),
   { reactivityKeys: [REPOS] },

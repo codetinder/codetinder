@@ -1,5 +1,9 @@
 import type { CliAuthRequestDetail } from '@codetinder/api/github';
-import { AGENT_PROVIDERS, type AgentAuthMode } from '@codetinder/core';
+import {
+  AGENT_PROVIDERS,
+  type AgentAuthMode,
+  REPO_PRIVATE_KEY_SECRET_NAME,
+} from '@codetinder/core';
 import { cn, pillVariants } from '@codetinder/ui';
 import { ArrowSquareOutIcon } from '@phosphor-icons/react';
 import { useNavigate } from '@tanstack/react-router';
@@ -24,7 +28,7 @@ const OUTCOMES: Record<
   approved: {
     title: 'Encrypted credential saved',
     text: () =>
-      'Head back to your terminal. `npx codetinder auth` is saving `CODETINDER_AUTH_KEY` to GitHub Secrets now.',
+      `Head back to your terminal. Your encrypted credential is stored, and \`${REPO_PRIVATE_KEY_SECRET_NAME}\` in GitHub Secrets stays unchanged.`,
   },
   rejected: {
     title: 'Upload rejected',
@@ -123,12 +127,14 @@ const PendingRequest = ({
     </section>
     {!isAppInstalled && (
       <p className="w-full rounded-xl bg-petal-wash px-4 py-3 text-[0.95rem] leading-[1.45] text-pretty text-wine">
-        Install CodeTinder's GitHub App on this repo first, then switch back to this tab — it
-        updates automatically.
+        Install CodeTinder's GitHub App on this repo first, then switch back to this tab. It updates
+        automatically.
       </p>
     )}
     <p className="text-[0.95rem] leading-normal text-pretty text-ink-soft">
-      <InlineCode markdown="Encrypted on your machine before upload — codetinder.dev stores only ciphertext, without the key. Your terminal saves the decryption key (`CODETINDER_AUTH_KEY`) to GitHub Secrets." />
+      <InlineCode
+        markdown={`Encrypted locally with this repo's public key before upload. codetinder.dev stores only ciphertext and never receives \`${REPO_PRIVATE_KEY_SECRET_NAME}\`.`}
+      />
     </p>
     {hasDecisionFailed && (
       <p className={cn(dialogErrorClass, 'mt-0 w-full')} role="alert">

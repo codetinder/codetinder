@@ -82,6 +82,14 @@ export const CREDENTIAL_ENV_NAMES: readonly string[] = [
 export const dropEnv = (names: readonly string[]): Readonly<Record<string, undefined>> =>
   Object.fromEntries(names.map(name => [name, undefined]));
 
+/** Environment overrides for trusted interactive tools: scrubs managed secrets and project `PATH` bins. */
+export const cleanToolEnv = Effect.fn('shell.cleanToolEnv')(function* (
+  extraEnv: Readonly<Record<string, string>> = {},
+) {
+  const cleanPath = process.platform === 'win32' ? {} : yield* inheritEnv(['PATH']);
+  return { ...dropEnv(CREDENTIAL_ENV_NAMES), ...cleanPath, ...extraEnv };
+});
+
 const environmentOptions = (environment: ChildEnvironment) =>
   'env' in environment
     ? { env: environment.env, extendEnv: false }

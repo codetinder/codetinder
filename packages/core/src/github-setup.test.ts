@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import { AUTH_KEY_SECRET_NAME } from './agent-auth';
+import { formatRepoPublicKey, REPO_PRIVATE_KEY_SECRET_NAME } from './agent-auth';
 import {
   CODETINDER_CLI_VERSION,
   CODETINDER_WORKFLOW_PATH,
   githubComparePrUrl,
   removalGitHubPlan,
   renderGitHubWorkflow,
+  rotateKeyPullRequestDescription,
   setupGitHubPlan,
   setupPullRequestDescription,
+  withConfigPublicKey,
 } from './github-setup';
 import { PRINCIPLES_PATH } from './principles';
 import { PROJECT_CONFIG_PATH } from './project-config';
@@ -51,8 +53,55 @@ describe('setupGitHubPlan', () => {
     expect(plan.notices[0]).toContain(PRINCIPLES_PATH);
   });
 
-  it('renders a workflow with repo-wide concurrency, secret-free prepare step, and only CODETINDER_AUTH_KEY', () => {
-    const yaml = renderGitHubWorkflow({ cliVersion: '0.3.0' });
+  it('includes publicKey in new config and adds it to existing config without overwriting fields', () => {
+    const publicKey = formatRepoPublicKey('K'.repeat(43));
+    const created = setupGitHubPlan({
+      toolchain,
+      existingWorkflow: { _tag: 'Missing' },
+      existingConfig: { _tag: 'Missing' },
+      existingPrinciples: { _tag: 'Missing' },
+      agentInstructions: [],
+      publicKey,
+    });
+    const createdConfig = created.files.find(file => file.path === PROJECT_CONFIG_PATH);
+    expect(createdConfig?.content).toContain(`"publicKey": "${publicKey}"`);
+
+    const existingJson = JSON.stringify(
+      {
+        version: 1,
+        install: 'pnpm install',
+        test: 'pnpm test',
+        proposal: 'pull-request',
+        tone: 'plain',
+        futureSetting: { keep: true },
+      },
+      null,
+      2,
+    );
+    const updated = setupGitHubPlan({
+      toolchain,
+      existingWorkflow: { _tag: 'Text', content: renderGitHubWorkflow() },
+      existingConfig: { _tag: 'Text', content: existingJson },
+      existingPrinciples: { _tag: 'Text', content: '# existing' },
+      agentInstructions: [],
+      publicKey,
+    });
+    const configUpdate = updated.files.find(file => file.path === PROJECT_CONFIG_PATH);
+    expect(configUpdate?.action).toBe('update');
+    expect(configUpdate?.content).toContain(`"publicKey": "${publicKey}"`);
+    expect(configUpdate?.content).toContain('"tone": "plain"');
+    expect(configUpdate?.content).toContain('"futureSetting"');
+
+    const rotatedKey = formatRepoPublicKey('R'.repeat(43));
+    const rotated = withConfigPublicKey(configUpdate?.content ?? '', rotatedKey);
+    expect(rotated).toContain(`"publicKey": "${rotatedKey}"`);
+    expect(rotated).toContain('"tone": "plain"');
+    expect(rotated).toContain('"futureSetting"');
+    expect(rotateKeyPullRequestDescription(rotatedKey)).toContain(REPO_PRIVATE_KEY_SECRET_NAME);
+  });
+
+  it('renders a workflow with repo-wide concurrency, secret-free prepare step, and only CODETINDER_REPO_PRIVATE_KEY', () => {
+    const yaml = renderGitHubWorkflow({ cliVersion: '0.4.0' });
     const parsed = parseYaml(yaml, { strict: true }) as {
       readonly concurrency?: { readonly group?: string; readonly queue?: string };
       readonly jobs?: {
@@ -70,20 +119,21 @@ describe('setupGitHubPlan', () => {
       ({ name }) => name === 'Prepare coding agent',
     );
     expect(prepareStep).toBeDefined();
-    expect(prepareStep?.env).not.toHaveProperty(AUTH_KEY_SECRET_NAME);
-    expect(CODETINDER_CLI_VERSION).toBe('0.3.0');
+    expect(prepareStep?.env).not.toHaveProperty(REPO_PRIVATE_KEY_SECRET_NAME);
+    expect(CODETINDER_CLI_VERSION).toBe('0.4.0');
     expect(yaml).toContain('contents: read');
     expect(yaml).toContain('id-token: write');
     expect(yaml).toContain('persist-credentials: false');
     expect(yaml).toContain('group: codetinder');
     expect(yaml).toContain('queue: max');
-    expect(yaml.match(/secrets\.\w+/g)).toEqual([`secrets.${AUTH_KEY_SECRET_NAME}`]);
+    expect(yaml.match(/secrets\.\w+/g)).toEqual([`secrets.${REPO_PRIVATE_KEY_SECRET_NAME}`]);
+    expect(yaml).not.toContain('CODETINDER_AUTH_KEY');
     expect(yaml).not.toContain('CODETINDER_AGENT');
     expect(yaml).not.toContain('vars.');
     expect(yaml).not.toContain('Persist rotated agent auth');
     expect(yaml).toContain('Prepare coding agent');
     expect(yaml).toContain('codetinder" prepare');
-    expect(yaml).toContain('codetinder@0.3.0');
+    expect(yaml).toContain('codetinder@0.4.0');
     expect(yaml).toContain('NPM_CONFIG_USERCONFIG: /dev/null');
   });
 

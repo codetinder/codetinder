@@ -6,46 +6,61 @@ import {
   AgentAuthPayloadSchema,
   AgentAuthUserCodeSchema,
   agentAuthAad,
-  formatAgentAuthKey,
   formatAgentAuthUserCode,
-  parseAgentAuthKey,
+  formatRepoPrivateKey,
+  formatRepoPublicKey,
+  MIN_AGENT_AUTH_CIPHERTEXT_CHARS,
+  parseRepoPrivateKey,
+  parseRepoPublicKey,
+  sealedBoxInfo,
 } from './agent-auth';
 
-describe('agent-auth key formatting and parsing', () => {
-  const sampleEpoch = 'A'.repeat(22);
+describe('repo public and private key formatting and parsing', () => {
   const sampleKey = 'B'.repeat(43);
 
-  it('round-trips a valid v1 key and trims surrounding whitespace', () => {
-    const formatted = formatAgentAuthKey({ epoch: sampleEpoch, keyBase64Url: sampleKey });
-    expect(formatted).toBe(`v1.${sampleEpoch}.${sampleKey}`);
-    expect(parseAgentAuthKey(`  ${formatted}\n`)).toEqual({
+  it('round-trips valid v1 public and private keys and trims surrounding whitespace', () => {
+    const pub = formatRepoPublicKey(sampleKey);
+    const priv = formatRepoPrivateKey(sampleKey);
+    expect(pub).toBe(`v1.${sampleKey}`);
+    expect(priv).toBe(`v1.${sampleKey}`);
+    expect(parseRepoPublicKey(`  ${pub}\n`)).toEqual({
       version: 'v1',
-      epoch: sampleEpoch,
+      keyBase64Url: sampleKey,
+    });
+    expect(parseRepoPrivateKey(`  ${priv}\n`)).toEqual({
+      version: 'v1',
       keyBase64Url: sampleKey,
     });
   });
 
   it.each([
     '',
-    'v2.' + 'A'.repeat(22) + '.' + 'B'.repeat(43),
-    'v1.' + 'A'.repeat(21) + '.' + 'B'.repeat(43),
-    'v1.' + 'A'.repeat(22) + '.' + 'B'.repeat(42),
-    'v1.' + 'A'.repeat(22) + '.' + 'B'.repeat(43) + '.extra',
-    'v1.' + 'A'.repeat(21) + '+.' + 'B'.repeat(43),
+    `v2.${'B'.repeat(43)}`,
+    `v1.${'B'.repeat(42)}`,
+    `v1.${'B'.repeat(44)}`,
+    `v1.${'A'.repeat(22)}.${'B'.repeat(43)}`,
+    `v1.${'B'.repeat(42)}+`,
   ])('rejects malformed key %s', candidate => {
-    expect(parseAgentAuthKey(candidate)).toBeUndefined();
+    expect(parseRepoPublicKey(candidate)).toBeUndefined();
+    expect(parseRepoPrivateKey(candidate)).toBeUndefined();
   });
 });
 
-describe('agentAuthAad', () => {
-  it('binds version, agent, epoch, and generation in canonical order', () => {
+describe('sealedBoxInfo and agentAuthAad', () => {
+  it('domain-separates sealed-box HKDF info by purpose', () => {
+    expect(sealedBoxInfo('agent-auth')).toBe('codetinder-sealed-box:v1|agent-auth');
+  });
+
+  it('binds version, agent, epoch, generation, and recipient public key in canonical order', () => {
+    const publicKey = formatRepoPublicKey('C'.repeat(43));
     expect(
       agentAuthAad({
         agent: 'codex',
         epoch: 'epoch12345678901234567',
         generation: 3,
+        publicKey,
       }),
-    ).toBe('codetinder-agent-auth:v1|codex|epoch12345678901234567|3');
+    ).toBe(`codetinder-agent-auth:v1|codex|epoch12345678901234567|3|${publicKey}`);
   });
 });
 
@@ -89,9 +104,11 @@ describe('agent-auth schemas', () => {
     ).toBe(false);
   });
 
-  it('bounds base64 ciphertext length', () => {
-    expect(Schema.is(AgentAuthCiphertextSchema)('A'.repeat(40))).toBe(true);
-    expect(Schema.is(AgentAuthCiphertextSchema)('A'.repeat(39))).toBe(false);
-    expect(Schema.is(AgentAuthCiphertextSchema)('A'.repeat(90_001))).toBe(false);
+  it('bounds versioned sealed-box ciphertext length and rejects unprefixed legacy base64', () => {
+    expect(MIN_AGENT_AUTH_CIPHERTEXT_CHARS).toBe(87);
+    expect(Schema.is(AgentAuthCiphertextSchema)(`v1.${'A'.repeat(84)}`)).toBe(true);
+    expect(Schema.is(AgentAuthCiphertextSchema)(`v1.${'A'.repeat(83)}`)).toBe(false);
+    expect(Schema.is(AgentAuthCiphertextSchema)('A'.repeat(100))).toBe(false);
+    expect(Schema.is(AgentAuthCiphertextSchema)(`v1.${'A'.repeat(89_998)}`)).toBe(false);
   });
 });

@@ -119,8 +119,8 @@ describe('Clipboard', () => {
             ],
           );
           for (const { options } of ran) {
-            assert.property(options.env, 'CODETINDER_AUTH_KEY');
-            assert.isUndefined(options.env?.CODETINDER_AUTH_KEY);
+            assert.property(options.env, 'CODETINDER_REPO_PRIVATE_KEY');
+            assert.isUndefined(options.env?.CODETINDER_REPO_PRIVATE_KEY);
           }
           // Or the child that serves the text on Linux would hang it, or be stopped.
           assert.include(ran[0]?.options, { stdout: 'ignore', stderr: 'ignore', detached: false });

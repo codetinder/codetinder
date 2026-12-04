@@ -1,12 +1,20 @@
 import { Collapsible } from '@base-ui/react/collapsible';
 import type { RepoDetailSuccess } from '@codetinder/api/github';
-import { AGENT_PROVIDERS, AUTH_KEY_SECRET_NAME, CODETINDER_WORKFLOW_PATH } from '@codetinder/core';
+import {
+  AGENT_PROVIDERS,
+  CODETINDER_WORKFLOW_PATH,
+  PROJECT_CONFIG_PATH,
+  REPO_PRIVATE_KEY_SECRET_NAME,
+} from '@codetinder/core';
 import { cn } from '@codetinder/ui';
 import { ArrowSquareOutIcon, CaretRightIcon, CheckCircleIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { CommandStrip } from '../components/ui/CommandStrip';
+import { useModal } from '../components/ui/useModal';
 import { formatLocalTime } from '../localTime';
+import { dialogGhostClass } from './AddProjectDialog';
 import { leadClass, quietLinkClass, sectionTitleClass } from './ProjectsLayout';
+import { RemoveCredentialDialog } from './RemoveCredentialDialog';
 
 const LEAD = "CodeTinder runs in your repo's GitHub Actions using your own coding agent.";
 
@@ -28,26 +36,52 @@ const Row = ({ label, children }: { readonly label: string; readonly children: R
 
 const rowTextClass = 'text-[1rem] leading-normal text-pretty text-ink-soft';
 
+/** Which agent is connected, and Remove for someone who can push. */
+const AgentConnection = ({ repo, agentAuth }: Pick<RepoDetailSuccess, 'repo' | 'agentAuth'>) => {
+  const { isMounted, show, modal } = useModal();
+  return (
+    <>
+      {agentAuth !== undefined && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <p className="flex items-start gap-[0.45rem] text-[0.95rem] text-ink-soft">
+            <CheckCircleIcon
+              className="h-[1lh] w-4 flex-none text-hot-pink"
+              weight="fill"
+              aria-hidden="true"
+            />
+            Connected: {AGENT_PROVIDERS[agentAuth.agent].shortName} (encrypted) · updated{' '}
+            {formatLocalTime(agentAuth.updatedAt, { dateStyle: 'medium' })}
+          </p>
+          {repo.canManage && (
+            <button
+              type="button"
+              className={cn(
+                dialogGhostClass,
+                'min-h-11 px-1 py-0 text-[0.95rem] whitespace-nowrap',
+              )}
+              onClick={show}
+            >
+              Remove credential
+            </button>
+          )}
+        </div>
+      )}
+      {/* Outside the condition: removing takes `agentAuth` away while the dialog is still closing. */}
+      {isMounted && <RemoveCredentialDialog modal={modal} repo={repo} />}
+    </>
+  );
+};
+
 /** Connecting a coding agent, then starting rounds: the two things done outside this page. */
 const AgentSetupRows = ({ repo, agentAuth }: Pick<RepoDetailSuccess, 'repo' | 'agentAuth'>) => (
   <>
     <Row label="Connect a coding agent">
       <p className={rowTextClass}>
-        Encrypts your Claude, Codex, Grok, or Antigravity credential locally. Only GitHub Secrets
-        holds the decryption key.
+        Encrypts your Claude, Codex, Grok, or Antigravity credential locally with this repo's public
+        key. Switching agents leaves your GitHub secret unchanged.
       </p>
       <CommandStrip command="npx codetinder auth" />
-      {agentAuth !== undefined && (
-        <p className="flex items-start gap-[0.45rem] text-[0.95rem] text-ink-soft">
-          <CheckCircleIcon
-            className="h-[1lh] w-4 flex-none text-hot-pink"
-            weight="fill"
-            aria-hidden="true"
-          />
-          Connected: {AGENT_PROVIDERS[agentAuth.agent].shortName} (encrypted) · updated{' '}
-          {formatLocalTime(agentAuth.updatedAt, { dateStyle: 'medium' })}
-        </p>
-      )}
+      <AgentConnection repo={repo} agentAuth={agentAuth} />
       <Collapsible.Root>
         <Collapsible.Trigger className="group -ml-1 flex min-h-11 cursor-pointer items-center gap-2 rounded-[0.6rem] px-1 text-left text-[0.95rem] font-semibold text-ink-soft hover:text-lipstick">
           <CaretRightIcon className={caretClass} aria-hidden="true" />
@@ -56,12 +90,14 @@ const AgentSetupRows = ({ repo, agentAuth }: Pick<RepoDetailSuccess, 'repo' | 'a
         <Collapsible.Panel className={panelClass}>
           <ul className="grid list-disc gap-2 pb-2 pl-11 text-[0.95rem] leading-normal text-pretty text-ink-soft">
             <li>
-              GitHub Secrets: <code className={codeClass}>{AUTH_KEY_SECRET_NAME}</code> (one secret,
-              no variables).
+              GitHub Secrets: <code className={codeClass}>{REPO_PRIVATE_KEY_SECRET_NAME}</code> (set
+              once by setup, no variables).
             </li>
             <li>
-              codetinder.dev: AES-256-GCM ciphertext only, so renewed logins save automatically.
+              Repo config: <code className={codeClass}>publicKey</code> in{' '}
+              <code className={codeClass}>{PROJECT_CONFIG_PATH}</code>.
             </li>
+            <li>codetinder.dev: sealed ciphertext only, so renewed logins save automatically.</li>
           </ul>
         </Collapsible.Panel>
       </Collapsible.Root>

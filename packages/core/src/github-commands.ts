@@ -1,4 +1,4 @@
-import { AUTH_KEY_SECRET_NAME } from './agent-auth';
+import { REPO_PRIVATE_KEY_SECRET_NAME } from './agent-auth';
 import type { AgentName } from './project-config';
 
 export type AgentProviderSpec = {
@@ -59,7 +59,7 @@ export const AGENT_PROVIDERS = {
     apiKeyEnvName: 'XAI_API_KEY',
     acpxAgent: 'grok-build',
     localAuthRelativePath: '.grok/auth.json',
-    loginHint: 'Run `grok login` in an isolated HOME so GitHub CI has its own session.',
+    loginHint: 'Run `grok login` in an isolated GROK_HOME so GitHub CI has its own session.',
   },
   agy: {
     id: 'agy',
@@ -73,12 +73,12 @@ export const AGENT_PROVIDERS = {
     acpxAgent: 'agy acp',
     localAuthRelativePath: '.gemini/antigravity-cli/antigravity-oauth-token',
     loginHint:
-      'Run `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login` in an isolated HOME so GitHub CI has its own file-based OAuth token.',
+      'Run `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir=<dir>` so GitHub CI has its own file-based OAuth token.',
   },
 } as const satisfies Readonly<Record<AgentName, AgentProviderSpec>>;
 
 /** Every secret CodeTinder owns in a repository. */
-export const MANAGED_SECRET_NAMES: readonly string[] = [AUTH_KEY_SECRET_NAME];
+export const MANAGED_SECRET_NAMES: readonly string[] = [REPO_PRIVATE_KEY_SECRET_NAME];
 
 export type GitHubCommentCommand = { readonly _tag: 'Round' };
 

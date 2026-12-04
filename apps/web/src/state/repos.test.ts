@@ -15,7 +15,7 @@ vi.hoisted(() => {
 });
 
 import { makeRepo } from '../test-support';
-import { closeSetupPrAtom, repoAtom, reposAtom } from './repos';
+import { clearAgentAuthAtom, closeSetupPrAtom, repoAtom, reposAtom } from './repos';
 
 type Call = {
   readonly path: string;
@@ -105,5 +105,31 @@ describe('the repos', () => {
       expect(readsOf('/api/repos/octo/shop')).toBe(2);
     });
     expect(writePaths()).toEqual(['/api/repos/octo/shop/setup/close']);
+  });
+
+  it('are read again, the list and the repo, once the stored credential is removed', async () => {
+    respond = ({ method, path }) => {
+      if (method === 'DELETE') return new Response(null, { status: 204 });
+      if (path === '/api/repos') return Response.json({ appInstallUrl, repos: [makeRepo()] });
+      return Response.json({
+        repo: makeRepo(),
+        principles: { _tag: 'Missing' },
+        recentRounds: [],
+      });
+    };
+    const registry = AtomRegistry.make();
+    registry.mount(reposAtom);
+    registry.mount(repoAtom(SHOP));
+    await Promise.all([settled(registry, reposAtom), settled(registry, repoAtom(SHOP))]);
+
+    await write(registry, clearAgentAuthAtom, SHOP);
+
+    await vi.waitFor(() => {
+      expect(readsOf('/api/repos')).toBe(2);
+      expect(readsOf('/api/repos/octo/shop')).toBe(2);
+    });
+    expect(calls.filter(({ method }) => method === 'DELETE').map(({ path }) => path)).toEqual([
+      '/api/repos/octo/shop/agent-auth',
+    ]);
   });
 });

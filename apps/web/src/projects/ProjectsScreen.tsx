@@ -48,7 +48,7 @@ export const ProjectsScreen = ({ appInstallUrl, repos }: ListReposSuccess) => {
       <ProjectsLayout>
         <NoMatches
           title="Install CodeTinder on GitHub"
-          lead="Pick which repos CodeTinder can access on GitHub first — personal or org, public or private. Then add them here."
+          lead="Pick which repos CodeTinder can access on GitHub first: personal or org, public or private. Then add them here."
         >
           <a
             className={pillVariants({ size: 'lg' })}

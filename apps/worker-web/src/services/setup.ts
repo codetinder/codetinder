@@ -1,5 +1,6 @@
-// A repository's CodeTinder setup: how far it is, what adding it would change, and closing a setup
-// pull request. The pull requests that add or remove its workflow are opened by their people.
+// A repository's CodeTinder setup: how far it is, what adding it would change, closing a setup pull
+// request, and clearing what is stored for its key. The pull requests that add or remove its workflow
+// are opened by their people.
 import {
   type ClosedSetupPr,
   ConflictError,
@@ -111,6 +112,8 @@ export class Setup extends Context.Service<
     readonly closeSetupPr: (
       request: RepoRequest,
     ) => Effect.Effect<ClosedSetupPr, ManageError | ConflictError>;
+    /** Needs no app install: someone who has removed the app may still wipe what is stored. */
+    readonly clearAgentAuth: (request: RepoRequest) => Effect.Effect<void, ManageError>;
   }
 >()('@codetinder/worker-web/services/Setup') {
   static readonly layer = Layer.effect(
@@ -242,12 +245,21 @@ export class Setup extends Context.Service<
           );
           if (Option.isNone(open)) {
             return yield* new ConflictError({
-              message: `No open setup pull request was found on ${repo.fullName} — it may already be closed or merged.`,
+              message: `No open setup pull request was found on ${repo.fullName}. It may already be closed or merged.`,
             });
           }
           const { number, url } = open.value;
           yield* asAppCall(github.closePullRequest({ ...access, prNumber: number }));
           return { pullRequestNumber: number, pullRequestUrl: url };
+        }),
+
+        clearAgentAuth: Effect.fn('Setup.clearAgentAuth')(function* (request) {
+          const repo = yield* repositories.findForUser(request);
+          yield* requireWrite(repo);
+          yield* agentAuth.clearEncryptedRepoData({
+            projectId: toProjectId(repo.id),
+            repoFullName: repo.fullName,
+          });
         }),
       });
     }),

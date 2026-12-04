@@ -166,22 +166,95 @@ const chooseRemote = Effect.fn('remotes.choose')(function* ({
   });
 });
 
-/** The repository `auth` is for. One named by `--repo` needs no checkout. */
-export const resolveRepo = Effect.fn('remotes.resolveRepo')(function* ({
+/** The repository `auth` targets, with the matching local git remote when one is requested and present. */
+export const resolveRepoTarget = Effect.fn('remotes.resolveRepoTarget')(function* ({
   repo,
   canAsk,
+  lookupRemote = true,
 }: {
   readonly repo: Option.Option<string>;
   readonly canAsk: boolean;
+  readonly lookupRemote?: boolean;
 }) {
-  if (Option.isSome(repo)) return yield* parseRepoFlag(repo.value);
-  const { repoFullName } = yield* chooseRemote({
+  if (Option.isSome(repo)) {
+    const repoFullName = yield* parseRepoFlag(repo.value);
+    if (!lookupRemote) return { repo: repoFullName, remoteName: undefined };
+    const remotes = yield* Effect.option(readRemotes());
+    if (Option.isNone(remotes)) return { repo: repoFullName, remoteName: undefined };
+    const { names, githubRemotes } = remotes.value;
+    const matches = githubRemotes.filter(remote => isSameRepo(remote.repoFullName, repoFullName));
+    if (matches.length === 0) return { repo: repoFullName, remoteName: undefined };
+    const trackedName = yield* readTrackedRemote(names);
+    const preferred =
+      matches.find(({ name }) => Option.contains(trackedName, name)) ??
+      matches.find(({ name }) => name === 'origin') ??
+      matches[0];
+    return { repo: repoFullName, remoteName: preferred?.name };
+  }
+  const chosen = yield* chooseRemote({
     ...(yield* readRemotes()),
     canAsk,
     noRemotesMessage:
       'No git remote here is on GitHub. Run this in a clone of your GitHub repository, add its remote with `git remote add origin git@github.com:owner/repo.git`, or name the repository with --repo owner/repo.',
   });
-  return repoFullName;
+  return { repo: chosen.repoFullName, remoteName: chosen.name };
+});
+
+/** Reads a regular file from a remote's fetched default branch, never from the working tree. */
+export type RemoteConfigFile =
+  | { readonly _tag: 'NoRemoteRef' }
+  | { readonly _tag: 'Missing'; readonly refLabel: string }
+  | { readonly _tag: 'NotRegularFile'; readonly refLabel: string }
+  | { readonly _tag: 'Text'; readonly refLabel: string; readonly content: string };
+
+const resolveRemoteDefaultRef = Effect.fn('remotes.resolveRemoteDefaultRef')(function* (
+  remoteName: string,
+) {
+  const head = yield* developerGit('.', [
+    'symbolic-ref',
+    '--quiet',
+    `refs/remotes/${remoteName}/HEAD`,
+  ]).pipe(
+    Effect.map(ref => ref.trim()),
+    Effect.filterOrFail(
+      ref => ref.startsWith(`refs/remotes/${remoteName}/`),
+      () => new Error('unexpected ref'),
+    ),
+    Effect.option,
+  );
+  const candidates = new Set([
+    ...(Option.isSome(head) ? [head.value] : []),
+    `refs/remotes/${remoteName}/main`,
+    `refs/remotes/${remoteName}/master`,
+  ]);
+  for (const candidate of candidates) {
+    const exists = yield* developerGit('.', [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `${candidate}^{commit}`,
+    ]).pipe(Effect.isSuccess);
+    if (exists) return Option.some(candidate);
+  }
+  return Option.none<string>();
+});
+
+export const readRemoteConfigFile = Effect.fn('remotes.readRemoteConfigFile')(function* (
+  remoteName: string,
+  filePath: string,
+): Effect.fn.Return<RemoteConfigFile, never, Effect.Services<ReturnType<typeof developerGit>>> {
+  const ref = yield* resolveRemoteDefaultRef(remoteName);
+  if (Option.isNone(ref)) return { _tag: 'NoRemoteRef' };
+  const refName = ref.value;
+  const refLabel = refName.replace(/^refs\/remotes\//, '');
+  const listed = yield* developerGit('.', ['ls-tree', '-z', refName, '--', filePath]).pipe(
+    Effect.orElseSucceed(() => ''),
+  );
+  if (listed === '') return { _tag: 'Missing', refLabel };
+  if (!/^100(?:644|755) blob /u.test(listed)) return { _tag: 'NotRegularFile', refLabel };
+  const content = yield* developerGit('.', ['show', `${refName}:${filePath}`]).pipe(Effect.option);
+  if (Option.isNone(content)) return { _tag: 'Missing', refLabel };
+  return { _tag: 'Text', refLabel, content: content.value };
 });
 
 /** The remote `setup` clones and pushes to: one git already knows how to sign in to. */

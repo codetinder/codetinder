@@ -1,15 +1,23 @@
 import * as Schema from 'effect/Schema';
+import { REPO_PRIVATE_KEY_SECRET_NAME } from './agent-auth';
 import { newAgentsFile, pointerSection, withPointer } from './agent-instructions';
 import { PRINCIPLES_PATH, renderPrinciplesDoc } from './principles';
-import { PROJECT_CONFIG_PATH, type ProjectConfig, ProjectConfigSchema } from './project-config';
+import {
+  PROJECT_CONFIG_PATH,
+  type ProjectConfig,
+  ProjectConfigSchema,
+  type RepoPublicKey,
+} from './project-config';
 import type { RepoFile, SetupFile, SetupPlan, Toolchain } from './setup';
 
 export const CODETINDER_WORKFLOW_PATH = '.github/workflows/codetinder.yml';
-export const CODETINDER_CLI_VERSION = '0.3.0';
+export const CODETINDER_CLI_VERSION = '0.4.0';
 export const SETUP_PR_BRANCH = 'codetinder/setup';
 export const SETUP_PR_TITLE = 'Add CodeTinder 💘';
 export const REMOVAL_PR_BRANCH = 'codetinder/remove';
 export const REMOVAL_PR_TITLE = 'Remove CodeTinder 💔';
+export const ROTATE_KEY_PR_BRANCH = 'codetinder/rotate-key';
+export const ROTATE_KEY_PR_TITLE = 'Rotate CodeTinder repository key';
 
 export type GitHubRepoFile = RepoFile | { readonly _tag: 'Symlink' };
 
@@ -85,7 +93,7 @@ jobs:
           NPM_CONFIG_USERCONFIG: /dev/null
         run: npm install --prefix "\${{ runner.temp }}/codetinder-cli" --no-save codetinder@${cliVersion}
 
-      # Runs without CODETINDER_AUTH_KEY in its environment before the main step.
+      # Runs without ${REPO_PRIVATE_KEY_SECRET_NAME} in its environment before the main step.
       - name: Prepare coding agent
         working-directory: \${{ runner.temp }}
         env:
@@ -101,7 +109,7 @@ jobs:
           ROUND_ID: \${{ inputs.round_id }}
           ASK_ID: \${{ inputs.ask_id }}
           CODETINDER_URL: https://codetinder.dev
-          CODETINDER_AUTH_KEY: \${{ secrets.CODETINDER_AUTH_KEY }}
+          ${REPO_PRIVATE_KEY_SECRET_NAME}: \${{ secrets.${REPO_PRIVATE_KEY_SECRET_NAME} }}
         run: |
           CLI="\${{ runner.temp }}/codetinder-cli/node_modules/.bin/codetinder"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$MODE" = "learn" ]; then
@@ -111,15 +119,38 @@ jobs:
           fi
 `;
 
-const renderGitHubProjectConfig = (toolchain: Toolchain): string => {
-  const config: ProjectConfig = {
+const ProjectConfigJsonSchema = Schema.fromJsonString(ProjectConfigSchema, { space: 2 });
+
+const formatProjectConfig = (config: ProjectConfig): string =>
+  `${Schema.encodeSync(ProjectConfigJsonSchema)(config)}\n`;
+
+const renderGitHubProjectConfig = (toolchain: Toolchain, publicKey?: RepoPublicKey): string =>
+  formatProjectConfig({
     version: 1,
     install: toolchain.install,
     test: toolchain.test,
     proposal: 'pull-request',
     tone: 'mischievous',
-  };
-  return `${Schema.encodeSync(Schema.fromJsonString(ProjectConfigSchema, { space: 2 }))(config)}\n`;
+    ...(publicKey === undefined ? {} : { publicKey }),
+  });
+
+const tryDecodeProjectConfig = (content: string): ProjectConfig | undefined => {
+  try {
+    return Schema.decodeUnknownSync(ProjectConfigJsonSchema)(content);
+  } catch {
+    return undefined;
+  }
+};
+
+/** Returns updated `.codetinder/config.json` content with `publicKey` set, preserving unknown fields. */
+export const withConfigPublicKey = (
+  existingContent: string,
+  publicKey: RepoPublicKey,
+): string | undefined => {
+  if (tryDecodeProjectConfig(existingContent) === undefined) return undefined;
+  const raw: unknown = JSON.parse(existingContent);
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  return `${JSON.stringify({ ...raw, publicKey }, null, 2)}\n`;
 };
 
 const NOT_UTF8 = "it isn't UTF-8 text, so changing it could garble it";
@@ -137,6 +168,7 @@ export const setupGitHubPlan = ({
   existingPrinciples,
   agentInstructions,
   cliVersion = CODETINDER_CLI_VERSION,
+  publicKey,
 }: {
   readonly toolchain: Toolchain;
   readonly existingWorkflow: GitHubRepoFile;
@@ -144,6 +176,7 @@ export const setupGitHubPlan = ({
   readonly existingPrinciples: GitHubRepoFile;
   readonly agentInstructions: readonly GitHubAgentInstructionFile[];
   readonly cliVersion?: string;
+  readonly publicKey?: RepoPublicKey;
 }): SetupPlan => {
   const files: SetupFile[] = [];
   const untouched: { readonly path: string; readonly reason: string; readonly advice: string }[] =
@@ -173,9 +206,26 @@ export const setupGitHubPlan = ({
     files.push({
       path: PROJECT_CONFIG_PATH,
       action: 'create',
-      content: renderGitHubProjectConfig(toolchain),
+      content: renderGitHubProjectConfig(toolchain, publicKey),
     });
-  } else if (existingConfig._tag !== 'Text') {
+  } else if (existingConfig._tag === 'Text') {
+    if (publicKey !== undefined) {
+      const parsed = tryDecodeProjectConfig(existingConfig.content);
+      const updated =
+        parsed !== undefined && parsed.publicKey === undefined
+          ? withConfigPublicKey(existingConfig.content, publicKey)
+          : undefined;
+      if (updated !== undefined) {
+        files.push({
+          path: PROJECT_CONFIG_PATH,
+          action: 'update',
+          content: updated,
+          added: `"publicKey": "${publicKey}"`,
+          summary: 'adds public key',
+        });
+      }
+    }
+  } else {
     untouched.push({
       path: PROJECT_CONFIG_PATH,
       reason: existingConfig._tag === 'Symlink' ? IS_SYMLINK : NOT_UTF8,
@@ -232,7 +282,7 @@ const GITHUB_FILE_PURPOSE: Readonly<Record<string, string>> = {
   [CODETINDER_WORKFLOW_PATH]:
     'GitHub Actions workflow that runs `npx codetinder generate` on pull requests (and `@codetinder round` comments) and `npx codetinder learn` when you press **Done**',
   [PROJECT_CONFIG_PATH]:
-    'project settings (install command, test command, proposal mode, and tone — guessed from your repository, review and tweak if needed)',
+    'project settings (install command, test command, proposal mode, tone, and repository public key; commands are guessed, review and tweak if needed)',
   [PRINCIPLES_PATH]: 'your coding principles document, updated after each swiped round',
 };
 
@@ -258,13 +308,22 @@ ${[
 ${notices.map(notice => `\nℹ️ ${notice}\n`).join('')}
 ### Next step (one time)
 
-Connect your coding agent if you haven't already during \`npx codetinder setup\` (your credential is encrypted locally with AES-256-GCM; \`CODETINDER_AUTH_KEY\` lives only in GitHub Secrets, so \`codetinder.dev\` stores only ciphertext):
+Connect your coding agent if you haven't already during \`npx codetinder setup\` (your credential is encrypted locally with this repository's public key; \`${REPO_PRIVATE_KEY_SECRET_NAME}\` lives only in GitHub Secrets, so \`codetinder.dev\` stores only ciphertext):
 
 \`\`\`sh
 npx codetinder auth
 \`\`\`
 
-Once this PR is merged and your secret is set, every new pull request (or any \`@codetinder round\` comment) will deal cards to swipe!
+Once this PR is merged and \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is set, every new pull request (or any \`@codetinder round\` comment) will deal cards to swipe!
+`;
+
+/** Pull request description for rotating `publicKey` in `.codetinder/config.json` without touching workflow files. */
+export const rotateKeyPullRequestDescription = (publicKey: RepoPublicKey): string =>
+  `**Rotate CodeTinder repository key**
+
+Updates \`publicKey\` in \`${PROJECT_CONFIG_PATH}\` to \`${publicKey}\`.
+
+Make sure \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is updated in GitHub Secrets and re-run \`npx codetinder auth\` so GitHub Actions can decrypt the stored credential.
 `;
 
 export type RemovalGitHubPlan = {

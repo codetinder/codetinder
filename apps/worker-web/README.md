@@ -9,6 +9,7 @@ encrypted agent credential API over D1.
 | `POST /api/waitlist` | the landing page's signup form (`GET`, `HEAD`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` return `405`) |
 | `/api/auth`, `/api/repos`, `/api/rounds` | the API for a signed-in person's pages, by session cookie |
 | `…/api/repos/<owner>/<repo>/setup-plan`, `POST …/setup/close` | what adding CodeTinder would change, read only; closes an open setup pull request |
+| `DELETE /api/repos/<owner>/<repo>/agent-auth` | wipes the repository's encrypted credential and the uploads waiting for it (`204`, also when there is none) |
 | `/api/cli/agent-auth/requests`, `…/<id>/status` | `npx codetinder auth`: leaves an encrypted credential to approve, and follows it by its poll token |
 | `/api/cli/agent-auth/requests/<id>`, `…/approve`, `…/reject` | the page that approves it, by session cookie |
 | `/api/ci` | the API for a run of `.github/workflows/codetinder.yml`, by its OIDC token; `/api/ci/agent-auth` reads and rotates its encrypted credential |
@@ -25,15 +26,16 @@ the API does on GitHub is `@codetinder/github`. In
 
 - **A person** is whoever GitHub says they are, and may do what GitHub says they may: the repository is
   asked about on every request, with their own token. Anyone who can read it sees its rounds; swiping,
-  Done, the setup plan and closing a setup pull request need push access. Their GitHub tokens are encrypted in D1 under
+  Done, the setup plan, closing a setup pull request and clearing the agent credential need push access.
+  Clearing it needs no app install, so someone who has removed the app can still wipe what is stored. Their GitHub tokens are encrypted in D1 under
   `SESSION_SECRET`, and their session cookie is stored only as its hash.
 - **A workflow run** is whatever its OIDC token says, in a repository the app is installed on. The pull
   request, the comment that asked and who wrote it are read from GitHub, never from the run. A learn
   run's files are checked again here against what the pull request changes: an agent worked in it.
 - **`npx codetinder auth`** is trusted with nothing: what it uploads names a repository as `owner/repo`,
   and counts only once someone with write access to it approves it at `/cli/auth/<id>`, where that name
-  is resolved on GitHub to the repository's id. The credential is ciphertext, and its key is
-  never sent here ([how](../../ARCHITECTURE.md#agent-credentials)).
+  is resolved on GitHub to the repository's id. The credential is ciphertext, and the key that opens
+  it, `CODETINDER_REPO_PRIVATE_KEY`, is never sent here ([how](../../ARCHITECTURE.md#agent-credentials)).
 - **What lands on GitHub** is written by `codetinder[bot]`, with a token for that one repository. Each
   write can be sent again: a claim has an owner, a comment has a marker, a proposal has its own branch.
 
@@ -45,7 +47,8 @@ the whole database may hold. Each client address gets 10 credential uploads a mi
 A daily cron (03:00 UTC) deletes expired sign-in sessions and expired credential uploads.
 `agent_auth` (`migrations/0003_agent_auth.sql`) holds each repository's credential, by its id, and
 `agent_auth_requests` (`migrations/0004_agent_auth_request_repo.sql`) the uploads, by its name in any
-casing.
+casing. `migrations/0005_clear_symmetric_agent_auth.sql` empties both of ciphertext that a
+repository's X25519 key can't open.
 
 The Worker opens no pull request that adds or removes CodeTinder's workflow: its GitHub App can't
 write workflow files.
@@ -78,7 +81,7 @@ GitHub in memory (`src/test-github.ts`) that has real branches, commits and file
 Its permissions: Contents, Pull requests and Actions read and write, Issues read and write
 (a pull request's comments), Metadata read. Its callback URL is `https://codetinder.dev/auth/github/callback`.
 It needs no webhook. It must never be given the Secrets permission, so that nothing here can touch
-`CODETINDER_AUTH_KEY`.
+`CODETINDER_REPO_PRIVATE_KEY`.
 
 ## The waitlist
 

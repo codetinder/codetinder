@@ -124,6 +124,8 @@ const readPlainText = (root: string, file: string) =>
     ),
   );
 
+export const decodeProjectConfig = Schema.decodeOption(Schema.fromJsonString(ProjectConfigSchema));
+
 /** `.codetinder/config.json` of the checked out commit; a failure says what is wrong with it. */
 export const readProjectConfig = Effect.fn('checkout.readProjectConfig')(function* (root: string) {
   const text = yield* readPlainText(root, PROJECT_CONFIG_PATH);

@@ -26,11 +26,12 @@ import {
   type AgentMode,
   agentArgs,
 } from './agent';
-import { decryptAgentAuth, encryptAgentAuth } from './agent-auth-crypto';
+import { decryptAgentAuth, deriveRepoPublicKey, encryptAgentAuth } from './agent-auth-crypto';
 import {
-  AUTH_KEY,
+  AUTH_EPOCH,
   consoleText,
   JOB_SECRETS,
+  REPO_PRIVATE_KEY,
   type RecordedRequest,
   type ScriptedAnswer,
   scriptedServer,
@@ -139,18 +140,15 @@ const withDriver = <A, E>(
     yield* fs.writeFileString(path.join(bin, 'npx'), stubNpx(recordFile, script));
     yield* fs.chmod(path.join(bin, 'npx'), 0o755);
 
-    const binding = {
-      keyBase64Url: AUTH_KEY.keyBase64Url,
-      agent: storedAgent,
-      epoch: AUTH_KEY.epoch,
-    };
+    const binding = { agent: storedAgent, epoch: AUTH_EPOCH };
     let record: CiAgentAuthSuccess = {
       projectId: PROJECT_ID,
       agent: storedAgent,
-      epoch: AUTH_KEY.epoch,
+      epoch: AUTH_EPOCH,
       generation: 1,
       ciphertext: yield* encryptAgentAuth({
         ...binding,
+        publicKey: yield* deriveRepoPublicKey(REPO_PRIVATE_KEY),
         generation: 1,
         payload: { v: 1, agent: storedAgent, mode: authMode, secret },
       }),
@@ -213,6 +211,7 @@ const withDriver = <A, E>(
         savedSecret: Effect.suspend(() =>
           decryptAgentAuth({
             ...binding,
+            privateKey: REPO_PRIVATE_KEY,
             generation: record.generation,
             ciphertext: record.ciphertext,
           }),
@@ -236,6 +235,8 @@ const ALLOWED_NAMES = new Set([
   'LC_ALL',
   'XDG_CONFIG_HOME',
   'CODEX_HOME',
+  'GROK_HOME',
+  'GROK_AUTH_PATH',
   'GEMINI_HOME',
   'AGY_CLI_FORCE_FILE_TOKEN_STORAGE',
   'AGY_CLI_DISABLE_AUTO_UPDATE',
@@ -347,6 +348,8 @@ describe('AcpxAgentDriver', () => {
         const { HOME: home = '', GEMINI_HOME: geminiHome } = second.env;
         assert.strictEqual(geminiHome, `${home}/.gemini`);
         assert.strictEqual(second.env.CODEX_HOME, `${home}/.codex`);
+        assert.strictEqual(second.env.GROK_HOME, `${home}/.grok`);
+        assert.strictEqual(second.env.GROK_AUTH_PATH, `${home}/.grok/auth.json`);
         assert.strictEqual(second.env.XDG_CONFIG_HOME, `${home}/.config`);
         assert.strictEqual(second.env.TMPDIR, `${home}/tmp`);
         // Not the workspace: npm would read the pull request's configuration there.
@@ -401,8 +404,8 @@ describe('AcpxAgentDriver', () => {
               expectedGeneration,
             ]),
             [
-              ['codex', AUTH_KEY.epoch, 1],
-              ['codex', AUTH_KEY.epoch, 2],
+              ['codex', AUTH_EPOCH, 1],
+              ['codex', AUTH_EPOCH, 2],
             ],
           );
           assert.notInclude(JSON.stringify(rotations), 'renewed-token');
@@ -655,7 +658,7 @@ describe('AcpxAgentDriver', () => {
             assert.strictEqual(error.reason, 'MissingCredential');
             assert.include(
               error.message,
-              'the encrypted credential that CODETINDER_AUTH_KEY opens',
+              'the encrypted credential that CODETINDER_REPO_PRIVATE_KEY opens',
             );
             assert.notInclude(error.message, 'superseded');
           }),
@@ -679,8 +682,9 @@ describe('AcpxAgentDriver', () => {
         );
       const claude: World = { agent: 'claude' };
       assert.include(yield* failWith(claude, 'process.env.CLAUDE_CODE_OAUTH_TOKEN'), 'bad key ***');
+      assert.include(yield* failWith(claude, JSON.stringify(REPO_PRIVATE_KEY)), 'bad key ***');
       assert.include(
-        yield* failWith(claude, JSON.stringify(JOB_SECRETS.CODETINDER_AUTH_KEY)),
+        yield* failWith(claude, JSON.stringify(REPO_PRIVATE_KEY.slice('v1.'.length))),
         'bad key ***',
       );
       // Codex had traded its login for this one by then.
@@ -703,7 +707,7 @@ describe('AcpxAgentDriver', () => {
 
   describe('a credential it can not use', () => {
     const OTHER_EPOCH = 'another-epoch-'.padEnd(22, 'A');
-    const ANOTHER_KEY = `v1.${AUTH_KEY.epoch}.${'another-key-'.padEnd(43, 'A')}`;
+    const ANOTHER_KEY = `v1.${'another-key-'.padEnd(43, 'A')}`;
     const cases: Readonly<
       Record<
         string,
@@ -715,26 +719,26 @@ describe('AcpxAgentDriver', () => {
       >
     > = {
       'no key': {
-        world: { env: { CODETINDER_AUTH_KEY: ' ' } },
-        says: 'CODETINDER_AUTH_KEY is not set — run `npx codetinder auth` to connect an agent.',
+        world: { env: { CODETINDER_REPO_PRIVATE_KEY: ' ' } },
+        says: 'CODETINDER_REPO_PRIVATE_KEY is not set. Run `npx codetinder setup --rotate-key` to make and save a new one.',
       },
       'unrelated agent credential env vars alone': {
         world: {
           env: {
-            CODETINDER_AUTH_KEY: '',
+            CODETINDER_REPO_PRIVATE_KEY: '',
             CODETINDER_CLAUDE_CODE_OAUTH_TOKEN: 'unused',
             CODETINDER_OPENAI_API_KEY: 'unused',
           },
         },
-        says: 'CODETINDER_AUTH_KEY is not set',
+        says: 'CODETINDER_REPO_PRIVATE_KEY is not set',
       },
       'a malformed key': {
-        world: { env: { CODETINDER_AUTH_KEY: 'v1.short.key' } },
-        says: "CODETINDER_AUTH_KEY isn't a CodeTinder key",
+        world: { env: { CODETINDER_REPO_PRIVATE_KEY: 'v1.short-key' } },
+        says: "CODETINDER_REPO_PRIVATE_KEY isn't a CodeTinder key",
       },
       'nothing stored': {
         world: { getFailure: 'NotFound' },
-        says: 'run `npx codetinder auth` to connect an agent',
+        says: 'Run `npx codetinder auth` to connect an agent',
       },
       'a server that is down': {
         world: { getFailure: 'Unavailable' },
@@ -743,19 +747,19 @@ describe('AcpxAgentDriver', () => {
       },
       "another agent's ciphertext": {
         world: { stored: { agent: 'claude' } },
-        says: "couldn't decrypt the stored credential",
+        says: "CODETINDER_REPO_PRIVATE_KEY doesn't match the stored credential",
       },
-      'a ciphertext of another key': {
+      'a ciphertext of another epoch': {
         world: { stored: { epoch: OTHER_EPOCH } },
-        says: "CODETINDER_AUTH_KEY doesn't match the stored encrypted credential",
+        says: "CODETINDER_REPO_PRIVATE_KEY doesn't match the stored credential",
       },
       'a key that opens nothing': {
-        world: { env: { CODETINDER_AUTH_KEY: ANOTHER_KEY } },
-        says: "couldn't decrypt the stored credential",
+        world: { env: { CODETINDER_REPO_PRIVATE_KEY: ANOTHER_KEY } },
+        says: "CODETINDER_REPO_PRIVATE_KEY doesn't match the stored credential",
       },
       'a ciphertext played back as another generation': {
         world: { stored: { generation: 2 } },
-        says: "couldn't decrypt the stored credential",
+        says: "CODETINDER_REPO_PRIVATE_KEY doesn't match the stored credential",
       },
     };
     for (const [name, { world, reason = 'MissingCredential', says }] of Object.entries(cases)) {
@@ -821,16 +825,16 @@ describe('agentArgs', () => {
 describe('AgentAuthStore.layerFromWorkerClient', () => {
   const ROTATE: CiRotateAgentAuthPayload = {
     agent: 'codex',
-    epoch: AUTH_KEY.epoch,
+    epoch: AUTH_EPOCH,
     expectedGeneration: 1,
-    ciphertext: 'A'.repeat(40),
+    ciphertext: `v1.${'A'.repeat(84)}`,
   };
   const RECORD = {
     projectId: PROJECT_ID,
     agent: 'codex',
-    epoch: AUTH_KEY.epoch,
+    epoch: AUTH_EPOCH,
     generation: 2,
-    ciphertext: 'B'.repeat(40),
+    ciphertext: `v1.${'B'.repeat(84)}`,
     updatedAt: '2026-01-01T00:00:00Z',
   };
 

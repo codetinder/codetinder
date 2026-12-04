@@ -21,7 +21,7 @@ const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u;
 const EPOCH_A = 'a'.repeat(22);
 const EPOCH_B = 'b'.repeat(22);
 const MISSING_ID = 'z'.repeat(22);
-const ciphertextOf = (label: string) => Buffer.from(label.repeat(40)).toString('base64');
+const ciphertextOf = (label: string) => `v1.${Buffer.from(label.repeat(40)).toString('base64')}`;
 
 const UPLOAD = {
   repoFullName: 'acme/web',
@@ -127,11 +127,12 @@ describe('POST /api/cli/agent-auth/requests', () => {
     ['an agent CodeTinder does not run', { agent: 'cursor' }],
     ['an unknown mode', { mode: 'password' }],
     ['a short epoch', { epoch: 'a'.repeat(21) }],
-    ['a ciphertext too short to be one', { ciphertext: 'AAAA' }],
-    ['a ciphertext that is not base64', { ciphertext: '{"token":"plain"}'.repeat(5) }],
+    ['a ciphertext too short to be one', { ciphertext: 'v1.AAAA' }],
+    ['an unprefixed legacy 0.3 ciphertext', { ciphertext: 'A'.repeat(120) }],
+    ['a ciphertext that is not base64', { ciphertext: `v1.${'{"token":"plain"}'.repeat(5)}` }],
     [
       'a ciphertext over the limit',
-      { ciphertext: 'A'.repeat(MAX_AGENT_AUTH_CIPHERTEXT_CHARS + 1) },
+      { ciphertext: `v1.${'A'.repeat(MAX_AGENT_AUTH_CIPHERTEXT_CHARS - 2)}` },
     ],
   ])('refuses %s and stores nothing', async (_case, changes) => {
     const world = testWorld();
@@ -141,7 +142,7 @@ describe('POST /api/cli/agent-auth/requests', () => {
 
   it('takes the longest ciphertext there can be', async () => {
     const response = await upload(testWorld(), {
-      ciphertext: 'A'.repeat(MAX_AGENT_AUTH_CIPHERTEXT_CHARS),
+      ciphertext: `v1.${'A'.repeat(MAX_AGENT_AUTH_CIPHERTEXT_CHARS - 3)}`,
     });
     expect(response.status).toBe(200);
   });
@@ -654,6 +655,83 @@ describe('GET /api/repos/:owner/:repo', () => {
     await approved(world);
     const { agentAuth } = (await ada('GET', '/api/repos/acme/web')).body;
     expect(agentAuth).toEqual({ agent: 'codex', updatedAt: expect.stringMatching(ISO_TIME) });
+  });
+});
+
+describe('DELETE /api/repos/:owner/:repo/agent-auth', () => {
+  const CLEAR = '/api/repos/acme/web/agent-auth';
+
+  /** acme/web with a credential and an upload of each status, beside another repository's rows. */
+  const withStoredAuth = async (world: World) => {
+    await approved(world);
+    const users = await signedIn(world);
+    const rejected = await uploaded(world);
+    await users.ada('POST', `${REQUESTS}/${rejected.id}/reject`);
+    const pending = await uploaded(world, { repoFullName: 'ACME/Web' });
+    const other = await uploaded(world, { repoFullName: 'acme/api' });
+    world.sqlite.exec(`INSERT INTO agent_auth
+        (project_id, agent, epoch, generation, ciphertext, byte_size, updated_at)
+      SELECT 'gh:7', agent, epoch, generation, ciphertext, byte_size, updated_at FROM agent_auth`);
+    return { ...users, pending, other };
+  };
+
+  const storedRows = (world: World) => ({ auth: authRows(world), requests: requestRows(world) });
+
+  it('wipes the repository’s credential and waiting uploads in any casing, and nothing else', async () => {
+    const world = testWorld();
+    const { ada, pending, other } = await withStoredAuth(world);
+    expect(await ada('DELETE', CLEAR)).toMatchObject({ status: 204, body: undefined });
+    expect(authRows(world)).toMatchObject([{ project_id: 'gh:7' }]);
+    const requests = requestRows(world);
+    expect(requests).toHaveLength(3);
+    expect(requests.filter(({ status }) => status !== 'pending')).toMatchObject([
+      { status: 'approved', ciphertext: '' },
+      { status: 'rejected', ciphertext: '' },
+    ]);
+    expect(requests.filter(({ status }) => status === 'pending')).toMatchObject([{ id: other.id }]);
+    expect((await poll(world, pending.id, `Bearer ${pending.pollToken}`)).status).toBe(404);
+    expect((await world.asRun()('GET', CI_AUTH)).status).toBe(404);
+  });
+
+  it('matches the repository however the address cases it', async () => {
+    const world = testWorld();
+    const { ada } = await withStoredAuth(world);
+    expect((await ada('DELETE', '/api/repos/Acme/WEB/agent-auth')).status).toBe(204);
+    expect(authRows(world)).toMatchObject([{ project_id: 'gh:7' }]);
+    expect(requestRows(world).filter(({ status }) => status === 'pending')).toMatchObject([
+      { repo_key: 'acme/api' },
+    ]);
+  });
+
+  it('succeeds again, and where nothing was ever stored', async () => {
+    const world = testWorld();
+    const { ada } = await signedIn(world);
+    expect((await ada('DELETE', CLEAR)).status).toBe(204);
+    expect((await ada('DELETE', CLEAR)).status).toBe(204);
+    expect(storedRows(world)).toEqual({ auth: [], requests: [] });
+  });
+
+  it('works where the app isn’t installed', async () => {
+    const world = testWorld();
+    const { ada } = await withStoredAuth(world);
+    world.github.state.isInstalled = false;
+    expect((await ada('DELETE', CLEAR)).status).toBe(204);
+    expect(authRows(world)).toMatchObject([{ project_id: 'gh:7' }]);
+  });
+
+  it('is refused without a sign-in, write access, our own origin or a repository', async () => {
+    const world = testWorld();
+    const { ada, bob } = await withStoredAuth(world);
+    const stored = storedRows(world);
+    expectRefused(await world.sendJson('DELETE', CLEAR), 401, { code: 'UnauthorizedError' });
+    expectRefused(await bob('DELETE', CLEAR), 403, { code: 'ForbiddenError' });
+    expectRefused(await ada('DELETE', CLEAR, undefined, { origin: 'https://other.example' }), 401, {
+      code: 'UnauthorizedError',
+    });
+    expectRefused(await ada('DELETE', '/api/repos/acme/secret/agent-auth'), 404, {
+      code: 'NotFoundError',
+    });
+    expect(storedRows(world)).toEqual(stored);
   });
 });
 

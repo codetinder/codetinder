@@ -37,9 +37,17 @@ describe('codetinder CLI', () => {
   it.effect('explains each command without a job, a repository or a credential', () =>
     Effect.gen(function* () {
       const flagsOf = {
-        setup: ['--repo', '--remote', '--uninstall', '--skip-auth', '--yes', '--dry-run'],
+        setup: [
+          '--repo',
+          '--remote',
+          '--uninstall',
+          '--rotate-key',
+          '--skip-auth',
+          '--yes',
+          '--dry-run',
+        ],
         prepare: [],
-        auth: ['--repo', '--agent', '--mode', '--session', '--yes', '--dry-run'],
+        auth: ['--repo', '--agent', '--mode', '--public-key', '--yes', '--dry-run'],
         generate: ['--pr', '--head-sha', '--event', '--comment-id'],
         learn: ['--round', '--ask'],
       };
@@ -58,8 +66,8 @@ describe('codetinder CLI', () => {
       const { output } = yield* runCli(['auth', '--help']);
       const words = output.replaceAll(/\s+/g, ' ');
       assert.include(words, 'codetinder.dev stores only the ciphertext');
-      assert.include(words, 'CODETINDER_AUTH_KEY');
-      assert.notInclude(words, 'variable CODETINDER_AGENT');
+      assert.include(words, 'CODETINDER_REPO_PRIVATE_KEY');
+      assert.notInclude(words, '--session');
     }),
   );
 

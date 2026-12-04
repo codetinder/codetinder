@@ -51,7 +51,7 @@ export const doneFailure = ({
     (conflictReason === 'WorkflowMissing' || error?._tag === 'UpstreamError')
   ) {
     return {
-      text: `Merge the setup PR first — the learn workflow isn't on ${repo.defaultBranch} yet. Your swipes are saved.`,
+      text: `Merge the setup PR first. The learn workflow isn't on ${repo.defaultBranch} yet. Your swipes are saved.`,
       ...(repo.setupPrUrl !== undefined && {
         link: { label: 'Review setup PR', href: repo.setupPrUrl },
       }),
@@ -70,7 +70,7 @@ export const doneFailure = ({
   }
   if (error === undefined || error._tag === 'UpstreamError') {
     return {
-      text: "Couldn't start the learn workflow on GitHub. Your swipes are saved — press Done to try again.",
+      text: "Couldn't start the learn workflow on GitHub. Your swipes are saved. Press Done to try again.",
     };
   }
   return { text: error.message };
