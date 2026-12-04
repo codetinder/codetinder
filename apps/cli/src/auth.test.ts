@@ -12,17 +12,27 @@ import * as Option from 'effect/Option';
 import * as Path from 'effect/Path';
 import type * as ChildProcess from 'effect/process/ChildProcess';
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
-import * as Queue from 'effect/Queue';
 import * as Schema from 'effect/Schema';
-import * as Sink from 'effect/Sink';
 import * as Stdio from 'effect/Stdio';
 import * as Stream from 'effect/Stream';
-import * as Terminal from 'effect/Terminal';
 import { decryptAgentAuth } from './agent-auth-crypto';
 import { CliLayer, cli } from './app';
-import { ApprovalPollInterval, ApprovalPollTimeout } from './approval';
-import { extractClaudeToken, parseRemoteUrl, parseRepo, summarizeExistingSetup } from './auth';
-import { consoleText, type RecordedRequest, type ScriptedAnswer, testLayer } from './test-support';
+import {
+  ApprovalPollInterval,
+  ApprovalPollTimeout,
+  CliAuthBrowserOpener,
+  CliAuthClient,
+} from './approval';
+import { auth, extractClaudeToken } from './auth';
+import { Clipboard, ClipboardError } from './clipboard';
+import {
+  consoleText,
+  endedProcess,
+  type RecordedRequest,
+  type ScriptedAnswer,
+  testLayer,
+  typingTerminal,
+} from './test-support';
 
 const CLAUDE_TOKEN =
   'sk-ant-oat01-secret-token-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -41,19 +51,56 @@ type Ran = {
   readonly env: Readonly<Record<string, string | undefined>>;
 };
 
+type FakeClipboard = Clipboard['Service'] & {
+  /** Everything it has held. */
+  readonly held: string[];
+};
+
+const makeClipboard = ({
+  isAvailable = true,
+  failingCopies = 0,
+  isReadable = true,
+  replacement,
+}: {
+  readonly isAvailable?: boolean;
+  readonly failingCopies?: number;
+  readonly isReadable?: boolean;
+  /** What the developer copies over the key. */
+  readonly replacement?: string;
+} = {}): FakeClipboard => {
+  const held: string[] = [];
+  let copyCount = 0;
+  return {
+    held,
+    isAvailable: () => Effect.succeed(isAvailable),
+    copy: text =>
+      Effect.suspend(() => {
+        copyCount += 1;
+        if (copyCount <= failingCopies) return Effect.fail(new ClipboardError({ message: 'no' }));
+        held.push(text);
+        return Effect.void;
+      }),
+    read: () =>
+      Effect.sync(() =>
+        isReadable ? Option.some(replacement ?? held.at(-1) ?? '') : Option.none(),
+      ),
+  };
+};
+
 type World = {
-  /** What is typed at the prompts in turn. A `y`, an `n` or `down` is one key; other text ends in Enter. None: no terminal. */
+  /** What is typed at the prompts in turn (see `typingTerminal`). None: no terminal. */
   readonly typed?: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
   readonly isGhReady?: boolean;
   readonly failing?: string;
-  readonly remote?: string;
+  /** The git remotes here, by name. */
+  readonly remotes?: Readonly<Record<string, string>>;
+  /** What the current branch tracks. */
+  readonly upstream?: string;
   /** Whether a vendor's login writes its file, as one that uses the keychain doesn't. */
   readonly isLoginFileWritten?: boolean;
   /** The names of the secrets the repository already has. */
   readonly repoSecrets?: readonly string[];
-  /** The `CODETINDER_AGENT` variable the repository already has. */
-  readonly repoAgent?: string;
   /** Raw PTY transcript text written when `script` runs `claude setup-token`. */
   readonly claudeTranscript?: string;
   /** What each look at the approval finds in turn, the last of them from then on. */
@@ -62,6 +109,8 @@ type World = {
   readonly uploadAnswer?: ScriptedAnswer;
   readonly expiresAt?: string;
   readonly pollTimeout?: Duration.Duration;
+  /** A clipboard to run `auth` for Claude's subscription with, instead of the command. */
+  readonly clipboard?: FakeClipboard;
 };
 
 /** Runs `codetinder auth` with no real process: each command is recorded with what it was piped. */
@@ -72,15 +121,16 @@ const runAuth = (
     env = {},
     isGhReady = true,
     failing,
-    remote = 'git@github.com:ada/engine.git',
+    remotes = { origin: 'git@github.com:ada/engine.git' },
+    upstream,
     isLoginFileWritten = true,
     repoSecrets = [],
-    repoAgent,
     claudeTranscript,
     statuses = ['approved'],
     uploadAnswer,
     expiresAt = '1970-01-01T00:10:00Z',
     pollTimeout,
+    clipboard,
   }: World,
 ) =>
   Effect.gen(function* () {
@@ -184,59 +234,48 @@ const runAuth = (
             .pipe(Effect.orDie);
         }
         const stdout = (() => {
-          if (line.includes('remote get-url')) return `${remote}\n`;
-          if (line.startsWith('gh api ')) return JSON.stringify({ id: 42, name: 'engine' });
+          if (line === 'git remote') return Object.keys(remotes).join('\n');
+          if (line.startsWith('git remote get-url')) {
+            return remotes[command.args.at(-1) ?? ''] ?? '';
+          }
+          if (line.endsWith(' @{upstream}')) return upstream ?? '';
           if (line.startsWith('gh secret list')) {
             return JSON.stringify(repoSecrets.map(name => ({ name })));
-          }
-          if (line.startsWith('gh variable list')) {
-            return JSON.stringify(
-              repoAgent === undefined ? [] : [{ name: 'CODETINDER_AGENT', value: repoAgent }],
-            );
           }
           return '';
         })();
         const isFailing =
           (line.startsWith('gh auth status') && !isGhReady) ||
+          (line.startsWith('git rev-parse') && stdout === '') ||
           (failing !== undefined && line.startsWith(failing));
-        const bytes = (text: string) =>
-          text === '' ? Stream.empty : Stream.make(new TextEncoder().encode(text));
-        return ChildProcessSpawner.makeHandle({
-          pid: ChildProcessSpawner.ProcessId(1),
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(isFailing ? 1 : 0)),
-          isRunning: Effect.succeed(false),
-          kill: () => Effect.void,
-          stdin: Sink.drain,
-          stdout: bytes(stdout),
-          stderr: bytes(isFailing ? 'HTTP 403: not allowed\n' : ''),
-          all: bytes(stdout),
-          getInputFd: () => Sink.drain,
-          getOutputFd: () => Stream.empty,
-          unref: Effect.succeed(Effect.void),
+        return endedProcess({
+          stdout,
+          ...(isFailing ? { exitCode: 1, stderr: 'HTTP 403: not allowed\n' } : {}),
         });
       });
 
-    const key = (input: string, name: string): Terminal.UserInput => ({
-      input: Option.some(input),
-      key: { name, ctrl: false, meta: false, shift: false },
-    });
-    const keys = yield* Queue.make<Terminal.UserInput, never>();
-    const keysOf = (text: string) => {
-      if (text === 'down') return [key('', 'down')];
-      if (text === 'y' || text === 'n') return [key(text, text)];
-      return [...[...text].map(letter => key(letter, letter)), key('', 'return')];
-    };
-    yield* Queue.offerAll(keys, (typed ?? []).flatMap(keysOf));
-    const screen: string[] = [];
-    const terminal = Terminal.make({
-      columns: Effect.succeed(200),
-      rows: Effect.succeed(50),
-      readInput: Effect.succeed(keys),
-      readLine: Effect.fail(new Terminal.QuitError({})),
-      display: text => Effect.sync(() => void screen.push(text)),
-    });
+    const { layer: terminalLayer, screen } = yield* typingTerminal(typed ?? []);
 
-    const exit = yield* Command.runWith(cli, { version: 'test' })(['auth', ...args]).pipe(
+    const program =
+      clipboard === undefined
+        ? Command.runWith(cli, { version: 'test' })(['auth', ...args])
+        : auth({
+            repo: Option.none(),
+            agent: Option.some('claude'),
+            mode: Option.some('subscription'),
+            session: Option.none(),
+            yes: false,
+            dryRun: false,
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                CliAuthClient.layer,
+                CliAuthBrowserOpener.layer,
+                Layer.succeed(Clipboard, clipboard),
+              ),
+            ),
+          );
+    const exit = yield* program.pipe(
       Effect.provide(
         Layer.mergeAll(
           CliLayer,
@@ -244,7 +283,7 @@ const runAuth = (
           Layer.succeed(ApprovalPollInterval, Duration.zero),
           ...(pollTimeout === undefined ? [] : [Layer.succeed(ApprovalPollTimeout, pollTimeout)]),
           Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.make(spawn)),
-          Layer.succeed(Terminal.Terminal, terminal),
+          terminalLayer,
           Stdio.layerTest({
             stdin: Stream.empty,
             stdinIsTerminal: Effect.succeed(typed !== undefined),
@@ -286,22 +325,20 @@ type Outcome = Effect.Success<ReturnType<typeof runAuth>>;
 /** The credential a job would read: the upload opened with the key that was given to GitHub. */
 const readStored = ({ upload, keySecret }: Outcome) =>
   Effect.gen(function* () {
-    const { projectId, agent, mode, epoch, ciphertext } = yield* Schema.decodeUnknownEffect(
+    const { repoFullName, agent, mode, epoch, ciphertext } = yield* Schema.decodeUnknownEffect(
       CliAuthCreateRequestPayloadSchema,
     )(upload?.body);
     const parsedKey = parseAgentAuthKey(keySecret);
     assert.strictEqual(parsedKey?.epoch, epoch);
-    assert.strictEqual(projectId, 'gh:42');
     const payload = yield* decryptAgentAuth({
       keyBase64Url: parsedKey?.keyBase64Url ?? '',
-      projectId,
       agent,
       epoch,
       generation: 1,
       ciphertext,
     });
     assert.strictEqual(payload.mode, mode);
-    return { agent, mode, secret: payload.secret };
+    return { repoFullName, agent, mode, secret: payload.secret };
   });
 
 /**
@@ -334,11 +371,8 @@ const CODEX_FLAGS = ['--agent', 'codex', '--mode', 'subscription'];
 
 const KEY_SECRET = 'CODETINDER_AUTH_KEY';
 const CLAUDE_SECRET = 'CODETINDER_CLAUDE_CODE_OAUTH_TOKEN';
-const PAT_SECRET = 'CODETINDER_SECRETS_PAT';
 
 const SET_KEY_LINE = `gh secret set ${KEY_SECRET} --repo github.com/ada/engine`;
-const setAgentLine = (agent: string) =>
-  `gh variable set CODETINDER_AGENT --body ${agent} --repo github.com/ada/engine`;
 
 describe('codetinder auth', () => {
   it.effect('shows the whole plan first, and does none of it when declined', () =>
@@ -355,17 +389,14 @@ describe('codetinder auth', () => {
         'AES-256-GCM and uploads only the ciphertext to https://codetinder.dev',
         `${KEY_SECRET} (the decryption key, never sent to https://codetinder.dev)`,
         SET_KEY_LINE,
-        setAgentLine('claude'),
         '(y/N)',
         // Declined, it says why there is no other way, and where to look.
-        "This can't be set up by hand",
+        `${KEY_SECRET} can't be made by hand`,
         'https://github.com/ada/engine/settings/secrets/actions',
-        'https://github.com/ada/engine/settings/variables/actions',
       ]) {
         assert.include(output, text);
       }
-      assert.notInclude(output, 'This removes');
-      assert.notInclude(output, PAT_SECRET);
+      assert.notInclude(output, 'variable');
       assert.deepStrictEqual(ghWrites, []);
       assert.deepStrictEqual(requests, []);
       assertNothingLeaked(outcome);
@@ -389,12 +420,10 @@ describe('codetinder auth', () => {
       assert.deepStrictEqual(outcome.ghLines, [
         'gh auth status --hostname github.com',
         'gh secret list --repo github.com/ada/engine --json name',
-        'gh variable list --repo github.com/ada/engine --json name,value',
-        'gh api --hostname github.com repos/ada/engine',
         SET_KEY_LINE,
-        setAgentLine('claude'),
       ]);
       assert.deepStrictEqual(yield* readStored(outcome), {
+        repoFullName: 'ada/engine',
         agent: 'claude',
         mode: 'subscription',
         secret: CLAUDE_TOKEN,
@@ -530,9 +559,9 @@ describe('codetinder auth', () => {
         );
         assert.deepStrictEqual(outcome.ghWrites, [
           `gh secret set ${KEY_SECRET} --repo github.com/lin/kernel`,
-          `gh variable set CODETINDER_AGENT --body ${agent} --repo github.com/lin/kernel`,
         ]);
         assert.deepStrictEqual(yield* readStored(outcome), {
+          repoFullName: 'lin/kernel',
           agent,
           mode: 'api-key',
           secret: 'api-key-secret',
@@ -540,6 +569,8 @@ describe('codetinder auth', () => {
         // The link is there to open elsewhere.
         assert.include(outcome.output, `Confirmation code:  ${USER_CODE}`);
         assert.deepStrictEqual(outcome.opened, []);
+        // Named, the repository needs no checkout.
+        assert.isFalse(outcome.ran.some(({ line }) => line.startsWith('git ')));
         assertNothingLeaked(outcome);
       }),
     );
@@ -559,8 +590,9 @@ describe('codetinder auth', () => {
       assert.notStrictEqual(loginHome, home);
       assert.strictEqual(login?.env.CODEX_HOME, `${loginHome}/.codex`);
       assert.isFalse(yield* fs.exists(loginHome));
-      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE, setAgentLine('codex')]);
+      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE]);
       assert.deepStrictEqual(yield* readStored(outcome), {
+        repoFullName: 'ada/engine',
         agent: 'codex',
         mode: 'subscription',
         secret: FRESH_SESSION,
@@ -638,29 +670,49 @@ describe('codetinder auth', () => {
     }),
   );
 
-  it.effect('fails when gh is missing or signed out, asking for no credential', () =>
-    Effect.gen(function* () {
-      const outcome = yield* runAuth([...CODEX_FLAGS, '--session', 'fresh', '--yes'], {
-        isGhReady: false,
-      });
-      assert.include(failureOf(outcome), 'gh auth login');
-      assert.deepStrictEqual(outcome.ghLines, ['gh auth status --hostname github.com']);
-      assert.isFalse(outcome.ran.some(({ line }) => line === 'codex login'));
-      assert.deepStrictEqual(outcome.requests, []);
-    }),
-  );
+  for (const { terminal, typed, says } of [
+    { terminal: 'no terminal', says: 'without an interactive terminal to copy-paste' },
+    { terminal: '--yes', typed: [], says: '--yes requires `gh` to set' },
+  ]) {
+    it.effect(`fails without gh given ${terminal}, asking for no credential`, () =>
+      Effect.gen(function* () {
+        for (const flags of [['--yes'], ...(typed === undefined ? [[]] : [])]) {
+          const outcome = yield* runAuth([...CODEX_FLAGS, '--session', 'fresh', ...flags], {
+            isGhReady: false,
+            ...(typed === undefined ? {} : { typed }),
+          });
+          assert.include(failureOf(outcome), `Nothing was set: ${says}`);
+          assert.include(failureOf(outcome), 'gh auth login');
+          assert.deepStrictEqual(outcome.ghLines, ['gh auth status --hostname github.com']);
+          assert.isFalse(outcome.ran.some(({ line }) => line === 'codex login'));
+          assert.deepStrictEqual(outcome.requests, []);
+        }
+      }),
+    );
+  }
 
-  it.effect("fails before signing in when gh can't read the repository", () =>
+  it.effect('falls back to manual copy-paste when gh secret set fails interactively', () =>
     Effect.gen(function* () {
-      const outcome = yield* runAuth([...CODEX_FLAGS, '--session', 'fresh', '--yes'], {
-        failing: 'gh api',
+      const clipboard = makeClipboard();
+      // Confirm plan, pick Copy and open, then Done.
+      const outcome = yield* runAuth(CLAUDE_FLAGS, {
+        typed: ['y', '', ''],
+        failing: SET_KEY_LINE,
+        env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+        clipboard,
       });
+      assert.strictEqual(outcome.exit._tag, 'Success');
+      assert.include(outcome.output, 'Falling back to manual copy-paste');
       assert.include(
-        failureOf(outcome),
-        "Nothing was set: `gh` couldn't read ada/engine: HTTP 403: not allowed",
+        outcome.output,
+        'Save it at:   https://github.com/ada/engine/settings/secrets/actions',
       );
-      assert.isFalse(outcome.ran.some(({ line }) => line === 'codex login'));
-      assert.deepStrictEqual(outcome.requests, []);
+      assert.include(outcome.output, `Secret name:  ${KEY_SECRET}`);
+      assert.include(outcome.output, 'Cleared the key from your clipboard.');
+      const [key = '', ...rest] = clipboard.held;
+      assert.deepStrictEqual(rest, ['']);
+      assert.strictEqual((yield* readStored({ ...outcome, keySecret: key })).secret, CLAUDE_TOKEN);
+      assertNothingLeaked({ ...outcome, keySecret: key });
     }),
   );
 
@@ -704,7 +756,7 @@ describe('the approval of an upload', () => {
       });
       assert.strictEqual(outcome.exit._tag, 'Success');
       assert.strictEqual(outcome.requests.filter(({ route }) => route === STATUS_ROUTE).length, 4);
-      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE, setAgentLine('claude')]);
+      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE]);
     }),
   );
 
@@ -793,7 +845,7 @@ describe('the approval of an upload', () => {
     }),
   );
 
-  it.effect('says how to recover when gh then refuses the key, and sets no variable', () =>
+  it.effect('says how to recover when gh then refuses the key', () =>
     Effect.gen(function* () {
       const outcome = yield* runAuth(FLAGS, {
         ...WORLD,
@@ -813,232 +865,215 @@ describe('the approval of an upload', () => {
   );
 });
 
-const ON_CODEX = { repoAgent: 'codex', repoSecrets: [KEY_SECRET] };
-const ON_CLAUDE = { repoAgent: 'claude', repoSecrets: [KEY_SECRET] };
-
 describe('codetinder auth over an existing setup', () => {
-  it.effect('says what is there, and re-authenticates the current agent when asked', () =>
+  it.effect('says the key is set, then asks for the agent as usual', () =>
     Effect.gen(function* () {
-      // Re-authenticate, subscription, yes, a fresh login.
-      const outcome = yield* runAuth([], { ...ON_CODEX, typed: ['', '', 'y', ''] });
-      assert.include(
-        outcome.output,
-        `ada/engine already has CodeTinder: active agent Codex; ${KEY_SECRET} is set.`,
-      );
-      assert.include(outcome.output, 'Re-authenticate Codex');
-      assert.notInclude(outcome.output, 'This removes');
-      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE, setAgentLine('codex')]);
-      assertNothingLeaked(outcome);
-    }),
-  );
-
-  it.effect('switches to another agent', () =>
-    Effect.gen(function* () {
-      // Switch, the first of the others (Claude), its subscription, yes.
+      // Codex, an API key, yes.
       const outcome = yield* runAuth([], {
-        ...ON_CODEX,
-        typed: ['down', '', '', '', 'y'],
-        env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
-      });
-      assert.include(outcome.output, `active agent Codex; ${KEY_SECRET} is set.`);
-      assert.notInclude(outcome.output, AGENT_PROVIDERS.codex.label);
-      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE, setAgentLine('claude')]);
-      assert.strictEqual((yield* readStored(outcome)).agent, 'claude');
-      assertNothingLeaked(outcome);
-    }),
-  );
-
-  it.effect('switches to the agent named by --agent once confirmed', () =>
-    Effect.gen(function* () {
-      const outcome = yield* runAuth(['--agent', 'grok', '--mode', 'api-key'], {
-        ...ON_CODEX,
-        typed: ['', 'y'],
-        env: { CODETINDER_XAI_API_KEY: 'api-key-secret' },
-      });
-      assert.include(outcome.output, 'Codex is already set up on ada/engine.');
-      assert.include(outcome.output, 'Switch to Grok');
-      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE, setAgentLine('grok')]);
-    }),
-  );
-
-  it.effect(
-    're-authenticates the current agent instead of the one named, ignoring the other mode flag',
-    () =>
-      Effect.gen(function* () {
-        // Pick "Re-authenticate Claude instead", accept subscription mode, yes.
-        const outcome = yield* runAuth(['--agent', 'codex', '--mode', 'api-key'], {
-          ...ON_CLAUDE,
-          typed: ['down', '', '', 'y'],
-          env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
-        });
-        assert.include(outcome.output, 'Re-authenticate Claude instead');
-        assert.deepStrictEqual(yield* readStored(outcome), {
-          agent: 'claude',
-          mode: 'subscription',
-          secret: CLAUDE_TOKEN,
-        });
-      }),
-  );
-
-  it.effect('asks nothing about switching when --agent is the current one', () =>
-    Effect.gen(function* () {
-      const outcome = yield* runAuth(['--agent', 'codex', '--mode', 'api-key'], {
-        ...ON_CODEX,
-        typed: ['y'],
+        repoSecrets: ['CODETINDER_CUSTOM_TOKEN', KEY_SECRET],
+        typed: ['down', '', 'down', '', 'y'],
         env: { CODETINDER_OPENAI_API_KEY: 'api-key-secret' },
       });
-      assert.include(outcome.output, 'Codex is already set up: re-authenticating it.');
-      assert.notInclude(outcome.output, 'What would you like to do?');
-      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE, setAgentLine('codex')]);
+      assert.include(outcome.output, `ada/engine already has ${KEY_SECRET} set.`);
+      assert.notInclude(outcome.output, 'CODETINDER_CUSTOM_TOKEN');
+      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE]);
+      const { agent, mode } = yield* readStored(outcome);
+      assert.deepStrictEqual([agent, mode], ['codex', 'api-key']);
+      assertNothingLeaked(outcome);
     }),
   );
 
-  it.effect("never lists or removes secrets other than CodeTinder's key", () =>
+  it.effect('goes on when the secrets cannot be listed', () =>
     Effect.gen(function* () {
-      const unmanagedSecretNames = [
-        'OPENAI_API_KEY',
-        'CLAUDE_CODE_OAUTH_TOKEN',
-        'CODETINDER_CUSTOM_TOKEN',
-        'CODETINDER_CODEX_AUTH_JSON',
-      ];
-      const outcome = yield* runAuth(['--agent', 'grok', '--mode', 'api-key', '--yes'], {
-        repoAgent: 'codex',
-        repoSecrets: [...unmanagedSecretNames, KEY_SECRET],
-        env: { CODETINDER_XAI_API_KEY: 'api-key-secret' },
-      });
-      for (const name of unmanagedSecretNames) assert.notInclude(outcome.output, name);
-      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE, setAgentLine('grok')]);
-    }),
-  );
-
-  it.effect('changes nothing when the new login fails partway through a switch', () =>
-    Effect.gen(function* () {
-      const flags = [...CODEX_FLAGS, '--session', 'fresh', '--yes'];
-      for (const failure of [{ isLoginFileWritten: false }, { failing: 'codex login' }]) {
-        const outcome = yield* runAuth(flags, { ...ON_CLAUDE, ...failure });
-        assert.strictEqual(outcome.exit._tag, 'Failure');
-        assert.isTrue(outcome.ran.some(({ line }) => line === 'codex login'));
-        assert.deepStrictEqual(outcome.ghWrites, []);
-        assert.deepStrictEqual(outcome.requests, []);
-      }
-    }),
-  );
-
-  it.effect('notes when secrets or variables cannot be listed and keeps the other inventory', () =>
-    Effect.gen(function* () {
-      const flags = ['--agent', 'grok', '--mode', 'api-key', '--yes'];
-      const env = { CODETINDER_XAI_API_KEY: 'api-key-secret' };
-      const noSecrets = yield* runAuth(flags, {
-        ...ON_CODEX,
+      const outcome = yield* runAuth([...CLAUDE_FLAGS, '--yes'], {
         failing: 'gh secret list',
-        env,
-      });
-      assert.strictEqual(noSecrets.exit._tag, 'Success');
-      assert.include(noSecrets.output, "Couldn't read existing secrets on ada/engine");
-      assert.include(noSecrets.output, 'existing secrets unreadable');
-      assert.deepStrictEqual(noSecrets.ghWrites, [SET_KEY_LINE, setAgentLine('grok')]);
-
-      const noVariables = yield* runAuth(flags, {
-        ...ON_CODEX,
-        failing: 'gh variable list',
-        env,
-      });
-      assert.strictEqual(noVariables.exit._tag, 'Success');
-      assert.include(noVariables.output, "Couldn't read existing variables on ada/engine");
-      assert.include(noVariables.output, 'active agent unknown');
-      assert.deepStrictEqual(noVariables.ghWrites, [SET_KEY_LINE, setAgentLine('grok')]);
-    }),
-  );
-
-  it.effect('skips the switch prompt on a dry run', () =>
-    Effect.gen(function* () {
-      const outcome = yield* runAuth([...CLAUDE_FLAGS, '--dry-run'], {
-        ...ON_CODEX,
-        typed: [],
-      });
-      assert.notInclude(outcome.output, 'What would you like to do?');
-      assert.deepStrictEqual(outcome.ghWrites, []);
-    }),
-  );
-
-  it.effect('shows a chosen agent that has no secret yet', () =>
-    Effect.gen(function* () {
-      const outcome = yield* runAuth([...CODEX_FLAGS, '--dry-run'], { repoAgent: 'codex' });
-      assert.include(
-        outcome.output,
-        `ada/engine already has CodeTinder: active agent Codex; no ${KEY_SECRET} yet.`,
-      );
-      assert.notInclude(outcome.output, 'This removes');
-    }),
-  );
-
-  it.effect('asks for the agent as usual when the key is set and no agent is chosen', () =>
-    Effect.gen(function* () {
-      // Claude, its subscription, yes.
-      const outcome = yield* runAuth([], {
-        repoSecrets: [KEY_SECRET],
-        typed: ['', '', 'y'],
         env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
       });
-      assert.include(outcome.output, 'CODETINDER_AGENT names no agent');
-      assert.notInclude(outcome.output, 'What would you like to do?');
-      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE, setAgentLine('claude')]);
+      assert.include(outcome.output, "Couldn't read existing secrets on ada/engine");
+      assert.deepStrictEqual(outcome.ghWrites, [SET_KEY_LINE]);
+    }),
+  );
+
+  it.effect('changes nothing when the new login fails', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runAuth([...CODEX_FLAGS, '--session', 'fresh', '--yes'], {
+        repoSecrets: [KEY_SECRET],
+        failing: 'codex login',
+      });
+      assert.strictEqual(outcome.exit._tag, 'Failure');
+      assert.deepStrictEqual(outcome.ghWrites, []);
+      assert.deepStrictEqual(outcome.requests, []);
     }),
   );
 });
 
-describe('summarizeExistingSetup', () => {
-  it('offers the active agent only when CODETINDER_AGENT names a known agent', () => {
-    const active = summarizeExistingSetup(
-      [KEY_SECRET],
-      [{ name: 'CODETINDER_AGENT', value: 'claude' }],
-    );
-    assert.strictEqual(active.activeAgent, 'claude');
+describe('the repository codetinder auth is for', () => {
+  const FORK = {
+    remotes: {
+      origin: 'git@github.com:ada/engine.git',
+      upstream: 'https://github.com/lin/kernel.git',
+      mirror: 'git@gitlab.com:ada/engine.git',
+    },
+    upstream: 'upstream/main',
+    env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+  };
 
-    const unknown = summarizeExistingSetup(
-      [KEY_SECRET],
-      [{ name: 'CODETINDER_AGENT', value: 'unknown' }],
-    );
-    assert.strictEqual(unknown.activeAgent, undefined);
-    assert.strictEqual(summarizeExistingSetup([KEY_SECRET], []).activeAgent, undefined);
-  });
+  it.effect('is asked for over several remotes, the tracked one first', () =>
+    Effect.gen(function* () {
+      // The remote selected, then yes.
+      const outcome = yield* runAuth(CLAUDE_FLAGS, { ...FORK, typed: ['', 'y'] });
+      assert.include(outcome.output, 'upstream (lin/kernel) (upstream)');
+      assert.include(outcome.output, 'origin (ada/engine)');
+      assert.notInclude(outcome.output, 'mirror');
+      assert.strictEqual((yield* readStored(outcome)).repoFullName, 'lin/kernel');
+    }),
+  );
 
-  it('counts only CODETINDER_AUTH_KEY among repository secrets', () => {
-    const summary = summarizeExistingSetup(
-      ['CODETINDER_CUSTOM_TOKEN', 'OPENAI_API_KEY', PAT_SECRET, KEY_SECRET],
-      [],
-    );
-    assert.isTrue(summary.hasAuthKey);
-    assert.deepStrictEqual(summary.managedSecretNames, [KEY_SECRET]);
-    assert.isFalse(summarizeExistingSetup([PAT_SECRET], []).hasAuthKey);
-  });
+  it.effect('is the tracked one when it may not ask', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runAuth([...CLAUDE_FLAGS, '--yes'], FORK);
+      assert.strictEqual((yield* readStored(outcome)).repoFullName, 'lin/kernel');
+    }),
+  );
+
+  it.effect('has to be named when nothing can choose it', () =>
+    Effect.gen(function* () {
+      const flags = [...CLAUDE_FLAGS, '--yes'];
+      const ambiguous = yield* runAuth(flags, { ...FORK, upstream: 'mirror/main' });
+      assert.include(failureOf(ambiguous), 'several GitHub remotes');
+      assert.include(failureOf(ambiguous), '--repo owner/repo');
+      const none = yield* runAuth(flags, { remotes: { mirror: FORK.remotes.mirror } });
+      assert.include(failureOf(none), 'No git remote here is on GitHub.');
+      assert.include(failureOf(none), '--repo owner/repo');
+      const malformed = yield* runAuth([...flags, '--repo', '../engine'], {});
+      assert.include(failureOf(malformed), '--repo takes owner/repo');
+    }),
+  );
 });
 
-describe('parseRemoteUrl', () => {
-  it('reads the repository from every form of GitHub remote', () => {
-    for (const remote of [
-      'git@github.com:ada/engine.git',
-      'https://github.com/ada/engine.git',
-      'https://github.com/ada/engine',
-      ['https://', 'x-access-token', ':tok@github.com/ada/engine.git'].join(''),
-      'ssh://git@github.com/ada/engine.git',
-      'ssh://git@ssh.github.com:443/ada/engine.git',
-    ]) {
-      assert.deepStrictEqual(parseRemoteUrl(remote), Option.some('ada/engine'), remote);
-    }
-  });
+describe('codetinder auth without gh', () => {
+  const SECRETS_URL = 'https://github.com/ada/engine/settings/secrets/actions';
+  const APPROVE_URL = `https://codetinder.dev/cli/auth/${REQUEST_ID}`;
 
-  it('finds none in another host or a malformed one', () => {
-    for (const remote of [
-      'git@gitlab.com:ada/engine.git',
-      'https://github.com.evil.example/ada/engine.git',
-      'https://evil.example/github.com/ada/engine',
-      '/srv/git/engine.git',
-      'https://github.com/ada',
-    ]) {
-      assert.deepStrictEqual(parseRemoteUrl(remote), Option.none(), remote);
-    }
-  });
+  /** Answers yes to the plan, then types `typed`. The key is what the upload opens with. */
+  const runByHand = (typed: readonly string[], clipboard: FakeClipboard) =>
+    runAuth([], {
+      isGhReady: false,
+      typed: ['y', ...typed],
+      env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+      clipboard,
+    });
+
+  it.effect('copies the key, opens GitHub Secrets, and clears the clipboard once saved', () =>
+    Effect.gen(function* () {
+      const clipboard = makeClipboard();
+      const outcome = yield* runByHand(['', ''], clipboard);
+      assert.strictEqual(outcome.exit._tag, 'Success');
+      const [key = '', ...rest] = clipboard.held;
+      assert.deepStrictEqual(rest, ['']);
+      assert.strictEqual((yield* readStored({ ...outcome, keySecret: key })).secret, CLAUDE_TOKEN);
+      assert.deepStrictEqual(outcome.opened, [APPROVE_URL, SECRETS_URL]);
+      assert.include(outcome.output, '(no `gh` needed)');
+      assert.include(
+        outcome.output,
+        `Save it at:   ${SECRETS_URL}\nSecret name:  CODETINDER_AUTH_KEY`,
+      );
+      assert.include(outcome.output, 'Cleared the key from your clipboard.');
+      assert.include(outcome.output, 'ada/engine is ready');
+      assert.deepStrictEqual(outcome.ghLines, ['gh auth status --hostname github.com']);
+      assertNothingLeaked({ ...outcome, keySecret: key });
+    }),
+  );
+
+  it.effect('copies it again when asked, and opens nothing for a copy alone', () =>
+    Effect.gen(function* () {
+      const clipboard = makeClipboard();
+      // Copy only, copy again, done.
+      const outcome = yield* runByHand(['down', '', 'down', '', ''], clipboard);
+      const [key = ''] = clipboard.held;
+      assert.deepStrictEqual(clipboard.held, [key, key, '']);
+      assert.deepStrictEqual(outcome.opened, [APPROVE_URL]);
+      assertNothingLeaked({ ...outcome, keySecret: key });
+    }),
+  );
+
+  it.effect('leaves alone what was copied over the key', () =>
+    Effect.gen(function* () {
+      const clipboard = makeClipboard({ replacement: 'a shopping list' });
+      const { output } = yield* runByHand(['', ''], clipboard);
+      assert.strictEqual(clipboard.held.length, 1);
+      assert.notInclude(output, 'Cleared');
+    }),
+  );
+
+  it.effect('says so when the clipboard may still hold the key', () =>
+    Effect.gen(function* () {
+      const clipboard = makeClipboard({ isReadable: false });
+      const { output } = yield* runByHand(['', ''], clipboard);
+      assert.strictEqual(clipboard.held.length, 1);
+      assert.include(output, 'Your clipboard may still hold the key');
+    }),
+  );
+
+  const KEY_PATTERN = /v1\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/;
+
+  it.effect('reveals the key only when asked, and copies nothing then', () =>
+    Effect.gen(function* () {
+      const clipboard = makeClipboard();
+      // Reveal, done.
+      const outcome = yield* runByHand(['down', 'down', '', ''], clipboard);
+      const [key = ''] = KEY_PATTERN.exec(outcome.output) ?? [];
+      assert.strictEqual((yield* readStored({ ...outcome, keySecret: key })).secret, CLAUDE_TOKEN);
+      assert.deepStrictEqual(clipboard.held, []);
+      assert.deepStrictEqual(outcome.opened, [APPROVE_URL]);
+    }),
+  );
+
+  for (const [name, clipboard, typed] of [
+    ['without a clipboard', makeClipboard({ isAvailable: false }), ['', '']],
+    // The copy fails, so it asks again without one.
+    ['when the copy fails', makeClipboard({ failingCopies: 1 }), ['', '', '']],
+  ] as const) {
+    it.effect(`offers to open GitHub Secrets and reveal the key ${name}`, () =>
+      Effect.gen(function* () {
+        const outcome = yield* runByHand(typed, clipboard);
+        assert.strictEqual(outcome.exit._tag, 'Success');
+        assert.include(outcome.output, 'Open GitHub Secrets and reveal key in terminal');
+        assert.match(outcome.output, KEY_PATTERN);
+        assert.notInclude(outcome.output, 'Copy key to clipboard again');
+        assert.deepStrictEqual(clipboard.held, []);
+        // Not for the copy that failed.
+        assert.deepStrictEqual(outcome.opened, [APPROVE_URL, SECRETS_URL]);
+      }),
+    );
+  }
+
+  it.effect('clears the clipboard, and says how to recover, when stopped before the end', () =>
+    Effect.gen(function* () {
+      const clipboard = makeClipboard();
+      const outcome = yield* runByHand([''], clipboard);
+      assert.strictEqual(outcome.exit._tag, 'Success');
+      assert.strictEqual(clipboard.held.at(-1), '');
+      assert.include(
+        outcome.output,
+        'The encrypted credential is already saved on https://codetinder.dev.',
+      );
+      assert.include(outcome.output, 're-run `npx codetinder auth`');
+      assert.include(outcome.output, 'Stopped.');
+      assert.notInclude(outcome.output, 'is ready');
+      assertNothingLeaked({ ...outcome, keySecret: clipboard.held[0] ?? '' });
+    }),
+  );
+
+  it.effect('shows the plan on a dry run', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runAuth([...CLAUDE_FLAGS, '--dry-run'], { isGhReady: false });
+      assert.strictEqual(outcome.exit._tag, 'Success');
+      assert.include(outcome.output, SECRETS_URL);
+      assert.include(outcome.output, 'Dry run: nothing was set.');
+      assert.deepStrictEqual(outcome.requests, []);
+    }),
+  );
 });
 
 describe('extractClaudeToken', () => {
@@ -1076,14 +1111,5 @@ describe('extractClaudeToken', () => {
     assert.deepStrictEqual(extractClaudeToken(`${sample}\r${other}\n`), Option.none());
     assert.deepStrictEqual(extractClaudeToken(`${sample}\n${other}\n`), Option.none());
     assert.deepStrictEqual(extractClaudeToken(`${sample}\n\n${other}\n`), Option.none());
-  });
-});
-
-describe('parseRepo', () => {
-  it('takes owner/repo and nothing else', () => {
-    assert.deepStrictEqual(parseRepo('ada/engine'), Option.some('ada/engine'));
-    for (const text of ['ada', 'ada/engine/tree', 'ada/', 'ada/en gine', 'ada/$(id)']) {
-      assert.deepStrictEqual(parseRepo(text), Option.none(), text);
-    }
   });
 });

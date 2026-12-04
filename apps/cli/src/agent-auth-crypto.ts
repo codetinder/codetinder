@@ -28,7 +28,7 @@ export class AgentAuthCryptoError extends Schema.TaggedError<AgentAuthCryptoErro
   },
 ) {}
 
-/** What a ciphertext is bound to: it opens only for the same repository, agent, key and rotation. */
+/** What a ciphertext is bound to: it opens only for the same agent, key and rotation. */
 type AgentAuthBinding = Parameters<typeof agentAuthAad>[0];
 
 const PayloadJsonSchema = Schema.fromJsonString(AgentAuthPayloadSchema);
@@ -68,8 +68,8 @@ const importKey = (keyBase64Url: string, usage: 'encrypt' | 'decrypt') =>
       }),
   });
 
-const additionalData = ({ projectId, agent, epoch, generation }: AgentAuthBinding) =>
-  new TextEncoder().encode(agentAuthAad({ projectId, agent, epoch, generation }));
+const additionalData = ({ agent, epoch, generation }: AgentAuthBinding) =>
+  new TextEncoder().encode(agentAuthAad({ agent, epoch, generation }));
 
 /** Seals an agent's credential with AES-256-GCM, as the base64 of `iv || ciphertext || tag`. */
 export const encryptAgentAuth = Effect.fn('agentAuthCrypto.encrypt')(function* ({
@@ -111,8 +111,7 @@ export const encryptAgentAuth = Effect.fn('agentAuthCrypto.encrypt')(function* (
 const decryptFailed = () =>
   new AgentAuthCryptoError({
     reason: 'DecryptFailed',
-    message:
-      'the stored credential was changed, or was encrypted with another key or for another repository',
+    message: 'the stored credential was changed, or was encrypted with another key',
   });
 
 /** Opens what `encryptAgentAuth` sealed under the same key and binding. */

@@ -5,7 +5,7 @@ import { PROJECT_CONFIG_PATH, type ProjectConfig, ProjectConfigSchema } from './
 import type { RepoFile, SetupFile, SetupPlan, Toolchain } from './setup';
 
 export const CODETINDER_WORKFLOW_PATH = '.github/workflows/codetinder.yml';
-export const CODETINDER_CLI_VERSION = '0.2.0';
+export const CODETINDER_CLI_VERSION = '0.3.0';
 export const SETUP_PR_BRANCH = 'codetinder/setup';
 export const SETUP_PR_TITLE = 'Add CodeTinder 💘';
 export const REMOVAL_PR_BRANCH = 'codetinder/remove';
@@ -50,11 +50,9 @@ permissions:
   contents: read
   id-token: write
 
-# Static agents serialize per PR/dispatch; rotating subscription agents queue repo-wide so
-# concurrent runs do not race on a single-use refresh token.
+# Serialize repo-wide so rotating subscription agents never race on a single-use refresh token.
 concurrency:
-  group: >-
-    codetinder-\${{ (vars.CODETINDER_AGENT == 'codex' || vars.CODETINDER_AGENT == 'grok' || vars.CODETINDER_AGENT == 'agy') && 'rotating' || (github.event_name == 'workflow_dispatch' && format('learn-{0}', inputs.round_id || github.run_id) || format('pr-{0}{1}', github.event.pull_request.number || github.event.issue.number, github.event.pull_request.draft && '-draft' || '')) }}
+  group: codetinder
   cancel-in-progress: false
   queue: max
 
@@ -87,17 +85,13 @@ jobs:
           NPM_CONFIG_USERCONFIG: /dev/null
         run: npm install --prefix "\${{ runner.temp }}/codetinder-cli" --no-save codetinder@${cliVersion}
 
-      # Antigravity isn't on npm; install it in its own step before any agent secrets enter the env.
-      - name: Install Antigravity CLI
-        if: vars.CODETINDER_AGENT == 'agy'
+      # Runs without CODETINDER_AUTH_KEY in its environment before the main step.
+      - name: Prepare coding agent
         working-directory: \${{ runner.temp }}
+        env:
+          CODETINDER_URL: https://codetinder.dev
         run: |
-          if ! command -v agy >/dev/null 2>&1; then
-            mkdir -p "\${{ runner.temp }}/agy-install-home"
-            curl -fsSL https://antigravity.google/cli/install.sh -o "\${{ runner.temp }}/agy-install.sh"
-            HOME="\${{ runner.temp }}/agy-install-home" bash "\${{ runner.temp }}/agy-install.sh" --dir "\${{ runner.temp }}/agy-bin"
-            echo "\${{ runner.temp }}/agy-bin" >> "$GITHUB_PATH"
-          fi
+          "\${{ runner.temp }}/codetinder-cli/node_modules/.bin/codetinder" prepare
 
       - name: Run CodeTinder
         id: codetinder
@@ -107,7 +101,6 @@ jobs:
           ROUND_ID: \${{ inputs.round_id }}
           ASK_ID: \${{ inputs.ask_id }}
           CODETINDER_URL: https://codetinder.dev
-          CODETINDER_AGENT: \${{ vars.CODETINDER_AGENT }}
           CODETINDER_AUTH_KEY: \${{ secrets.CODETINDER_AUTH_KEY }}
         run: |
           CLI="\${{ runner.temp }}/codetinder-cli/node_modules/.bin/codetinder"
@@ -265,7 +258,7 @@ ${[
 ${notices.map(notice => `\nℹ️ ${notice}\n`).join('')}
 ### Next step (one time)
 
-Connect your coding agent (your credential is encrypted locally with AES-256-GCM; your terminal saves the decryption key \`CODETINDER_AUTH_KEY\` to GitHub Secrets, so \`codetinder.dev\` stores only ciphertext):
+Connect your coding agent if you haven't already during \`npx codetinder setup\` (your credential is encrypted locally with AES-256-GCM; \`CODETINDER_AUTH_KEY\` lives only in GitHub Secrets, so \`codetinder.dev\` stores only ciphertext):
 
 \`\`\`sh
 npx codetinder auth
@@ -300,3 +293,26 @@ ${filesToDelete.map(path => `- Deletes \`${path}\``).join('\n')}
 
 Your \`${PRINCIPLES_PATH}\` file and past rounds on \`codetinder.dev\` are left untouched for you to keep or delete whenever you like.
 `;
+
+const MAX_COMPARE_URL_LENGTH = 6000;
+
+/** Prefilled GitHub compare URL for opening a pull request in a browser without `gh`. */
+export const githubComparePrUrl = ({
+  repoFullName,
+  baseBranch,
+  headBranch,
+  title,
+  body,
+}: {
+  readonly repoFullName: string;
+  readonly baseBranch: string;
+  readonly headBranch: string;
+  readonly title: string;
+  readonly body: string;
+}): string => {
+  const encodeRef = (ref: string) => ref.split('/').map(encodeURIComponent).join('/');
+  const base = `https://github.com/${repoFullName}/compare/${encodeRef(baseBranch)}...${encodeRef(headBranch)}`;
+  const withTitle = `${base}?expand=1&title=${encodeURIComponent(title)}`;
+  const withBody = `${withTitle}&body=${encodeURIComponent(body)}`;
+  return withBody.length <= MAX_COMPARE_URL_LENGTH ? withBody : withTitle;
+};

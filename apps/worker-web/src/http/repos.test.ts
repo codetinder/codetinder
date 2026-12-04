@@ -107,9 +107,9 @@ describe('GET /api/repos/:owner/:repo', () => {
   });
 });
 
-describe('adding CodeTinder', () => {
+describe('GET /api/repos/:owner/:repo/setup-plan', () => {
   it('plans what it adds, leaving a symlink alone', async () => {
-    const { baseSha, user } = await freshWorld();
+    const { world, baseSha, user } = await freshWorld();
     const plan = await user('GET', '/api/repos/acme/web/setup-plan');
     expect(plan.status).toBe(200);
     expect(plan.body.baseSha).toBe(baseSha);
@@ -123,71 +123,7 @@ describe('adding CodeTinder', () => {
     ]);
     expect(plan.body.files[1].content).toContain('pnpm install --frozen-lockfile');
     expect(plan.body.untouched).toMatchObject([{ path: 'CLAUDE.md' }]);
-  });
-
-  it('opens one pull request with it, however often it is asked', async () => {
-    const { world, baseSha, user } = await freshWorld();
-    const created = await user('POST', '/api/repos/acme/web/setup', { baseSha });
-    expect(created).toMatchObject({ status: 200, body: { isExisting: false } });
-    const { pullRequestNumber } = created.body;
-    const pull = world.github.pulls.find(({ number }) => number === pullRequestNumber);
-    expect(pull).toMatchObject({ headBranch: 'codetinder/setup', base: 'main' });
-    expect(world.github.fileOn('codetinder/setup', CODETINDER_WORKFLOW_PATH)?.content).toContain(
-      'codetinder@',
-    );
-    expect(world.github.fileOn('codetinder/setup', 'CLAUDE.md')?.mode).toBe('120000');
-    expect(world.github.branches.get('main')).toBe(baseSha);
-
-    const before = world.github.branches.get('codetinder/setup');
-    const again = await user('POST', '/api/repos/acme/web/setup', {});
-    expect(again.body).toEqual({ ...created.body, isExisting: true });
-    expect(world.github.branches.get('codetinder/setup')).toBe(before);
-  });
-
-  it('starts the branch again after its pull request was closed', async () => {
-    const { world, user } = await freshWorld();
-    await user('POST', '/api/repos/acme/web/setup', {});
-    for (const pull of world.github.pulls) pull.state = 'closed';
-    const baseSha = world.github.push('main', { 'README.md': 'new' });
-    const again = await user('POST', '/api/repos/acme/web/setup', { baseSha });
-    expect(again.body.isExisting).toBe(false);
-    expect(world.github.fileOn('codetinder/setup', 'README.md')?.content).toBe('new');
-  });
-
-  it('refuses a plan the default branch has moved past, and one with nothing left to add', async () => {
-    const { world, baseSha, user } = await freshWorld();
-    const setupFiles = (await user('GET', '/api/repos/acme/web/setup-plan')).body.files;
-    world.github.push(
-      'main',
-      Object.fromEntries(
-        setupFiles.map(({ path, content }: Record<string, string>) => [path, content]),
-      ),
-    );
-    expect(await user('POST', '/api/repos/acme/web/setup', { baseSha })).toMatchObject({
-      status: 409,
-      body: { code: 'ConflictError' },
-    });
-    const done = await user('POST', '/api/repos/acme/web/setup', {});
-    expect(done).toMatchObject({ status: 409, body: { message: 'acme/web is already set up.' } });
-  });
-
-  it('is for those who can push, where the app is installed', async () => {
-    const { world, user: bob } = await freshWorld('bob');
-    const ada = world.asUser(await world.signIn('ada'));
-    for (const [method, path] of [
-      ['GET', 'setup-plan'],
-      ['POST', 'setup'],
-      ['POST', 'remove'],
-    ] as const) {
-      const body = path === 'setup' ? {} : undefined;
-      expect(await bob(method, `/api/repos/acme/web/${path}`, body)).toMatchObject({
-        status: 403,
-        body: { code: 'ForbiddenError' },
-      });
-      world.github.state.isInstalled = false;
-      expect((await ada(method, `/api/repos/acme/web/${path}`, body)).status).toBe(404);
-      world.github.state.isInstalled = true;
-    }
+    expect([...world.github.branches]).toEqual([['main', baseSha]]);
     expect(world.github.pulls).toEqual([]);
   });
 
@@ -200,43 +136,55 @@ describe('adding CodeTinder', () => {
   });
 });
 
-describe('removing CodeTinder', () => {
-  it('closes an open setup pull request when nothing was merged yet', async () => {
-    const { world, baseSha, user } = await freshWorld();
-    const setup = await user('POST', '/api/repos/acme/web/setup', { baseSha });
-    const removed = await user('POST', '/api/repos/acme/web/remove');
-    expect(removed).toMatchObject({
+const CLOSE = '/api/repos/acme/web/setup/close';
+
+describe('POST /api/repos/:owner/:repo/setup/close', () => {
+  it('closes the open setup pull request, and no other', async () => {
+    const { world, user } = await freshWorld();
+    world.github.push('codetinder/setup', { [CODETINDER_WORKFLOW_PATH]: 'name: CodeTinder' });
+    const other = world.github.openPull({ headBranch: 'feature/x' });
+    const setup = world.github.openPull({ headBranch: 'codetinder/setup' });
+    expect(await user('POST', CLOSE)).toMatchObject({
       status: 200,
       body: {
-        _tag: 'ClosedSetupPr',
-        pullRequestNumber: setup.body.pullRequestNumber,
-        pullRequestUrl: setup.body.pullRequestUrl,
+        pullRequestNumber: setup.number,
+        pullRequestUrl: `https://github.com/acme/web/pull/${setup.number}`,
       },
     });
-    expect(world.github.pulls[0]?.state).toBe('closed');
+    expect([other.state, setup.state]).toEqual(['open', 'closed']);
     expect((await user('GET', '/api/repos')).body.repos[0]?.setupState).toBe('NotAdded');
   });
 
-  it('opens one pull request deleting its automation, and keeps the principles', async () => {
-    const { world, user } = await freshWorld();
-    expect((await user('POST', '/api/repos/acme/web/remove')).status).toBe(409);
-    world.github.push('main', {
-      [CODETINDER_WORKFLOW_PATH]: 'name: CodeTinder',
-      '.codetinder/config.json': '{}',
-      [PRINCIPLES_PATH]: '',
+  it('says so when none is open', async () => {
+    const { user } = await freshWorld();
+    expect(await user('POST', CLOSE)).toMatchObject({
+      status: 409,
+      body: {
+        code: 'ConflictError',
+        message:
+          'No open setup pull request was found on acme/web — it may already be closed or merged.',
+      },
     });
-    const removed = await user('POST', '/api/repos/acme/web/remove');
-    expect(removed).toMatchObject({
-      status: 200,
-      body: { _tag: 'OpenedRemovalPr', isExisting: false },
-    });
-    const isThere = (path: string) => world.github.fileOn('codetinder/remove', path) !== undefined;
-    expect(isThere(CODETINDER_WORKFLOW_PATH)).toBe(false);
-    expect(isThere('.codetinder/config.json')).toBe(false);
-    expect(isThere(PRINCIPLES_PATH)).toBe(true);
-    expect((await user('POST', '/api/repos/acme/web/remove')).body).toEqual({
-      ...removed.body,
-      isExisting: true,
-    });
+  });
+});
+
+describe('managing setup', () => {
+  it('is for those who can push, where the app is installed', async () => {
+    const { world, user: bob } = await freshWorld('bob');
+    const ada = world.asUser(await world.signIn('ada'));
+    const setup = world.github.openPull({ headBranch: 'codetinder/setup' });
+    for (const [method, path] of [
+      ['GET', 'setup-plan'],
+      ['POST', 'setup/close'],
+    ] as const) {
+      expect(await bob(method, `/api/repos/acme/web/${path}`)).toMatchObject({
+        status: 403,
+        body: { code: 'ForbiddenError' },
+      });
+      world.github.state.isInstalled = false;
+      expect((await ada(method, `/api/repos/acme/web/${path}`)).status).toBe(404);
+      world.github.state.isInstalled = true;
+    }
+    expect(setup.state).toBe('open');
   });
 });

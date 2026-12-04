@@ -25,7 +25,8 @@ export const ProjectConfigSchema = Schema.Struct({
   }),
   agent: Schema.optionalKey(
     AgentNameSchema.annotate({
-      description: 'Optional default agent CLI run through acpx (overridden by CODETINDER_AGENT)',
+      description:
+        'Optional default agent CLI run through acpx (GitHub Actions uses the connected credential)',
     }),
   ),
 });

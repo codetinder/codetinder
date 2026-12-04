@@ -1,11 +1,6 @@
 import { Collapsible } from '@base-ui/react/collapsible';
 import type { RepoDetailSuccess } from '@codetinder/api/github';
-import {
-  AGENT_PROVIDERS,
-  AGENT_VARIABLE_NAME,
-  AUTH_KEY_SECRET_NAME,
-  CODETINDER_WORKFLOW_PATH,
-} from '@codetinder/core';
+import { AGENT_PROVIDERS, AUTH_KEY_SECRET_NAME, CODETINDER_WORKFLOW_PATH } from '@codetinder/core';
 import { cn } from '@codetinder/ui';
 import { ArrowSquareOutIcon, CaretRightIcon, CheckCircleIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
@@ -38,9 +33,8 @@ const AgentSetupRows = ({ repo, agentAuth }: Pick<RepoDetailSuccess, 'repo' | 'a
   <>
     <Row label="Connect a coding agent">
       <p className={rowTextClass}>
-        Run this locally to encrypt your Claude, Codex, Grok, or Antigravity credential and save its
-        decryption key to GitHub Secrets. codetinder.dev holds only ciphertext and never receives
-        the key.
+        Encrypts your Claude, Codex, Grok, or Antigravity credential locally. Only GitHub Secrets
+        holds the decryption key.
       </p>
       <CommandStrip command="npx codetinder auth" />
       {agentAuth !== undefined && (
@@ -62,13 +56,11 @@ const AgentSetupRows = ({ repo, agentAuth }: Pick<RepoDetailSuccess, 'repo' | 'a
         <Collapsible.Panel className={panelClass}>
           <ul className="grid list-disc gap-2 pb-2 pl-11 text-[0.95rem] leading-normal text-pretty text-ink-soft">
             <li>
-              In GitHub Actions: one secret,{' '}
-              <code className={codeClass}>{AUTH_KEY_SECRET_NAME}</code>, and one variable,{' '}
-              <code className={codeClass}>{AGENT_VARIABLE_NAME}</code>.
+              GitHub Secrets: <code className={codeClass}>{AUTH_KEY_SECRET_NAME}</code> (one secret,
+              no variables).
             </li>
             <li>
-              On codetinder.dev: your credential as AES-256-GCM ciphertext, so renewed Codex, Grok,
-              and Antigravity logins are saved without a GitHub token.
+              codetinder.dev: AES-256-GCM ciphertext only, so renewed logins save automatically.
             </li>
           </ul>
         </Collapsible.Panel>
@@ -83,10 +75,9 @@ const AgentSetupRows = ({ repo, agentAuth }: Pick<RepoDetailSuccess, 'repo' | 'a
         <ArrowSquareOutIcon aria-hidden="true" />
       </a>
     </Row>
-    <Row label="Start a round on any pull request">
+    <Row label="Start a round">
       <p className={rowTextClass}>
-        Open a PR, or comment <code className={codeClass}>@codetinder round</code> to start a fresh
-        round on its latest commit. Edit{' '}
+        Open a PR or comment <code className={codeClass}>@codetinder round</code>. Edit{' '}
         <code className={codeClass}>{CODETINDER_WORKFLOW_PATH}</code> to change when rounds run.
       </p>
     </Row>

@@ -19,15 +19,8 @@ export const ReposHandlers = HttpApiBuilder.group(
       setupPlan: Effect.fn(function* ({ params }) {
         return yield* setup.plan({ user: yield* CurrentSessionUser, ...params });
       }),
-      createSetupPr: Effect.fn(function* ({ params, payload }) {
-        return yield* setup.openSetupPr({
-          user: yield* CurrentSessionUser,
-          ...params,
-          baseSha: payload.baseSha,
-        });
-      }),
-      createRemovalPr: Effect.fn(function* ({ params }) {
-        return yield* setup.openRemovalPr({ user: yield* CurrentSessionUser, ...params });
+      closeSetupPr: Effect.fn(function* ({ params }) {
+        return yield* setup.closeSetupPr({ user: yield* CurrentSessionUser, ...params });
       }),
     });
   }),

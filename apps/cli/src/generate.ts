@@ -1,9 +1,6 @@
 import type { RunIdSchema } from '@codetinder/api';
 import type { CiClaimPayload, CiClaimSuccess } from '@codetinder/api/github';
 import {
-  AGENT_NAMES,
-  type AgentName,
-  AgentNameSchema,
   assignCardIds,
   countEligible,
   decodeGenerateAnswer,
@@ -23,7 +20,6 @@ import {
   withinFreshnessBudget,
 } from '@codetinder/core';
 import * as Cause from 'effect/Cause';
-import * as Config from 'effect/Config';
 import * as Console from 'effect/Console';
 import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
@@ -31,7 +27,7 @@ import * as FileSystem from 'effect/FileSystem';
 import * as Option from 'effect/Option';
 import * as Path from 'effect/Path';
 import * as Result from 'effect/Result';
-import * as Schema from 'effect/Schema';
+import { AgentDriver } from './agent';
 import { accepted, askWithCorrection, type Checked, rejected } from './answer';
 import {
   checkoutPullRequest,
@@ -50,20 +46,6 @@ import { cardLabel, type FailedCard, type NumberedCard, numberCards, typecheck }
 import { messageOfCause, userError } from './user-error';
 import { WorkerClient } from './worker-client';
 import { makeAgentWorkspace } from './workspace';
-
-/** The agent the job runs: the repository's `CODETINDER_AGENT` variable, its config's, or Claude. */
-export const selectAgent = Effect.fn('generate.selectAgent')(function* (
-  config: ProjectConfig,
-): Effect.fn.Return<AgentName, ReturnType<typeof userError>> {
-  const raw = yield* Config.String('CODETINDER_AGENT').pipe(Config.option, Effect.orDie);
-  const trimmed = Option.isSome(raw) ? raw.value.trim() : '';
-  if (trimmed === '') return config.agent ?? 'claude';
-  const parsed = Schema.decodeUnknownOption(AgentNameSchema)(trimmed);
-  if (Option.isNone(parsed)) {
-    return yield* userError(`CODETINDER_AGENT must be one of ${AGENT_NAMES.join(', ')}.`);
-  }
-  return parsed.value;
-});
 
 /** What the run ends in: a round, none (with why, for the pull request), or a fault of the run's. */
 type RoundOutcome =
@@ -326,7 +308,8 @@ const makeRound = Effect.fn('generate.makeRound')(function* ({
   const { diff, files, hasCode } = yield* readPullRequestChanges({ root, baseBranch, headSha });
   if (!hasCode) return skipped('this pull request changes no code');
 
-  const agent = yield* selectAgent(config.success);
+  const { activeAgent } = yield* AgentDriver;
+  const agent = yield* activeAgent();
   const questions = yield* readQuestions;
   const knownQuestions = Option.getOrElse(questions, () => []);
   const workspace = yield* makeAgentWorkspace(root);
@@ -335,7 +318,6 @@ const makeRound = Effect.fn('generate.makeRound')(function* ({
 
   yield* Console.log(`Asking ${agent} for a round on #${prNumber}`);
   const verdict = yield* askWithCorrection({
-    agent,
     cwd: workspace.dir,
     task: generateTask({
       mergeRequestIid: prNumber,

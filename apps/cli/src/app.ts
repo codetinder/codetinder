@@ -18,9 +18,12 @@ import { AcpxAgentDriver, AgentAuthStore } from './agent';
 import { CliAuthBrowserOpener, CliAuthClient } from './approval';
 import { AUTH_MODES, auth, SESSION_SOURCES } from './auth';
 import { findRoot } from './checkout';
+import { Clipboard } from './clipboard';
 import { generate } from './generate';
 import { readRoundRequest } from './github-event';
 import { learn } from './learn';
+import { prepare } from './prepare';
+import { setup } from './setup';
 import { messageOf, userError } from './user-error';
 import { WorkerClient } from './worker-client';
 
@@ -35,14 +38,60 @@ const JobLayer = AcpxAgentDriver.pipe(
   Layer.provideMerge(WorkerClient.layer),
 );
 
+/** What connecting an agent needs of the developer's computer. */
+const DeveloperLayer = Layer.mergeAll(
+  CliAuthClient.layer,
+  CliAuthBrowserOpener.layer,
+  Clipboard.layer,
+);
+
+const repoFlag = Flag.String('repo').pipe(
+  Flag.withMetavar('owner/repo'),
+  Flag.withDescription(
+    "The GitHub repository; this directory's git remote on GitHub by default, asking which if there are several",
+  ),
+  Flag.optional,
+);
+
+export const setupCommand = Command.make(
+  'setup',
+  {
+    repo: repoFlag,
+    remote: Flag.String('remote').pipe(
+      Flag.withMetavar('name'),
+      Flag.withDescription('The git remote to clone from and push to'),
+      Flag.optional,
+    ),
+    uninstall: Flag.Boolean('uninstall').pipe(
+      Flag.withDefault(false),
+      Flag.withDescription('Open a pull request that removes CodeTinder instead'),
+    ),
+    skipAuth: Flag.Boolean('skip-auth').pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Don't offer to connect a coding agent afterwards"),
+    ),
+    yes: Flag.Boolean('yes').pipe(
+      Flag.withAlias('y'),
+      Flag.withDefault(false),
+      Flag.withDescription('Push the branch and open the pull request without asking first'),
+    ),
+    dryRun: Flag.Boolean('dry-run').pipe(
+      Flag.withDefault(false),
+      Flag.withDescription('Show what the pull request would change, then stop'),
+    ),
+  },
+  flags => setup(flags).pipe(Effect.provide(DeveloperLayer), reportFailure),
+).pipe(
+  Command.withDescription(
+    "Add CodeTinder to a GitHub repository. It opens a pull request with the GitHub Actions workflow, CodeTinder's settings and an empty principles document, then offers to connect your coding agent. The branch is made in a temporary clone and pushed with your own git, so your working tree stays as it is. It shows everything first and asks before it pushes. With --uninstall, the pull request removes the workflow and the settings, and keeps your principles.",
+  ),
+  Command.withShortDescription('Add CodeTinder to a GitHub repository, or remove it'),
+);
+
 export const authCommand = Command.make(
   'auth',
   {
-    repo: Flag.String('repo').pipe(
-      Flag.withMetavar('owner/repo'),
-      Flag.withDescription('The GitHub repository to set up; the `origin` remote by default'),
-      Flag.optional,
-    ),
+    repo: repoFlag,
     agent: Flag.Literals('agent', AGENT_NAMES).pipe(
       Flag.withDescription('The coding agent CodeTinder runs in GitHub Actions'),
       Flag.optional,
@@ -61,7 +110,7 @@ export const authCommand = Command.make(
       Flag.withAlias('y'),
       Flag.withDefault(false),
       Flag.withDescription(
-        'Set the secret and the variable without asking first; you still approve in your browser',
+        'Set the secret without asking first, which needs `gh`; you still approve in your browser',
       ),
     ),
     dryRun: Flag.Boolean('dry-run').pipe(
@@ -69,16 +118,21 @@ export const authCommand = Command.make(
       Flag.withDescription('Show what would be uploaded and set, then stop'),
     ),
   },
-  flags =>
-    auth(flags).pipe(
-      Effect.provide(Layer.merge(CliAuthClient.layer, CliAuthBrowserOpener.layer)),
-      reportFailure,
-    ),
+  flags => auth(flags).pipe(Effect.provide(DeveloperLayer), reportFailure),
 ).pipe(
   Command.withDescription(
-    "Connect your coding agent to a GitHub repository. Your credential is encrypted on this computer, and codetinder.dev stores only the ciphertext, once you approve it in your browser; the key that opens it goes straight to GitHub, as the one GitHub Actions secret CODETINDER_AUTH_KEY. It shows everything it will set and asks before it sets any of it. The credential comes from your agent's own login, from stdin, from a hidden prompt, or from an environment variable such as CODETINDER_ANTHROPIC_API_KEY.",
+    "Connect your coding agent to a GitHub repository. Your credential is encrypted on this computer, and codetinder.dev stores only the ciphertext, once you approve it in your browser; the key that opens it goes only to GitHub, as the one GitHub Actions secret CODETINDER_AUTH_KEY. The GitHub CLI (gh) sets that secret when it is signed in; without it, you copy the key into GitHub yourself. It shows everything it will do and asks before it does any of it. The credential comes from your agent's own login, from stdin, from a hidden prompt, or from an environment variable such as CODETINDER_ANTHROPIC_API_KEY.",
   ),
   Command.withShortDescription('Connect your coding agent to a GitHub repository'),
+);
+
+export const prepareCommand = Command.make('prepare', {}, () =>
+  prepare(AgentAuthStore.layerFromWorkerClient.pipe(Layer.provide(WorkerClient.layer))),
+).pipe(
+  Command.withDescription(
+    "Install the connected agent's command-line tool when npm doesn't have it, as for Antigravity. Runs in CodeTinder's GitHub Actions workflow, in a step without CODETINDER_AUTH_KEY. It never fails the job: the step after it reports what is missing.",
+  ),
+  Command.withShortDescription("Install the connected agent's CLI in a GitHub Actions job"),
 );
 
 export const generateCommand = Command.make(
@@ -146,7 +200,13 @@ export const cli = Command.make('codetinder').pipe(
   Command.withDescription(
     'CodeTinder eases the review bottleneck of agent-written code by sampling it: swipe on small changes to one function of a pull request, and your coding agents learn your taste. https://codetinder.dev',
   ),
-  Command.withSubcommands([authCommand, generateCommand, learnCommand]),
+  Command.withSubcommands([
+    setupCommand,
+    authCommand,
+    prepareCommand,
+    generateCommand,
+    learnCommand,
+  ]),
 );
 
 /**

@@ -77,8 +77,6 @@ export const AGENT_PROVIDERS = {
   },
 } as const satisfies Readonly<Record<AgentName, AgentProviderSpec>>;
 
-export const AGENT_VARIABLE_NAME = 'CODETINDER_AGENT';
-
 /** Every secret CodeTinder owns in a repository. */
 export const MANAGED_SECRET_NAMES: readonly string[] = [AUTH_KEY_SECRET_NAME];
 

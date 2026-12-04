@@ -120,7 +120,8 @@ const withDriver = <A, E>(
     rotateFailures = [],
   }: World,
   use: (world: {
-    readonly ask: (agent?: AgentName, mode?: AgentMode) => Effect.Effect<string, unknown>;
+    readonly activeAgent: Effect.Effect<AgentName, unknown>;
+    readonly ask: () => Effect.Effect<string, unknown>;
     readonly lastRun: Effect.Effect<typeof RunSchema.Type>;
     readonly rotations: readonly CiRotateAgentAuthPayload[];
     /** What a run after this one would decrypt. */
@@ -140,7 +141,6 @@ const withDriver = <A, E>(
 
     const binding = {
       keyBase64Url: AUTH_KEY.keyBase64Url,
-      projectId: PROJECT_ID,
       agent: storedAgent,
       epoch: AUTH_KEY.epoch,
     };
@@ -198,12 +198,12 @@ const withDriver = <A, E>(
       const driver = yield* AgentDriver;
       const context = yield* Effect.context<never>();
       return yield* use({
-        ask: (agent = storedAgent, mode = 'read-only') =>
+        activeAgent: driver.activeAgent(),
+        ask: () =>
           driver.runPrompt({
             cwd: '/workspace',
             prompt: 'the task',
-            mode,
-            agent,
+            mode: 'read-only',
             timeout: Duration.minutes(1),
           }),
         lastRun: fs
@@ -305,6 +305,18 @@ describe('AcpxAgentDriver', () => {
       ),
     );
   }
+
+  it.live('runs the agent of the stored credential, whatever the environment names', () =>
+    withDriver(
+      { agent: 'grok', env: { CODETINDER_AGENT: 'claude', GITHUB_REPOSITORY_ID: '43' } },
+      ({ activeAgent, ask, lastRun }) =>
+        Effect.gen(function* () {
+          assert.strictEqual(yield* activeAgent, 'grok');
+          yield* ask();
+          assert.include((yield* lastRun).args, 'grok-build');
+        }),
+    ),
+  );
 
   it.live('forces file-based token storage for agy and sets modelProvider only for API keys', () =>
     Effect.forEach(AGENT_AUTH_MODES, mode =>
@@ -544,7 +556,7 @@ describe('AcpxAgentDriver', () => {
   });
 
   describe('in the log of a GitHub Actions job', () => {
-    const IN_ACTIONS = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY_ID: '42' };
+    const IN_ACTIONS = { GITHUB_ACTIONS: 'true' };
     const MULTILINE = JSON.stringify(
       {
         mode: 'chatgpt',
@@ -697,7 +709,6 @@ describe('AcpxAgentDriver', () => {
         string,
         {
           readonly world: World;
-          readonly agent?: AgentName;
           readonly reason?: string;
           readonly says: string;
         }
@@ -730,10 +741,9 @@ describe('AcpxAgentDriver', () => {
         reason: 'Failed',
         says: "couldn't fetch the encrypted credential: the server said Unavailable",
       },
-      "another agent's credential": {
-        world: {},
-        agent: 'claude',
-        says: 'the stored credential is for codex, not claude',
+      "another agent's ciphertext": {
+        world: { stored: { agent: 'claude' } },
+        says: "couldn't decrypt the stored credential",
       },
       'a ciphertext of another key': {
         world: { stored: { epoch: OTHER_EPOCH } },
@@ -747,28 +757,13 @@ describe('AcpxAgentDriver', () => {
         world: { stored: { generation: 2 } },
         says: "couldn't decrypt the stored credential",
       },
-      "another repository's credential": {
-        world: { env: { GITHUB_REPOSITORY_ID: '43' } },
-        says: 'the stored credential belongs to another repository',
-      },
-      'a job that names no repository': {
-        world: { env: { GITHUB_ACTIONS: 'true' } },
-        reason: 'Failed',
-        says: 'GITHUB_REPOSITORY_ID is not set',
-      },
-      'a job whose repository is no number': {
-        world: { env: { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY_ID: '42x' } },
-        reason: 'Failed',
-        says: 'GITHUB_REPOSITORY_ID is not a number',
-      },
     };
-    for (const [name, { world, agent, reason = 'MissingCredential', says }] of Object.entries(
-      cases,
-    )) {
+    for (const [name, { world, reason = 'MissingCredential', says }] of Object.entries(cases)) {
       it.live(`stops before running anything, given ${name}`, () =>
-        withDriver(world, ({ ask, lastRun }) =>
+        withDriver(world, ({ activeAgent, ask, lastRun }) =>
           Effect.gen(function* () {
-            const error = Object(yield* ask(agent).pipe(Effect.flip));
+            const error = Object(yield* ask().pipe(Effect.flip));
+            assert.deepStrictEqual(yield* activeAgent.pipe(Effect.flip), error);
             assert.strictEqual(error.reason, reason);
             assert.include(error.message, says);
             assert.notInclude(error.message, 'secret-');

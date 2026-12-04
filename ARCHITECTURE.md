@@ -28,12 +28,14 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
   `dist/assets/`) into `dist/`. `run_worker_first` routes `/api/*`, `/auth/*`, `/cli/*`,
   `/projects`, `/projects/*`, and `/rounds/*` to the Worker; every other path is served as a static
   asset or the site's 404 page.
-- **Worker owns every write to GitHub** via single-repo GitHub App installation tokens
-  (`codetinder[bot]`): setup PRs (`codetinder/setup`), removal PRs (`codetinder/remove`, closing any
-  open setup PR first), idempotent PR comments (identified by hidden HTML markers written by our App
-  ID), `workflow_dispatch` learn runs (`2026-03-10` API with `return_run_details: true`), and learn
-  proposals (commits via the Git Data API to preserve file modes and symlinks). Generated workflows
-  only request `contents: read` and `id-token: write` with `persist-credentials: false`.
+- **Worker writes to GitHub without `workflows: write`** via single-repo GitHub App installation
+  tokens (`codetinder[bot]`): closing unmerged setup PRs (`pull_requests: write`), idempotent PR
+  comments (identified by hidden HTML markers written by our App ID), `workflow_dispatch` learn runs
+  (`2026-03-10` API with `return_run_details: true`), and learn proposals (commits via the Git Data
+  API to preserve file modes and symlinks). Workflow setup (`codetinder/setup`) and removal
+  (`codetinder/remove`) PRs are pushed locally by `npx codetinder setup` / `--uninstall` from a
+  temporary shallow clone so the App never touches `.github/workflows/`. Generated workflows only
+  request `contents: read` and `id-token: write` with `persist-credentials: false`.
 - **Three kinds of caller** on `@codetinder/api/github`:
   - **Signed-in visitors** (`/auth/github/start`, `/auth/github/callback`, `/api/auth/*`,
     `/api/repos/*`, `/api/rounds/*`). GitHub App OAuth with PKCE and one-time state cookie. The
@@ -56,8 +58,9 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
   - `0001_waitlist.sql`: `waitlist_entry`, written by `POST /api/waitlist` (the landing page's form,
     `@codetinder/api/waitlist`) under its own per-client rate limit.
   - `0002_rounds.sql`: `sessions`, `claims`, `rounds`, `swipes`, `storage_stats`, and `publications`.
-  - `0003_agent_auth.sql`: `agent_auth`, one encrypted credential per repository, and
-    `agent_auth_requests`, uploads waiting for approval.
+  - `0003_agent_auth.sql`: `agent_auth`, one encrypted credential per repository (`gh:<id>`).
+  - `0004_agent_auth_request_repo.sql`: `agent_auth_requests`, uploads waiting for approval keyed by
+    `owner/repo` (`repo_key` lowercased for the per-repo cap).
   - One round per commit is enforced by `claims(project_id, pr_number, head_sha)` with optimistic
     `version` CAS via `RETURNING`. Storing a round and linking its claim run in one D1 `batch`;
     `storage_stats.total_bytes` is maintained strictly by an `AFTER INSERT ON rounds` trigger so
@@ -68,12 +71,19 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
   - `publications(round_id, ask_id, kind)` fences learn commits/PRs so retried `proposeLearn` calls
     return the already-created delivery.
 - **Runner isolation (`apps/cli`, `@codetinder/cli` / `codetinder`)**:
-  - `npx codetinder auth` connects a repository's agent ([agent credentials](#agent-credentials)), and
-    changes nothing until it has shown the full plan and been confirmed.
+  - `npx codetinder setup` (and `--uninstall`) creates/removes `.github/workflows/codetinder.yml`
+    and `.codetinder/config.json` in a temporary shallow clone (never touching the user's working
+    tree or `.git`), pushes with plain `git`, and opens a PR via `gh pr create` or a prefilled
+    GitHub compare URL; `setup` then offers to run `auth`.
+  - `npx codetinder auth` connects a repository's agent ([agent credentials](#agent-credentials)),
+    works with `gh` or interactive clipboard copy-paste, and changes nothing until it has shown the
+    full plan and been confirmed.
   - Antigravity runs with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and `AGY_CLI_DISABLE_AUTO_UPDATE=true`:
     a subscription's login is restored at `.gemini/antigravity-cli/antigravity-oauth-token`, and an
     API key needs `{"modelProvider":"gemini"}` in `.gemini/antigravity-cli/settings.json`. The
-    generated workflow installs `agy` in its own secret-free step when `CODETINDER_AGENT == 'agy'`.
+    generated workflow runs `codetinder prepare` in its own secret-free step (without
+    `CODETINDER_AUTH_KEY`), which queries `/api/ci/agent-auth` via OIDC and installs `agy` only when
+    the stored credential's agent is `agy`.
   - `generate` and `learn` run the coding agent via pinned `acpx` in a stripped temporary copy of
     the checkout (no `.git`, no `.claude`/`.codex`/`.gemini`/`.grok`/`.agents`/`.mcp.json`/`.npmrc`/
     `node_modules`) with an isolated `HOME` holding only that agent's single credential. Project
@@ -91,8 +101,8 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
 ### Agent credentials
 
 A repository's agent credential is stored on codetinder.dev as ciphertext, and the key to it only in
-that repository's GitHub Actions secrets. The GitHub App has no `secrets` permission, so the Worker
-never holds the key.
+that repository's GitHub Actions secrets. The GitHub App has neither `secrets` nor `workflows` write
+permission, so the Worker never holds the key and cannot edit workflow files.
 
 ```
 npx codetinder auth ─┬─ ciphertext ──▶ agent_auth_requests ── Approve at /cli/auth/<id> ──▶ agent_auth
@@ -103,24 +113,30 @@ npx codetinder auth ─┬─ ciphertext ──▶ agent_auth_requests ── Ap
 ```
 
 - **The key.** `CODETINDER_AUTH_KEY` is `v1.<epoch>.<key>`: a random 16-byte epoch naming this key and
-  a 32-byte AES key, both base64url. It is the one secret for every agent and both modes
-  (subscription or API key). The variable `CODETINDER_AGENT` names the agent, because the workflow's
-  concurrency group and its `agy` install step need it before any of our code runs.
+  a 32-byte AES key, both base64url. It is the single secret for every agent and both modes
+  (subscription or API key), with no repository variables. Which agent runs is stored in
+  `agent_auth.agent` in D1 and verified by the ciphertext's AAD.
 - **The ciphertext** is base64 of `iv || ciphertext || tag` under AES-256-GCM. Its additional
-  authenticated data is `codetinder-agent-auth:v1|<project id>|<agent>|<epoch>|<generation>`, so one
-  moved to another repository, agent, key or generation doesn't decrypt. The runner also checks the
-  project id against its own `GITHUB_REPOSITORY_ID`.
+  authenticated data is `codetinder-agent-auth:v1|<agent>|<epoch>|<generation>`, so one moved to
+  another agent, key or generation doesn't decrypt (and each `auth` run mints a unique 256-bit key
+  and 128-bit epoch per repository).
 - **Approval.**
-  1. The CLI encrypts the credential and posts it to `POST /api/cli/agent-auth/requests`. The answer
-     is a link, a confirmation code (`XXXX-XXXX`, never in the link) and a poll token.
-  2. `/cli/auth/<id>` shows the signed-in visitor the repository, the agent, what it replaces and the
-     code to match with the terminal. Reading and deciding both need write access to the repository.
-     The page is served with `Referrer-Policy: no-referrer`.
+  1. The CLI detects `owner/repo` from local git remotes (offering a picker with the tracking
+     upstream preselected when several exist), encrypts the credential, and posts
+     `{ repoFullName, agent, mode, epoch, ciphertext }` to `POST /api/cli/agent-auth/requests`. The
+     answer is a link, a confirmation code (`XXXX-XXXX`, never in the link) and a poll token.
+  2. `/cli/auth/<id>` resolves `owner/repo` to its immutable numeric `gh:<id>` using the signed-in
+     visitor's GitHub session (working for private repos too once the App is installed; signed-in
+     404s offer a generic install link without leaking repo metadata). Reading and deciding both
+     need write access to the repository. The page is served with `Referrer-Policy: no-referrer`.
   3. **Approve** requires the GitHub App to be installed on the repository (`AppNotInstalled`
-     otherwise), makes the ciphertext the repository's at generation 1, and clears it from the
-     request in one D1 `batch`; **Reject** clears it too. The CLI, polling `GET …/<id>/status`, then
-     sets the secret and the variable through `gh`. Decided rows stay readable for 5 minutes past
-     `expires_at` (with ciphertext already cleared) so a late poll still observes the decision.
+     otherwise), upserts the ciphertext into `agent_auth` keyed by `gh:<id>` at generation 1, and
+     clears it from the request in one D1 `batch`; **Reject** clears it too. The CLI polls
+     `GET …/<id>/status` until the server returns a terminal status (with an 11-minute relative
+     local backstop), then writes `CODETINDER_AUTH_KEY` through `gh` (pinned to `github.com`) or
+     guides interactive clipboard copy-paste into GitHub Secrets when `gh` isn't available. Decided
+     rows stay readable for 5 minutes past `expires_at` (with ciphertext already cleared) so a late
+     poll still observes the decision.
 - **Limits.** Anyone may create a request, so each lasts 10 minutes, at most 5 wait per repository and
   500 in all, and a client address gets 10 a minute (`AUTH_REQUEST_LIMIT`, namespace `2007`). The
   daily cron deletes expired ones, and so does each new request.
@@ -134,8 +150,9 @@ npx codetinder auth ─┬─ ciphertext ──▶ agent_auth_requests ── Ap
   - A retry of a rotation that landed is answered as the first was.
   - `GenerationMismatch`: another run saved first.
   - `EpochMismatch`: `npx codetinder auth` has replaced the key, and the new credential stays.
-  - Rotating agents' runs share one workflow concurrency group, and `auth` makes a login for CI alone,
-    so a desktop and CI never race on one refresh token.
+  - Runs share one repo-wide workflow concurrency group (`group: codetinder`, `queue: max`), and
+    `auth` makes a login for CI alone, so concurrent runs and desktop logins never race on one
+    refresh token.
 
 ## The hackathon version (parked)
 

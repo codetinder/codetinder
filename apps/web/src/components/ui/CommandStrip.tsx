@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react';
 /** How long Copy reads Copied. */
 const COPIED_MS = 2000;
 
-/** A command to run in a terminal, with a button that copies it. */
+/**
+ * A command to run in a terminal, with a button that copies it. Where the two don't fit side by side,
+ * the button drops under the command so the command keeps the whole width.
+ */
 export const CommandStrip = ({ command }: { readonly command: string }) => {
   const [isCopied, setIsCopied] = useState(false);
   useEffect(() => {
@@ -23,13 +26,13 @@ export const CommandStrip = ({ command }: { readonly command: string }) => {
   };
 
   return (
-    <div className="flex items-center gap-2 rounded-xl border border-petal-soft bg-card py-1 pr-1 pl-4 max-sm:gap-1 max-sm:pl-3">
-      <code className="min-w-0 flex-1 overflow-x-auto py-2 font-mono text-[0.95rem] whitespace-nowrap text-ink max-sm:text-[0.85rem]">
+    <div className="flex flex-wrap items-center gap-x-2 rounded-xl border border-petal-soft bg-card py-1 pr-1 pl-4 max-sm:gap-x-1 max-sm:pl-3">
+      <code className="min-w-0 flex-auto overflow-x-auto py-2 font-mono text-[0.95rem] whitespace-nowrap text-ink max-sm:text-[0.85rem]">
         {command}
       </code>
       <button
         type="button"
-        className="inline-flex min-h-11 flex-none cursor-pointer items-center gap-[0.4rem] rounded-[0.6rem] px-3 max-sm:px-2 text-[0.95rem] font-semibold text-wine transition-colors duration-[160ms] ease-out hover:bg-petal-wash hover:text-lipstick [&_svg]:size-[1.1em]"
+        className="ml-auto inline-flex min-h-11 flex-none cursor-pointer items-center gap-[0.4rem] rounded-[0.6rem] px-3 max-sm:px-2 text-[0.95rem] font-semibold text-wine transition-colors duration-[160ms] ease-out hover:bg-petal-wash hover:text-lipstick [&_svg]:size-[1.1em]"
         onClick={copy}
       >
         {isCopied ? (

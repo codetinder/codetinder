@@ -38,15 +38,14 @@ describe('agent-auth key formatting and parsing', () => {
 });
 
 describe('agentAuthAad', () => {
-  it('binds version, projectId, agent, epoch, and generation in canonical order', () => {
+  it('binds version, agent, epoch, and generation in canonical order', () => {
     expect(
       agentAuthAad({
-        projectId: 'gh:42',
         agent: 'codex',
         epoch: 'epoch12345678901234567',
         generation: 3,
       }),
-    ).toBe('codetinder-agent-auth:v1|gh:42|codex|epoch12345678901234567|3');
+    ).toBe('codetinder-agent-auth:v1|codex|epoch12345678901234567|3');
   });
 });
 

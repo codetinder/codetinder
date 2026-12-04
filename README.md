@@ -24,20 +24,30 @@ Antigravity through `acpx`). Your agent credential is encrypted on your computer
 stores only the ciphertext, and the key to it lives only in your GitHub Secrets.
 
 1. **Install and sign in** with GitHub on a running beta instance (e.g. your self-hosted Worker)
-   and install the GitHub App on the repositories you want to swipe on.
-2. **Open the setup pull request** from `/projects`: CodeTinder proposes
+   and install the GitHub App on the repositories you want to swipe on. (The App requests neither
+   `secrets` nor `workflows` write access.)
+2. **Run setup in your clone**:
+
+   ```sh
+   npx codetinder setup
+   ```
+
+   `codetinder setup` previews every change and asks first. From a temporary shallow clone (never
+   touching your working tree), it pushes a `codetinder/setup` branch proposing
    `.github/workflows/codetinder.yml`, `.codetinder/config.json`, `.codetinder/principles.md`, and
-   a short pointer section in your agent guide (`AGENTS.md` / `CLAUDE.md`).
-3. **Connect your coding agent**:
+   a short pointer section in your agent guide (`AGENTS.md` / `CLAUDE.md`), opens the pull request
+   via `gh` (or prints a prefilled GitHub compare URL if `gh` isn't installed), and offers to
+   connect your coding agent right after. To connect or switch your agent standalone:
 
    ```sh
    npx codetinder auth
    ```
 
-   `codetinder auth` shows everything it will change and asks first. It encrypts the credential
-   locally, opens a page where you check a code and press **Approve**, then saves the decryption
-   key as one GitHub Actions secret, `CODETINDER_AUTH_KEY`.
-4. **Open a pull request** (or comment `@codetinder round` on any pull request, including drafts).
+   It encrypts the credential locally, opens a page where you check a code and press **Approve**,
+   then saves `CODETINDER_AUTH_KEY` to GitHub Secrets (through `gh`, or via clipboard copy-paste).
+   No repository variables are required. To remove the workflow later, run
+   `npx codetinder setup --uninstall`.
+3. **Open a pull request** (or comment `@codetinder round` on any pull request, including drafts).
    CodeTinder comments with a link and QR code to your round. Swipe through the cards and press
    **Done** to update `.codetinder/principles.md` and propose the rewrite.
 

@@ -46,8 +46,24 @@ export const inheritEnv = Effect.fn('shell.inheritEnv')(function* (names: readon
   return Object.fromEntries(entries.flat()) satisfies ChildEnv;
 });
 
+/** Whether `name` is a program of `PATH`, as a child given `inheritEnv` would look for it. */
+export const isProgramInstalled = Effect.fn('shell.isProgramInstalled')(function* (name: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { PATH: searchPath = '' } = yield* inheritEnv(['PATH']);
+  const isExecutable = (dir: string) =>
+    fs.stat(path.join(dir, name)).pipe(
+      Effect.map(({ type, mode }) => type === 'File' && (mode & 0o111) !== 0),
+      Effect.orElseSucceed(() => false),
+    );
+  const dirs = searchPath.split(':').filter(dir => dir !== '');
+  return (yield* Effect.filter(dirs, isExecutable)).length > 0;
+});
+
 /** A child's environment: exactly `env`, or, for a tool we trust, ours without some names. */
-type ChildEnvironment = { readonly env: ChildEnv } | { readonly inheritExcept: readonly string[] };
+type ChildEnvironment =
+  | { readonly env: ChildEnv }
+  | { readonly inheritExcept: readonly string[]; readonly extraEnv?: ChildEnv };
 
 /** CodeTinder's own secret, local credential input env vars, and ambient vendor variables stripped from tools. */
 export const CREDENTIAL_ENV_NAMES: readonly string[] = [
@@ -70,7 +86,7 @@ const environmentOptions = (environment: ChildEnvironment) =>
   'env' in environment
     ? { env: environment.env, extendEnv: false }
     : {
-        env: dropEnv(environment.inheritExcept),
+        env: { ...dropEnv(environment.inheritExcept), ...environment.extraEnv },
         extendEnv: true,
       };
 
@@ -80,21 +96,34 @@ export const runCaptured = Effect.fn('shell.runCaptured')(function* ({
   args,
   cwd,
   stdin = '',
+  canAskInTerminal = false,
   ...environment
 }: {
   readonly command: string;
   readonly args: readonly string[];
   readonly cwd: string;
   readonly stdin?: string;
+  /** Lets it read the keyboard itself, as `ssh` does for a passphrase: only our own process group may. */
+  readonly canAskInTerminal?: boolean;
 } & ChildEnvironment) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const cleanPath =
+    process.platform === 'win32' || 'env' in environment ? {} : yield* inheritEnv(['PATH']);
+  const spawnEnv =
+    'env' in environment
+      ? environmentOptions(environment)
+      : environmentOptions({
+          inheritExcept: environment.inheritExcept,
+          extraEnv: { ...cleanPath, ...environment.extraEnv },
+        });
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* spawner.spawn(
         ChildProcess.make(command, args, {
           cwd,
-          ...environmentOptions(environment),
+          ...spawnEnv,
           stdin: stdin === '' ? 'ignore' : Stream.make(stdin).pipe(Stream.encodeText),
+          ...(canAskInTerminal ? { detached: false } : {}),
           forceKillAfter: '5 seconds',
         }),
       );
@@ -284,4 +313,49 @@ export const git = Effect.fn('shell.git')(function* (
     });
   }
   return stdout;
+});
+
+/** What points git at another repository than its directory's, as it does in a hook. */
+const GIT_REPOSITORY_ENV_NAMES = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE',
+  'GIT_PREFIX',
+  'GIT_SHALLOW_FILE',
+  'GIT_CONFIG_PARAMETERS',
+  'GIT_CONFIG_COUNT',
+];
+
+/**
+ * Runs the developer's own git: with their SSH agent, credential helper and configuration, and no
+ * credential of CodeTinder's. With a terminal, it may ask there for a passphrase or a login.
+ */
+export const developerGit = Effect.fn('shell.developerGit')(function* (
+  cwd: string,
+  args: readonly string[],
+) {
+  const stdio = yield* Stdio.Stdio;
+  const isInteractive = yield* stdio.stdinIsTerminal;
+  const { exitCode, stdout, stderr } = yield* runCaptured({
+    command: 'git',
+    args,
+    cwd,
+    inheritExcept: [...CREDENTIAL_ENV_NAMES, ...GIT_REPOSITORY_ENV_NAMES],
+    extraEnv: {
+      // No file CodeTinder reads or writes is in Git LFS.
+      GIT_LFS_SKIP_SMUDGE: '1',
+      ...(isInteractive ? {} : { GIT_TERMINAL_PROMPT: '0' }),
+    },
+    canAskInTerminal: isInteractive,
+  }).pipe(Effect.mapError(() => new GitFailedError({ message: "couldn't run `git`" })));
+  if (exitCode === 0) return stdout;
+  // A remote's URL can hold a token.
+  const complaint = stderr.trim().replaceAll(/:\/\/[^@/\s]+@/g, '://');
+  return yield* new GitFailedError({
+    message: complaint === '' ? `git ${args[0]} exited with ${exitCode}` : complaint,
+  });
 });

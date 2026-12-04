@@ -44,8 +44,13 @@ export type GitHubUserId = typeof GitHubUserIdSchema.Type;
 export const RepoSegmentSchema = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(100),
-  Schema.isPattern(/^[A-Za-z0-9._-]+$/u),
+  Schema.isPattern(/^(?!\.{1,2}$)[A-Za-z0-9._-]+$/u),
 );
+
+export const GitHubRepoFullNameSchema = Schema.String.check(
+  Schema.isPattern(/^(?!\.{1,2}\/)[A-Za-z0-9._-]{1,100}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/u),
+);
+export type GitHubRepoFullName = typeof GitHubRepoFullNameSchema.Type;
 
 export class UnauthorizedError extends Schema.TaggedError<UnauthorizedError>()(
   'UnauthorizedError',
@@ -283,29 +288,11 @@ export const SetupPlanSuccessSchema = Schema.Struct({
 });
 export type SetupPlanSuccess = typeof SetupPlanSuccessSchema.Type;
 
-export const CreateSetupPrPayloadSchema = Schema.Struct({
-  baseSha: Schema.optionalKey(CommitShaSchema),
-});
-
-export const PullRequestResultSchema = Schema.Struct({
+export const ClosedSetupPrSchema = Schema.Struct({
   pullRequestNumber: Schema.Int,
   pullRequestUrl: Schema.String,
-  isExisting: Schema.Boolean,
 });
-export type PullRequestResult = typeof PullRequestResultSchema.Type;
-
-export const RemovalResultSchema = Schema.TaggedUnion({
-  OpenedRemovalPr: {
-    pullRequestNumber: Schema.Int,
-    pullRequestUrl: Schema.String,
-    isExisting: Schema.Boolean,
-  },
-  ClosedSetupPr: {
-    pullRequestNumber: Schema.Int,
-    pullRequestUrl: Schema.String,
-  },
-});
-export type RemovalResult = typeof RemovalResultSchema.Type;
+export type ClosedSetupPr = typeof ClosedSetupPrSchema.Type;
 
 const repoParams = { owner: RepoSegmentSchema, repo: RepoSegmentSchema };
 
@@ -335,21 +322,9 @@ export class GitHubReposGroup extends HttpApiGroup.make('repos')
         coded(UpstreamError),
       ],
     }),
-    HttpApiEndpoint.post('createSetupPr', '/:owner/:repo/setup', {
+    HttpApiEndpoint.post('closeSetupPr', '/:owner/:repo/setup/close', {
       params: repoParams,
-      payload: CreateSetupPrPayloadSchema,
-      success: PullRequestResultSchema,
-      error: [
-        coded(UnauthorizedError),
-        coded(ForbiddenError),
-        coded(NotFoundError),
-        coded(ConflictError),
-        coded(UpstreamError),
-      ],
-    }),
-    HttpApiEndpoint.post('createRemovalPr', '/:owner/:repo/remove', {
-      params: repoParams,
-      success: RemovalResultSchema,
+      success: ClosedSetupPrSchema,
       error: [
         coded(UnauthorizedError),
         coded(ForbiddenError),
@@ -675,7 +650,7 @@ export const CiRotateAgentAuthSuccessSchema = Schema.Struct({
 export type CiRotateAgentAuthSuccess = typeof CiRotateAgentAuthSuccessSchema.Type;
 
 export const CliAuthCreateRequestPayloadSchema = Schema.Struct({
-  projectId: GitHubProjectIdSchema,
+  repoFullName: GitHubRepoFullNameSchema,
   agent: AgentNameSchema,
   mode: AgentAuthModeSchema,
   epoch: AgentAuthEpochSchema,

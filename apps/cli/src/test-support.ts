@@ -1,12 +1,18 @@
 import * as NodeServices from '@effect/platform-node/NodeServices';
+import type * as Cause from 'effect/Cause';
 import * as ConfigProvider from 'effect/ConfigProvider';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as FetchHttpClient from 'effect/http/FetchHttpClient';
 import * as Layer from 'effect/Layer';
+import * as Option from 'effect/Option';
 import * as Path from 'effect/Path';
+import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
+import * as Queue from 'effect/Queue';
 import * as Sink from 'effect/Sink';
 import * as Stdio from 'effect/Stdio';
+import * as Stream from 'effect/Stream';
+import * as Terminal from 'effect/Terminal';
 import * as TestConsole from 'effect/testing/TestConsole';
 import { AgentDriver, type AgentPrompt } from './agent';
 import { git } from './shell';
@@ -83,6 +89,7 @@ export const fakeAgent = (
   return {
     prompts,
     layer: Layer.succeed(AgentDriver, {
+      activeAgent: () => Effect.succeed('claude' as const),
       runPrompt: prompt =>
         Effect.suspend(() => {
           prompts.push(prompt);
@@ -154,3 +161,60 @@ export const testLayer = (env: Readonly<Record<string, string>> = {}) =>
   );
 
 export const consoleText = Effect.map(TestConsole.logLines, lines => lines.map(String).join('\n'));
+
+/** A process that has already ended, for a spawner that runs none. */
+export const endedProcess = ({
+  exitCode = 0,
+  stdout = '',
+  stderr = '',
+}: {
+  readonly exitCode?: number;
+  readonly stdout?: string;
+  readonly stderr?: string;
+}) => {
+  const bytes = (text: string) =>
+    text === '' ? Stream.empty : Stream.make(new TextEncoder().encode(text));
+  return ChildProcessSpawner.makeHandle({
+    pid: ChildProcessSpawner.ProcessId(1),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+    isRunning: Effect.succeed(false),
+    kill: () => Effect.void,
+    stdin: Sink.drain,
+    stdout: bytes(stdout),
+    stderr: bytes(stderr),
+    all: bytes(stdout),
+    getInputFd: () => Sink.drain,
+    getOutputFd: () => Stream.empty,
+    unref: Effect.succeed(Effect.void),
+  });
+};
+
+const key = (input: string, name: string): Terminal.UserInput => ({
+  input: Option.some(input),
+  key: { name, ctrl: false, meta: false, shift: false },
+});
+
+const keysOf = (text: string) => {
+  if (text === 'down') return [key('', 'down')];
+  if (text === 'y' || text === 'n') return [key(text, text)];
+  return [...[...text].map(letter => key(letter, letter)), key('', 'return')];
+};
+
+/**
+ * A terminal where `typed` is typed at the prompts in turn, and then Ctrl+C. A `y`, an `n` or `down`
+ * is one key; other text ends in Enter.
+ */
+export const typingTerminal = Effect.fn(function* (typed: readonly string[]) {
+  const keys = yield* Queue.make<Terminal.UserInput, Cause.Done>();
+  yield* Queue.offerAll(keys, typed.flatMap(keysOf));
+  yield* Queue.end(keys);
+  const screen: string[] = [];
+  const terminal = Terminal.make({
+    columns: Effect.succeed(200),
+    rows: Effect.succeed(50),
+    readInput: Effect.succeed(keys),
+    readLine: Effect.fail(new Terminal.QuitError({})),
+    display: text => Effect.sync(() => void screen.push(text)),
+  });
+  return { layer: Layer.succeed(Terminal.Terminal, terminal), screen };
+});

@@ -1,4 +1,3 @@
-import type { AgentName } from '@codetinder/core';
 import {
   correctionTask,
   fence,
@@ -58,12 +57,10 @@ export const rejected = (reason: string, error = reason): Checked<never> => ({
  * handed back once, with why, for the agent to correct; the second verdict stands.
  */
 export const askWithCorrection = Effect.fn('answer.askWithCorrection')(function* <A, E, R>({
-  agent,
   cwd,
   task,
   check,
 }: {
-  readonly agent: AgentName;
   readonly cwd: string;
   readonly task: Task<Schema.Top>;
   readonly check: (answer: string) => Effect.Effect<Checked<A>, E, R>;
@@ -71,7 +68,7 @@ export const askWithCorrection = Effect.fn('answer.askWithCorrection')(function*
   const driver = yield* AgentDriver;
   const ask = (text: string) =>
     driver
-      .runPrompt({ agent, cwd, prompt: promptFor(text), mode: 'read-only', timeout: AGENT_TIMEOUT })
+      .runPrompt({ cwd, prompt: promptFor(text), mode: 'read-only', timeout: AGENT_TIMEOUT })
       .pipe(Effect.map(extractJson));
 
   const rendered = renderTask(task);

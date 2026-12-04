@@ -309,7 +309,8 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
     ],
     [/^POST \/app\/installations\/7\/access_tokens$/, () => answer({ token: APP_TOKEN }, 201)],
     [
-      /^GET \/(?:repos\/acme\/web|repositories\/42)$/,
+      // GitHub takes an owner and a name in any casing, and answers with its own.
+      /^GET \/(?:repos\/acme\/web|repositories\/42)$/iu,
       ({ token }) => {
         if (token === APP_TOKEN) return answer(repoJson(undefined));
         const user = state.userTokens.get(token);

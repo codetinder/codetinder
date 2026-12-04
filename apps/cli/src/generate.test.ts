@@ -3,7 +3,7 @@ import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as Path from 'effect/Path';
 import { checkoutPullRequest, readPlainFile } from './checkout';
-import { generate, selectAgent } from './generate';
+import { generate } from './generate';
 import type { RoundRequest } from './github-event';
 import { git } from './shell';
 import {
@@ -208,7 +208,7 @@ describe('generate', () => {
       assert.strictEqual(fileAfter, FILE);
 
       assert.strictEqual(prompts.length, 1);
-      assert.include(prompts[0], { agent: 'claude', mode: 'read-only' });
+      assert.include(prompts[0], { mode: 'read-only' });
       assert.include(prompts[0]?.prompt ?? '', '+export function grade(score) {');
       assert.include(output, `https://codetinder.dev/rounds/${ROUND_ID}`);
     }),
@@ -457,23 +457,5 @@ describe('generate', () => {
       yield* checkoutPullRequest({ root, headBranch: 'feature', baseBranch: 'main', headSha });
       assert.strictEqual(yield* fs.readFileString(path.join(root, 'a.js')), '3\n');
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
-  );
-
-  it.live('selectAgent treats empty CODETINDER_AGENT as unset so config.agent applies', () =>
-    Effect.gen(function* () {
-      const configured = { ...CONFIG, agent: 'grok' as const };
-      const fromConfig = yield* selectAgent(configured).pipe(
-        Effect.provide(testLayer({ CODETINDER_AGENT: '' })),
-      );
-      assert.strictEqual(fromConfig, 'grok');
-      const fromEnv = yield* selectAgent(configured).pipe(
-        Effect.provide(testLayer({ CODETINDER_AGENT: 'codex' })),
-      );
-      assert.strictEqual(fromEnv, 'codex');
-      const fallback = yield* selectAgent(CONFIG).pipe(
-        Effect.provide(testLayer({ CODETINDER_AGENT: '  ' })),
-      );
-      assert.strictEqual(fallback, 'claude');
-    }),
   );
 });

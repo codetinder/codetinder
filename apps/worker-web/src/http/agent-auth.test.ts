@@ -24,7 +24,7 @@ const MISSING_ID = 'z'.repeat(22);
 const ciphertextOf = (label: string) => Buffer.from(label.repeat(40)).toString('base64');
 
 const UPLOAD = {
-  projectId: 'gh:42',
+  repoFullName: 'acme/web',
   agent: 'codex',
   mode: 'subscription',
   epoch: EPOCH_A,
@@ -70,11 +70,12 @@ const expireRequests = (world: World) =>
 /** Pending requests of other repositories, as other people's CLIs would have made them. */
 const fillWithRequests = (world: World, count: number, expiresAt: number) => {
   const insert = world.sqlite.prepare(`INSERT INTO agent_auth_requests
-    (id, project_id, agent, mode, epoch, ciphertext, byte_size, user_code, poll_token_hash,
-      created_at, expires_at)
-    VALUES (?, ?, 'codex', 'subscription', '${EPOCH_A}', 'x', 1, 'ABCD-EFGH', 'x', 0, ?)`);
+    (id, repo_key, repo_full_name, agent, mode, epoch, ciphertext, byte_size, user_code,
+      poll_token_hash, created_at, expires_at)
+    VALUES (?, ?, ?, 'codex', 'subscription', '${EPOCH_A}', 'x', 1, 'ABCD-EFGH', 'x', 0, ?)`);
   for (const index of Array.from({ length: count }).keys()) {
-    insert.run(`other-${index}`, `gh:${1000 + index}`, expiresAt);
+    const repoFullName = `other/repo-${index}`;
+    insert.run(`other-${index}`, repoFullName, repoFullName, expiresAt);
   }
 };
 
@@ -99,7 +100,8 @@ describe('POST /api/cli/agent-auth/requests', () => {
     const [row] = requestRows(world);
     expect(row).toMatchObject({
       id,
-      project_id: 'gh:42',
+      repo_key: 'acme/web',
+      repo_full_name: 'acme/web',
       agent: 'codex',
       mode: 'subscription',
       epoch: EPOCH_A,
@@ -116,7 +118,12 @@ describe('POST /api/cli/agent-auth/requests', () => {
   });
 
   it.each([
-    ['a project id that is none', { projectId: '42' }],
+    ['a repository name without an owner', { repoFullName: 'web' }],
+    ['a repository name of three parts', { repoFullName: 'acme/web/hooks' }],
+    ['an owner that is the current directory', { repoFullName: './web' }],
+    ['an owner that climbs out of the path', { repoFullName: '../web' }],
+    ['a name that is the current directory', { repoFullName: 'acme/.' }],
+    ['a name that climbs out of the path', { repoFullName: 'acme/..' }],
     ['an agent CodeTinder does not run', { agent: 'cursor' }],
     ['an unknown mode', { mode: 'password' }],
     ['a short epoch', { epoch: 'a'.repeat(21) }],
@@ -142,7 +149,7 @@ describe('POST /api/cli/agent-auth/requests', () => {
   it('keeps a stricter allowance per address than the rest of /api', async () => {
     const world = testWorld();
     for (const index of Array.from({ length: AUTH_REQUEST_ALLOWANCE }).keys()) {
-      expect((await upload(world, { projectId: `gh:${index}` })).status).toBe(200);
+      expect((await upload(world, { repoFullName: `acme/repo-${index}` })).status).toBe(200);
     }
     expectRefused(await upload(world), 429, { code: 'RateLimitedError' });
     expect(requestRows(world)).toHaveLength(AUTH_REQUEST_ALLOWANCE);
@@ -150,14 +157,19 @@ describe('POST /api/cli/agent-auth/requests', () => {
     expect(world.authRequestLimit.keys.at(-1)).toBe('2001:0db8:0000:0042::/64');
   });
 
-  it('lets only a few wait per repository, until one is decided or expires', async () => {
+  it('lets only a few wait per repository in any casing, until one is decided or expires', async () => {
     const world = testWorld();
     const { ada } = await signedIn(world);
     const requests = await Promise.all(
-      Array.from({ length: MAX_PENDING_PER_REPO }, () => uploaded(world)),
+      Array.from({ length: MAX_PENDING_PER_REPO }, (_unused, index) =>
+        uploaded(world, { repoFullName: index % 2 === 0 ? 'Acme/Web' : 'acme/web' }),
+      ),
     );
     expectRefused(await upload(world, {}, '198.51.100.1'), 429, { code: 'RateLimitedError' });
-    expect((await upload(world, { projectId: 'gh:43' }, '198.51.100.1')).status).toBe(200);
+    expectRefused(await upload(world, { repoFullName: 'ACME/WEB' }, '198.51.100.1'), 429, {
+      code: 'RateLimitedError',
+    });
+    expect((await upload(world, { repoFullName: 'acme/api' }, '198.51.100.1')).status).toBe(200);
 
     await ada('POST', `${REQUESTS}/${requests[0]?.id}/reject`);
     expect((await upload(world, {}, '198.51.100.1')).status).toBe(200);
@@ -183,7 +195,7 @@ describe('POST /api/cli/agent-auth/requests', () => {
     const created = await uploaded(world);
     await ada('POST', `${REQUESTS}/${created.id}/approve`);
     world.sqlite.exec(`UPDATE agent_auth_requests SET expires_at = ${Date.now() - 1_000}`);
-    expect((await upload(world, { projectId: 'gh:43' })).status).toBe(200);
+    expect((await upload(world, { repoFullName: 'acme/api' })).status).toBe(200);
     expect((await poll(world, created.id, `Bearer ${created.pollToken}`)).body).toEqual({
       status: 'approved',
     });
@@ -193,7 +205,7 @@ describe('POST /api/cli/agent-auth/requests', () => {
     // Cutoff applies immediately on read, without waiting for another upload to prune the row.
     expect((await poll(world, created.id, `Bearer ${created.pollToken}`)).status).toBe(404);
     expect((await ada('GET', `${REQUESTS}/${created.id}`)).status).toBe(404);
-    expect((await upload(world, { projectId: 'gh:44' })).status).toBe(200);
+    expect((await upload(world, { repoFullName: 'acme/docs' })).status).toBe(200);
     expect(world.count('agent_auth_requests')).toBe(2);
   });
 
@@ -282,6 +294,18 @@ describe('GET /api/cli/agent-auth/requests/:id', () => {
     });
   });
 
+  it('names the repository as GitHub does, however the upload cased it', async () => {
+    const world = testWorld();
+    await approved(world, { agent: 'claude' });
+    const { ada } = await signedIn(world);
+    const { id } = await uploaded(world, { repoFullName: 'Acme/WEB' });
+    expect((await ada('GET', `${REQUESTS}/${id}`)).body).toMatchObject({
+      repoFullName: 'acme/web',
+      repoHtmlUrl: 'https://github.com/acme/web',
+      existingAgent: 'claude',
+    });
+  });
+
   it('names the agent an approval would replace, and says when the app isn’t installed', async () => {
     const world = testWorld();
     await approved(world, { agent: 'claude' });
@@ -293,10 +317,6 @@ describe('GET /api/cli/agent-auth/requests/:id', () => {
       existingAgent: 'claude',
       isAppInstalled: false,
       appInstallUrl: 'https://github.com/apps/codetinder/installations/new',
-    });
-    expectRefused(await ada('POST', `${REQUESTS}/${id}/approve`), 409, {
-      code: 'ConflictError',
-      reason: 'AppNotInstalled',
     });
   });
 
@@ -351,6 +371,21 @@ describe('who may see and decide on a request', () => {
     },
   );
 
+  it.each(ROUTES)(
+    '%s …%s finds nothing for a repository that isn’t there',
+    async (method, action) => {
+      const world = testWorld();
+      const { ada } = await signedIn(world);
+      const { id } = await uploaded(world, { repoFullName: 'acme/secret' });
+      const unresolved = await ada(method, `${REQUESTS}/${id}${action}`);
+      const missing = await ada(method, `${REQUESTS}/${MISSING_ID}${action}`);
+      expectRefused(unresolved, 404, { code: 'NotFoundError' });
+      expect(unresolved.body).toEqual(missing.body);
+      expect(requestRows(world)).toMatchObject([{ status: 'pending' }]);
+      expect(authRows(world)).toEqual([]);
+    },
+  );
+
   it('takes a decision only from our own pages', async () => {
     const world = testWorld();
     const { ada } = await signedIn(world);
@@ -385,6 +420,28 @@ describe('POST /api/cli/agent-auth/requests/:id/approve', () => {
     expect(requestRows(world)).toMatchObject([
       { status: 'approved', ciphertext: '', byte_size: 0 },
     ]);
+  });
+
+  it('stores it under the id of the repository its name leads to', async () => {
+    const world = testWorld();
+    await approved(world, { repoFullName: 'ACME/Web' });
+    expect(authRows(world)).toMatchObject([{ project_id: 'gh:42' }]);
+    expect((await world.asRun()('GET', CI_AUTH)).status).toBe(200);
+  });
+
+  it('waits for the app to be installed, and keeps the request', async () => {
+    const world = testWorld();
+    const { ada } = await signedIn(world);
+    const { id } = await uploaded(world);
+    world.github.state.isInstalled = false;
+    expectRefused(await ada('POST', `${REQUESTS}/${id}/approve`), 409, {
+      code: 'ConflictError',
+      reason: 'AppNotInstalled',
+    });
+    expect(requestRows(world)).toMatchObject([{ status: 'pending' }]);
+    expect(authRows(world)).toEqual([]);
+    world.github.state.isInstalled = true;
+    expect((await ada('POST', `${REQUESTS}/${id}/approve`)).status).toBe(200);
   });
 
   it('replaces the credential before it, and starts its generations again', async () => {

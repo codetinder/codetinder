@@ -1,8 +1,9 @@
 import { Collapsible } from '@base-ui/react/collapsible';
 import { Combobox } from '@base-ui/react/combobox';
-import type { RepoSummary, SetupPlanSuccess } from '@codetinder/api/github';
+import type { RepoSummary } from '@codetinder/api/github';
+import { SETUP_PR_TITLE } from '@codetinder/core';
 import { cn, pillVariants } from '@codetinder/ui';
-import { useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react';
+import { useAtomRefresh, useAtomValue } from '@effect/atom-react';
 import {
   ArrowSquareOutIcon,
   CaretRightIcon,
@@ -10,14 +11,12 @@ import {
   MagnifyingGlassIcon,
 } from '@phosphor-icons/react';
 import * as AsyncResult from 'effect/reactivity/AsyncResult';
-import * as Atom from 'effect/reactivity/Atom';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import { InlineCode } from '../components/InlineCode';
+import { CommandStrip } from '../components/ui/CommandStrip';
 import { Modal } from '../components/ui/Modal';
 import type { ModalControl } from '../components/ui/useModal';
-import { createSetupPrAtom, type RepoName, setupPlanAtom } from '../state/repos';
-import { addFailure, NO_ANSWER } from './addFailure';
-import { MatchMoment } from './MatchMoment';
+import { type RepoName, reposAtom, setupPlanAtom } from '../state/repos';
 import { quietLinkClass } from './ProjectsLayout';
 
 // The step-two look, shared with RemoveProjectDialog so the two dialogs read alike.
@@ -25,6 +24,7 @@ export const dialogBodyClass =
   'min-h-0 flex-1 overflow-auto overscroll-contain px-7 pt-5 pb-2 max-sm:px-5';
 export const dialogChangeTextClass =
   'mt-[0.2rem] text-[1rem] leading-normal text-pretty text-ink-soft';
+export const dialogCodeClass = 'font-mono text-[0.9em] [overflow-wrap:anywhere]';
 export const dialogErrorClass =
   'mt-4 rounded-xl bg-petal-wash px-4 py-3 text-[0.95rem] leading-[1.45] font-semibold text-wine';
 export const dialogFootClass =
@@ -249,43 +249,62 @@ export const Change = ({
   </li>
 );
 
-/** Step two's buttons: the PR opens from the very commit the files above were read at. */
-const ConfirmAdd = ({
-  owner,
+/**
+ * Step two: the command that opens the setup PR from the visitor's own clone, and what that PR
+ * holds. Done reads the repos again: a terminal beside the browser never hides the tab.
+ */
+export const SetupSteps = ({
   repo,
-  isAdding,
   onBack,
-  onAdd,
-}: RepoName & {
-  readonly isAdding: boolean;
+  onDone,
+}: {
+  readonly repo: RepoSummary;
   readonly onBack: () => void;
-  readonly onAdd: (baseSha: SetupPlanSuccess['baseSha']) => void;
+  readonly onDone: () => void;
 }) => {
-  const plan = AsyncResult.getOrElse(useAtomValue(setupPlanAtom({ owner, repo })), () => undefined);
+  const refreshRepos = useAtomRefresh(reposAtom);
   return (
-    <div className={dialogFootClass}>
-      <button
-        type="button"
-        className={cn(dialogGhostClass, 'mr-auto')}
-        disabled={isAdding}
-        onClick={onBack}
-      >
-        Back
-      </button>
-      <button
-        type="button"
-        className={dialogConfirmClass}
-        disabled={isAdding || plan === undefined}
-        onClick={() => plan && onAdd(plan.baseSha)}
-      >
-        {isAdding ? 'Adding…' : 'Add to repo'}
-        <HeartIcon weight="fill" aria-hidden="true" />
-      </button>
-    </div>
+    <>
+      <div className={dialogBodyClass}>
+        <ul className="my-4 grid gap-5">
+          <Change title={`Run in your clone of ${repo.fullName}`}>
+            <div className="my-2">
+              <CommandStrip command="npx codetinder setup" />
+            </div>
+            <p className={dialogChangeTextClass}>
+              Leaves your working tree untouched. CodeTinder has no{' '}
+              <code className={dialogCodeClass}>workflows</code> write permission.
+            </p>
+          </Change>
+          <Change title={`Opens the “${SETUP_PR_TITLE}” pull request`}>
+            <p className={dialogChangeTextClass}>
+              Check the guessed install and test commands. Nothing runs until you merge and connect
+              an agent.
+            </p>
+            <SetupFiles owner={repo.owner} repo={repo.name} />
+          </Change>
+        </ul>
+      </div>
+      <div className={dialogFootClass}>
+        <button type="button" className={cn(dialogGhostClass, 'mr-auto')} onClick={onBack}>
+          Back
+        </button>
+        <button
+          type="button"
+          className={dialogGhostClass}
+          onClick={() => {
+            refreshRepos();
+            onDone();
+          }}
+        >
+          Done
+        </button>
+      </div>
+    </>
   );
 };
 
-/** Add a repo: pick one without CodeTinder, read what will change, add it, celebrate. */
+/** Add a repo: pick one without CodeTinder, then take the setup command to its clone. */
 export const AddProjectDialog = ({
   modal,
   repos,
@@ -296,14 +315,8 @@ export const AddProjectDialog = ({
   readonly appInstallUrl: string;
 }) => {
   const [pickedId, setPickedId] = useState<RepoSummary['id'] | null>(null);
-  const [result, add] = useAtom(createSetupPrAtom);
   const searchRef = useRef<HTMLInputElement>(null);
   const picked = repos.find(({ id }) => id === pickedId);
-  const isAdding = result.waiting;
-  const pick = (id: RepoSummary['id'] | null) => {
-    add(Atom.Reset);
-    setPickedId(id);
-  };
 
   if (picked === undefined) {
     return (
@@ -312,54 +325,18 @@ export const AddProjectDialog = ({
           repos={repos.filter(({ setupState }) => setupState === 'NotAdded')}
           appInstallUrl={appInstallUrl}
           inputRef={searchRef}
-          onPick={({ id }) => pick(id)}
+          onPick={({ id }) => setPickedId(id)}
         />
       </Modal>
     );
   }
-
-  if (AsyncResult.isSuccess(result) && !isAdding) {
-    return (
-      <Modal {...modal} label={`CodeTinder added to ${picked.name}`}>
-        <MatchMoment
-          repoName={picked.name}
-          setupPrUrl={result.value.pullRequestUrl}
-          onDone={() => modal.onOpenChange(false)}
-        />
-      </Modal>
-    );
-  }
-
-  const name = { owner: picked.owner, repo: picked.name };
-  const failure = AsyncResult.builder(result)
-    .onError(error => addFailure({ error, fullName: picked.fullName }))
-    .onFailure(() => NO_ANSWER)
-    .orNull();
 
   return (
-    <Modal {...modal} title={`Add CodeTinder to ${picked.name}?`} isBusy={isAdding}>
-      {/* Step two: what will change, then the buttons. */}
-      <div className={dialogBodyClass}>
-        <ul className="my-4 grid gap-5">
-          <Change title="Opens a pull request, “Add CodeTinder 💘”">
-            <p className={dialogChangeTextClass}>
-              Nothing runs until you merge it and connect a coding agent. Its install and test
-              commands are guesses, so give them a look. It adds:
-            </p>
-            <SetupFiles {...name} />
-          </Change>
-        </ul>
-      </div>
-      {failure !== null && (
-        <p className={cn(dialogErrorClass, 'mx-7 mt-0 mb-4 flex-none max-sm:mx-5')} role="alert">
-          {failure}
-        </p>
-      )}
-      <ConfirmAdd
-        {...name}
-        isAdding={isAdding}
-        onBack={() => pick(null)}
-        onAdd={baseSha => add({ ...name, baseSha })}
+    <Modal {...modal} title={`Add CodeTinder to ${picked.name}`}>
+      <SetupSteps
+        repo={picked}
+        onBack={() => setPickedId(null)}
+        onDone={() => modal.onOpenChange(false)}
       />
     </Modal>
   );

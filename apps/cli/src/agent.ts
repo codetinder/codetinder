@@ -41,7 +41,6 @@ export type AgentPrompt = {
   readonly cwd: string;
   readonly prompt: string;
   readonly mode: AgentMode;
-  readonly agent: AgentName;
   readonly timeout: Duration.Duration;
 };
 
@@ -57,10 +56,14 @@ export class AgentFailedError extends Schema.TaggedError<AgentFailedError>()('Ag
   message: Schema.String,
 }) {}
 
-/** Sends a coding agent one prompt and returns the text it answers with. */
+/** The coding agent whose credential the repository has connected. */
 export class AgentDriver extends Context.Service<
   AgentDriver,
-  { readonly runPrompt: (prompt: AgentPrompt) => Effect.Effect<string, AgentFailedError> }
+  {
+    readonly activeAgent: () => Effect.Effect<AgentName, AgentFailedError>;
+    /** Sends the agent one prompt and returns the text it answers with. */
+    readonly runPrompt: (prompt: AgentPrompt) => Effect.Effect<string, AgentFailedError>;
+  }
 >()('@codetinder/cli/AgentDriver') {}
 
 export class AgentAuthStoreError extends Schema.TaggedError<AgentAuthStoreError>()(
@@ -227,7 +230,7 @@ export const AGENT_LAUNCHES: Readonly<Record<AgentName, AgentLaunch>> = {
     runtimeEnv: {},
   },
   agy: {
-    // Antigravity's CLI isn't on npm: the workflow installs it into runner.temp when agy is used.
+    // Antigravity's CLI isn't on npm: `codetinder prepare` installs it in the job.
     packages: [ACPX],
     agentArgs: ['--agent', AGENT_PROVIDERS.agy.acpxAgent],
     permissionArgs: READS_ONLY,
@@ -253,7 +256,10 @@ export const agentArgs = ({
   cwd,
   timeout,
   npmCache,
-}: Omit<AgentPrompt, 'prompt'> & { readonly npmCache: string }): string[] => {
+}: Omit<AgentPrompt, 'prompt'> & {
+  readonly agent: AgentName;
+  readonly npmCache: string;
+}): string[] => {
   const { packages, permissionArgs, agentArgs: agentName, modes } = AGENT_LAUNCHES[agent];
   return [
     '--yes',
@@ -293,7 +299,6 @@ type PendingRotation = {
 
 /** The decrypted credential, with what it takes to encrypt its next version. */
 type ActiveAgentAuth = {
-  readonly projectId: string;
   readonly agent: AgentName;
   readonly mode: AgentAuthMode;
   readonly epoch: string;
@@ -331,31 +336,6 @@ const isGitHubActions = Config.String('GITHUB_ACTIONS').pipe(
   Effect.orDie,
   Effect.map(Option.contains('true')),
 );
-
-/** The server may not choose which repository a credential is for: the runner says which this is. */
-const checkProject = Effect.fn('agent.checkProject')(function* (projectId: string) {
-  const repositoryId = yield* Config.NonEmptyString('GITHUB_REPOSITORY_ID').pipe(
-    Config.option,
-    Effect.orDie,
-  );
-  if (Option.isNone(repositoryId)) {
-    if (!(yield* isGitHubActions)) return;
-    return yield* new AgentFailedError({
-      reason: 'Failed',
-      message: 'GITHUB_REPOSITORY_ID is not set, so the credential cannot be checked against it',
-    });
-  }
-  if (!/^\d+$/.test(repositoryId.value)) {
-    return yield* new AgentFailedError({
-      reason: 'Failed',
-      message: 'GITHUB_REPOSITORY_ID is not a number',
-    });
-  }
-  if (projectId === `gh:${repositoryId.value}`) return;
-  return yield* missingCredential(
-    'the stored credential belongs to another repository — run `npx codetinder auth` for this one.',
-  );
-});
 
 const toCredential = ({ agent, mode, secret }: AgentAuthPayload) => {
   const { apiKeyEnvName, localAuthRelativePath, secretEnvName } = AGENT_PROVIDERS[agent];
@@ -470,7 +450,7 @@ const maskInJobLog = Effect.fn('agent.maskInJobLog')(function* (credential: stri
 });
 
 /** The repository's credential, fetched from codetinder.dev and decrypted with the job's key. */
-const loadAgentAuth = Effect.fn('agent.loadAgentAuth')(function* (agent: AgentName) {
+const loadAgentAuth = Effect.fn('agent.loadAgentAuth')(function* () {
   const { epoch, keyBase64Url } = yield* readAuthKey();
   const store = yield* AgentAuthStore;
   const stored = yield* store.get().pipe(
@@ -485,21 +465,14 @@ const loadAgentAuth = Effect.fn('agent.loadAgentAuth')(function* (agent: AgentNa
           }),
     ),
   );
-  yield* checkProject(stored.projectId);
-  if (stored.agent !== agent) {
-    return yield* missingCredential(
-      `the stored credential is for ${stored.agent}, not ${agent} — run \`npx codetinder auth\` to connect ${agent}.`,
-    );
-  }
   if (stored.epoch !== epoch) {
     return yield* missingCredential(
       `${AUTH_KEY_SECRET_NAME} doesn't match the stored encrypted credential — re-run \`npx codetinder auth\` to replace both.`,
     );
   }
-  const { projectId, generation, ciphertext } = stored;
+  const { agent, generation, ciphertext } = stored;
   const payload = yield* decryptAgentAuth({
     keyBase64Url,
-    projectId,
     agent,
     epoch,
     generation,
@@ -511,9 +484,13 @@ const loadAgentAuth = Effect.fn('agent.loadAgentAuth')(function* (agent: AgentNa
       ),
     ),
   );
+  if (payload.agent !== agent) {
+    return yield* missingCredential(
+      `the stored credential is for ${payload.agent}, not ${agent} — re-run \`npx codetinder auth\`.`,
+    );
+  }
   yield* maskInJobLog(payload.secret);
   return {
-    projectId,
     agent,
     mode: payload.mode,
     epoch,
@@ -554,7 +531,7 @@ const explainFailure = ({
     return new AgentFailedError({
       reason: 'NotInstalled',
       message:
-        "the Antigravity CLI (`agy`) isn't installed on this runner — set the repository variable `CODETINDER_AGENT=agy` so the workflow installs it, or install it with `curl -fsSL https://antigravity.google/cli/install.sh | bash`",
+        "the Antigravity CLI (`agy`) isn't installed on this runner — run `npx codetinder setup` to update the workflow, whose `codetinder prepare` step installs it, or install it with `curl -fsSL https://antigravity.google/cli/install.sh | bash`",
     });
   }
   const line = [
@@ -607,10 +584,10 @@ const makeAcpxAgentDriver = Effect.gen(function* () {
   }, Effect.orDie);
 
   const getActiveAuth = Effect.fnUntraced(
-    function* (agent: AgentName) {
+    function* () {
       const cached = yield* Ref.get(activeAuthRef);
-      if (Option.isSome(cached) && cached.value.agent === agent) return cached.value;
-      const loaded = yield* loadAgentAuth(agent);
+      if (Option.isSome(cached)) return cached.value;
+      const loaded = yield* loadAgentAuth();
       yield* Ref.set(activeAuthRef, Option.some(loaded));
       return loaded;
     },
@@ -618,13 +595,12 @@ const makeAcpxAgentDriver = Effect.gen(function* () {
   );
 
   const sealRotation = (
-    { projectId, agent, mode, epoch, keyBase64Url }: ActiveAgentAuth,
+    { agent, mode, epoch, keyBase64Url }: ActiveAgentAuth,
     expectedGeneration: number,
     secret: string,
   ) =>
     encryptAgentAuth({
       keyBase64Url,
-      projectId,
       agent,
       epoch,
       generation: expectedGeneration + 1,
@@ -763,9 +739,9 @@ const makeAcpxAgentDriver = Effect.gen(function* () {
   });
 
   const runPrompt = Effect.fn('AgentDriver.runPrompt')(function* (prompt: AgentPrompt) {
-    const { agent, mode, timeout } = prompt;
-    const activeAuth = yield* getActiveAuth(agent);
-    const { credential } = activeAuth;
+    const { mode, timeout } = prompt;
+    const activeAuth = yield* getActiveAuth();
+    const { agent, credential } = activeAuth;
 
     const home = yield* fs
       .makeTempDirectoryScoped({ prefix: 'codetinder-agent-' })
@@ -787,7 +763,7 @@ const makeAcpxAgentDriver = Effect.gen(function* () {
 
     const { exitCode, stdout, stderr } = yield* runCaptured({
       command: 'npx',
-      args: agentArgs({ ...prompt, npmCache }),
+      args: agentArgs({ ...prompt, agent, npmCache }),
       // Not the pull request's directory, whose npm configuration could name another registry.
       cwd: path.join(home, 'launch'),
       env: yield* agentEnv({ home, agent, credential }),
@@ -835,6 +811,10 @@ const makeAcpxAgentDriver = Effect.gen(function* () {
   }, Effect.scoped);
 
   return AgentDriver.of({
+    activeAgent: Effect.fn('AgentDriver.activeAgent')(function* () {
+      const { agent } = yield* getActiveAuth();
+      return agent;
+    }),
     runPrompt: prompt =>
       runPrompt(prompt).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),

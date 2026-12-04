@@ -16,7 +16,7 @@ import { decryptAgentAuth, encryptAgentAuth, generateAgentAuthKey } from './agen
 
 const { epoch, keyBase64Url } = generateAgentAuthKey();
 
-const BINDING = { keyBase64Url, projectId: 'gh:42', agent: 'codex', epoch, generation: 3 } as const;
+const BINDING = { keyBase64Url, agent: 'codex', epoch, generation: 3 } as const;
 
 const PAYLOAD: AgentAuthPayload = {
   v: 1,
@@ -77,7 +77,6 @@ describe('encryptAgentAuth and decryptAgentAuth', () => {
 
   for (const [name, change] of Object.entries({
     key: { keyBase64Url: generateAgentAuthKey().keyBase64Url },
-    projectId: { projectId: 'gh:43' },
     agent: { agent: 'grok' },
     epoch: { epoch: generateAgentAuthKey().epoch },
     generation: { generation: 4 },

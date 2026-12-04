@@ -90,19 +90,16 @@ export const parseAgentAuthKey = (rawKey: string): ParsedAgentAuthKey | undefine
   return { version, epoch, keyBase64Url };
 };
 
-/** Binds AES-256-GCM ciphertext to repository ID, agent, auth epoch, and rotation generation. */
+/** Binds AES-256-GCM ciphertext to agent, auth epoch, and rotation generation. */
 export const agentAuthAad = ({
-  projectId,
   agent,
   epoch,
   generation,
 }: {
-  readonly projectId: string;
   readonly agent: AgentName;
   readonly epoch: string;
   readonly generation: number;
-}): string =>
-  `codetinder-agent-auth:${AGENT_AUTH_KEY_VERSION}|${projectId}|${agent}|${epoch}|${generation}`;
+}): string => `codetinder-agent-auth:${AGENT_AUTH_KEY_VERSION}|${agent}|${epoch}|${generation}`;
 
 /** Formats 8 random bytes into a human-checkable `XXXX-XXXX` confirmation code. */
 export const formatAgentAuthUserCode = (randomBytes: Uint8Array): string => {

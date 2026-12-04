@@ -1,11 +1,11 @@
-// Adding CodeTinder to a repository and removing it, each a pull request the repository's people merge.
+// A repository's CodeTinder setup: how far it is, what adding it would change, and closing a setup
+// pull request. The pull requests that add or remove its workflow are opened by their people.
 import {
+  type ClosedSetupPr,
   ConflictError,
   type ForbiddenError,
   type ListReposSuccess,
   NotFoundError,
-  type PullRequestResult,
-  type RemovalResult,
   type RepoDetailSuccess,
   type RepoPrinciplesView,
   type RepoSetupState,
@@ -22,14 +22,8 @@ import {
   PRINCIPLES_PATH,
   PROJECT_CONFIG_PATH,
   parsePrinciplesDoc,
-  REMOVAL_PR_BRANCH,
-  REMOVAL_PR_TITLE,
-  removalGitHubPlan,
-  removalPullRequestDescription,
   SETUP_PR_BRANCH,
-  SETUP_PR_TITLE,
   setupGitHubPlan,
-  setupPullRequestDescription,
 } from '@codetinder/core';
 import {
   GitHubClient,
@@ -114,16 +108,9 @@ export class Setup extends Context.Service<
     ) => Effect.Effect<ListReposSuccess, UnauthorizedError | UpstreamError>;
     readonly getRepo: (request: RepoRequest) => Effect.Effect<RepoDetailSuccess, ReadError>;
     readonly plan: (request: RepoRequest) => Effect.Effect<SetupPlanSuccess, ManageError>;
-    /** Opens the setup PR, or answers with the open one, which its people may have edited. */
-    readonly openSetupPr: (
-      request: RepoRequest & {
-        /** The commit the plan the user saw was made from. */
-        readonly baseSha: string | undefined;
-      },
-    ) => Effect.Effect<PullRequestResult, ManageError | ConflictError>;
-    readonly openRemovalPr: (
+    readonly closeSetupPr: (
       request: RepoRequest,
-    ) => Effect.Effect<RemovalResult, ManageError | ConflictError>;
+    ) => Effect.Effect<ClosedSetupPr, ManageError | ConflictError>;
   }
 >()('@codetinder/worker-web/services/Setup') {
   static readonly layer = Layer.effect(
@@ -193,30 +180,6 @@ export class Setup extends Context.Service<
         });
       });
 
-      const findOpen = (access: RepoAccess, headBranch: string) =>
-        asAppCall(github.findOpenPrByBranch({ ...access, headBranch })).pipe(
-          Effect.map(
-            Option.map(({ number, url }) => ({
-              pullRequestNumber: number,
-              pullRequestUrl: url,
-              isExisting: true,
-            })),
-          ),
-        );
-
-      const openPr = Effect.fnUntraced(
-        function* (proposal: Parameters<GitHubClient['Service']['createBranchAndCommitAndPr']>[0]) {
-          const { number, url, isExisting } = yield* github.createBranchAndCommitAndPr(proposal);
-          return { pullRequestNumber: number, pullRequestUrl: url, isExisting };
-        },
-        // The plan leaves symlinks alone, so this is a directory where a file would go.
-        Effect.catchTag(
-          'NotRegularFileError',
-          ({ path }) => new ConflictError({ message: `${path} isn't a regular file.` }),
-        ),
-        asAppCall,
-      );
-
       return Setup.of({
         listRepos: Effect.fn('Setup.listRepos')(function* ({ accessToken: token }) {
           const all = yield* asUserCall(github.listUserInstallationsAndRepos(token));
@@ -272,77 +235,19 @@ export class Setup extends Context.Service<
           };
         }),
 
-        openSetupPr: Effect.fn('Setup.openSetupPr')(function* ({ baseSha: seenSha, ...request }) {
+        closeSetupPr: Effect.fn('Setup.closeSetupPr')(function* (request) {
           const { repo, access } = yield* manage(request);
-          const open = yield* findOpen(access, SETUP_PR_BRANCH);
-          if (Option.isSome(open)) return open.value;
-          const defaultBranch = yield* readDefaultBranch(repo, access);
-          if (seenSha !== undefined && seenSha !== defaultBranch.baseSha) {
+          const open = yield* asAppCall(
+            github.findOpenPrByBranch({ ...access, headBranch: SETUP_PR_BRANCH }),
+          );
+          if (Option.isNone(open)) {
             return yield* new ConflictError({
-              message: `${defaultBranch.defaultBranch} has moved since you saw this plan. Look at it again.`,
+              message: `No open setup pull request was found on ${repo.fullName} — it may already be closed or merged.`,
             });
           }
-          const plan = yield* planAt(access, defaultBranch);
-          if (plan.files.length === 0) {
-            return yield* new ConflictError({ message: `${repo.fullName} is already set up.` });
-          }
-          return yield* openPr({
-            ...access,
-            branch: SETUP_PR_BRANCH,
-            base: defaultBranch.defaultBranch,
-            parentSha: defaultBranch.baseSha,
-            message: SETUP_PR_TITLE,
-            title: SETUP_PR_TITLE,
-            body: setupPullRequestDescription(plan),
-            files: plan.files.map(({ path, content }) => ({ path, content })),
-          });
-        }),
-
-        openRemovalPr: Effect.fn('Setup.openRemovalPr')(function* (request) {
-          const { repo, access } = yield* manage(request);
-          const openSetup = yield* findOpen(access, SETUP_PR_BRANCH);
-          if (Option.isSome(openSetup)) {
-            yield* asAppCall(
-              github.closePullRequest({ ...access, prNumber: openSetup.value.pullRequestNumber }),
-            );
-          }
-          const openRemoval = yield* findOpen(access, REMOVAL_PR_BRANCH);
-          if (Option.isSome(openRemoval)) {
-            return { _tag: 'OpenedRemovalPr', ...openRemoval.value } satisfies RemovalResult;
-          }
-          const { defaultBranch, baseSha } = yield* readDefaultBranch(repo, access);
-          const isThere = (path: string) =>
-            asAppCall(github.readFile({ ...access, path, ref: baseSha })).pipe(
-              Effect.map(({ _tag }) => _tag !== 'Missing'),
-            );
-          const plan = removalGitHubPlan({
-            hasWorkflow: yield* isThere(CODETINDER_WORKFLOW_PATH),
-            hasConfig: yield* isThere(PROJECT_CONFIG_PATH),
-          });
-          if (plan.filesToDelete.length === 0) {
-            if (Option.isSome(openSetup)) {
-              return {
-                _tag: 'ClosedSetupPr',
-                pullRequestNumber: openSetup.value.pullRequestNumber,
-                pullRequestUrl: openSetup.value.pullRequestUrl,
-              } satisfies RemovalResult;
-            }
-            return yield* new ConflictError({
-              message: `There is nothing of CodeTinder's to remove from ${repo.fullName}.`,
-            });
-          }
-          const opened = yield* openPr({
-            ...access,
-            branch: REMOVAL_PR_BRANCH,
-            base: defaultBranch,
-            parentSha: baseSha,
-            message: REMOVAL_PR_TITLE,
-            title: REMOVAL_PR_TITLE,
-            body: removalPullRequestDescription(plan),
-            files: [],
-            deletions: plan.filesToDelete,
-          });
-          return { _tag: 'OpenedRemovalPr', ...opened } satisfies RemovalResult;
+          const { number, url } = open.value;
+          yield* asAppCall(github.closePullRequest({ ...access, prNumber: number }));
+          return { pullRequestNumber: number, pullRequestUrl: url };
         }),
       });
     }),

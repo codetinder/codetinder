@@ -1,15 +1,11 @@
 import { stripVTControlCharacters } from 'node:util';
-import { RepoSegmentSchema } from '@codetinder/api/github';
 import {
   AGENT_AUTH_MODES,
   AGENT_NAMES,
   AGENT_PROVIDERS,
-  AGENT_VARIABLE_NAME,
   type AgentAuthMode,
   type AgentName,
-  AgentNameSchema,
   AUTH_KEY_SECRET_NAME,
-  MANAGED_SECRET_NAMES,
 } from '@codetinder/core';
 import * as Config from 'effect/Config';
 import * as Console from 'effect/Console';
@@ -21,13 +17,16 @@ import * as Path from 'effect/Path';
 import * as ChildProcess from 'effect/process/ChildProcess';
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
 import * as Redacted from 'effect/Redacted';
+import * as Ref from 'effect/Ref';
 import * as Schema from 'effect/Schema';
 import * as Stdio from 'effect/Stdio';
 import * as Stream from 'effect/Stream';
 import { SessionFileSchema } from './agent';
 import { encryptAgentAuth, generateAgentAuthKey } from './agent-auth-crypto';
-import { CliAuthClient, requestApproval } from './approval';
-import { CREDENTIAL_ENV_NAMES, git, runCaptured } from './shell';
+import { CliAuthBrowserOpener, CliAuthClient, requestApproval } from './approval';
+import { Clipboard } from './clipboard';
+import { githubRepoArg, isGhReady, runGh } from './gh';
+import { resolveRepo } from './remotes';
 import { userError } from './user-error';
 
 export const AUTH_MODES = AGENT_AUTH_MODES;
@@ -46,110 +45,25 @@ export type AuthFlags = {
   readonly dryRun: boolean;
 };
 
-const isRepoSegment = Schema.is(RepoSegmentSchema);
-
-/** `owner/repo`, when that is what `text` is. */
-export const parseRepo = (text: string): Option.Option<string> => {
-  const [owner, repo, ...rest] = text.split('/');
-  const isRepo = rest.length === 0 && isRepoSegment(owner) && isRepoSegment(repo);
-  return isRepo ? Option.some(`${owner}/${repo}`) : Option.none();
-};
-
-/** The `owner/repo` of a github.com remote, in any form git takes: HTTPS, `ssh://` or `git@`. */
-export const parseRemoteUrl = (remote: string): Option.Option<string> => {
-  const [, repoPath] =
-    /^(?:(?:https?|ssh|git):\/\/(?:[^@/]+@)?|[^@/]+@)(?:www\.|ssh\.)?github\.com(?::\d+\/|[:/])(.+?)(?:\.git)?\/?$/i.exec(
-      remote.trim(),
-    ) ?? [];
-  return repoPath === undefined ? Option.none() : parseRepo(repoPath);
-};
-
-const detectRepo = Effect.fn('auth.detectRepo')(function* (given: Option.Option<string>) {
-  if (Option.isSome(given)) {
-    return yield* Effect.fromOption(parseRepo(given.value)).pipe(
-      Effect.mapError(() => userError(`--repo takes owner/repo, not "${given.value}".`)),
-    );
-  }
-  const path = yield* Path.Path;
-  const remote = yield* git(path.resolve('.'), ['remote', 'get-url', 'origin']).pipe(Effect.option);
-  return yield* Effect.fromOption(Option.flatMap(remote, parseRemoteUrl)).pipe(
-    Effect.mapError(() =>
-      userError(
-        "This directory's `origin` isn't a GitHub repository: name one with --repo owner/repo.",
-      ),
-    ),
-  );
-});
-
 const SecretListSchema = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ name: Schema.String })),
 );
-
-const VariableListSchema = Schema.fromJsonString(
-  Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
-);
-
-/** What a repository already holds of CodeTinder's: names only, as GitHub never shows a secret. */
-export type ExistingSetup = {
-  readonly activeAgent: AgentName | undefined;
-  readonly hasAuthKey: boolean;
-  readonly managedSecretNames: readonly string[];
-};
-
-export const summarizeExistingSetup = (
-  secretNames: readonly string[],
-  variables: readonly { readonly name: string; readonly value: string }[],
-): ExistingSetup => {
-  const presentNames = new Set(secretNames);
-  const activeAgent = Option.getOrUndefined(
-    Schema.decodeUnknownOption(AgentNameSchema)(
-      variables.find(({ name }) => name === AGENT_VARIABLE_NAME)?.value,
-    ),
-  );
-  return {
-    activeAgent,
-    hasAuthKey: presentNames.has(AUTH_KEY_SECRET_NAME),
-    managedSecretNames: MANAGED_SECRET_NAMES.filter(name => presentNames.has(name)),
-  };
-};
 
 const MODE_NAMES: Readonly<Record<AuthMode, string>> = {
   subscription: 'subscription',
   'api-key': 'API key',
 };
 
-const describeExistingSetup = (
-  repo: string,
-  { activeAgent, hasAuthKey }: ExistingSetup,
-  {
-    wereSecretsRead = true,
-    wereVariablesRead = true,
-  }: { readonly wereSecretsRead?: boolean; readonly wereVariablesRead?: boolean } = {},
-): string => {
-  const activePart = (() => {
-    if (activeAgent !== undefined) return `active agent ${AGENT_PROVIDERS[activeAgent].shortName}`;
-    return wereVariablesRead ? `${AGENT_VARIABLE_NAME} names no agent` : 'active agent unknown';
-  })();
-  const secretPart = (() => {
-    if (!wereSecretsRead) return 'existing secrets unreadable';
-    return hasAuthKey ? `${AUTH_KEY_SECRET_NAME} is set` : `no ${AUTH_KEY_SECRET_NAME} yet`;
-  })();
-  return `\n${repo} already has CodeTinder: ${activePart}; ${secretPart}.`;
-};
-
-/** What the run will set, named but never valued, so it can be shown whole first. */
-export type AuthPlan = {
+/** What the run will do, named but never valued, so it can be shown whole first. */
+type AuthPlan = {
   readonly repo: string;
   readonly agent: AgentName;
   readonly mode: AuthMode;
   /** Where the encrypted credential goes. */
   readonly origin: string;
+  /** Whether `gh` saves the key; without it, the developer pastes it into GitHub. */
+  readonly hasGh: boolean;
 };
-
-export const makeAuthPlan = (target: AuthPlan): AuthPlan => target;
-
-/** Pins every `gh --repo` call to github.com even when `GH_HOST` points at an enterprise host. */
-const githubRepoArg = (repo: string) => `github.com/${repo}`;
 
 const secretArgs = ({ repo }: AuthPlan) => [
   'secret',
@@ -159,38 +73,31 @@ const secretArgs = ({ repo }: AuthPlan) => [
   githubRepoArg(repo),
 ];
 
-const variableArgs = ({ repo, agent }: AuthPlan) => [
-  'variable',
-  'set',
-  AGENT_VARIABLE_NAME,
-  '--body',
-  agent,
-  '--repo',
-  githubRepoArg(repo),
-];
+const secretsUrl = (repo: string) => `https://github.com/${repo}/settings/secrets/actions`;
 
-const indented = (lines: readonly string[]): string => lines.map(line => `  ${line}`).join('\n');
-
-/** The run in full, for the developer to approve: the names and the commands, never a value. */
-export const describePlan = (plan: AuthPlan): string => {
-  const { repo, agent, mode, origin } = plan;
-  const commands = [secretArgs(plan), variableArgs(plan)];
+/** The run in full, for the developer to approve: the names and the command, never a value. */
+const describePlan = (plan: AuthPlan): string => {
+  const { repo, agent, mode, origin, hasGh } = plan;
+  const key = `${AUTH_KEY_SECRET_NAME} (the decryption key, never sent to ${origin})`;
   const sections = [
     `Repository:  ${repo}\nAgent:       ${AGENT_PROVIDERS[agent].label}, by ${MODE_NAMES[mode]}`,
     `This encrypts your credential on this computer with AES-256-GCM and uploads only the ciphertext to ${origin}, stored after a 1-click approval in your browser.`,
-    `This sets 1 GitHub Actions secret:\n  ${AUTH_KEY_SECRET_NAME} (the decryption key, never sent to ${origin})`,
-    `and this GitHub Actions variable:\n  ${AGENT_VARIABLE_NAME}=${agent}`,
-    `by running these commands, the secret's value piped in over stdin:\n${indented(commands.map(args => `gh ${args.join(' ')}`))}`,
+    ...(hasGh
+      ? [
+          `This sets 1 GitHub Actions secret:\n  ${key}`,
+          `by running this command, the secret's value piped in over stdin:\n  gh ${secretArgs(plan).join(' ')}`,
+        ]
+      : [
+          `Then it helps you copy 1 secret into GitHub yourself (no \`gh\` needed):\n  ${key}`,
+          `which you save at:\n  ${secretsUrl(repo)}`,
+        ]),
   ];
   return `\n${sections.join('\n\n')}\n`;
 };
 
-/** What to look for in the repository's settings, and why the key can't be made there. */
-export const describeManualSetup = ({ repo, agent, origin }: AuthPlan): string =>
-  `This can't be set up by hand: ${AUTH_KEY_SECRET_NAME} is paired with the encrypted credential on ${origin}, so \`npx codetinder auth\` makes the key, encrypts the credential and uploads it. Once it has, the repository's settings show:
-
-- the secret ${AUTH_KEY_SECRET_NAME} at https://github.com/${repo}/settings/secrets/actions
-- the variable ${AGENT_VARIABLE_NAME} (${agent}) at https://github.com/${repo}/settings/variables/actions`;
+/** Why the secret can't be made without this command, and where it is once it has been. */
+const describeManualSetup = ({ repo, origin }: AuthPlan): string =>
+  `${AUTH_KEY_SECRET_NAME} can't be made by hand: it is paired with the encrypted credential on ${origin}, so \`npx codetinder auth\` makes both. Once it has, the secret is at ${secretsUrl(repo)}`;
 
 /** How each agent signs in, for the developer to run and for a login of CI's own. */
 const LOGINS: Readonly<
@@ -551,106 +458,21 @@ const chooseSession = Effect.fn('auth.chooseSession')(function* (
   });
 });
 
-const GH_SCRUBBED_ENV_NAMES: readonly string[] = [...CREDENTIAL_ENV_NAMES, 'GH_HOST'];
-
-/** Runs `gh` and returns its stdout; fails with the last line it complained with. */
-const runGh = Effect.fn('auth.runGh')(function* (args: readonly string[], stdin?: string) {
-  const { exitCode, stdout, stderr } = yield* runCaptured({
-    command: 'gh',
-    args,
-    cwd: '.',
-    // gh needs its own login, proxy and config variables, whatever they are. No managed or
-    // ambient vendor credential is passed on to it.
-    inheritExcept: GH_SCRUBBED_ENV_NAMES,
-    ...(stdin === undefined ? {} : { stdin }),
-  }).pipe(Effect.mapError(() => '`gh` is not installed'));
-  if (exitCode === 0) return stdout;
-  return yield* Effect.fail(stderr.trim().split('\n').at(-1) ?? `exit ${exitCode}`);
-});
-
-const isGhReady = runGh(['auth', 'status', '--hostname', 'github.com']).pipe(Effect.isSuccess);
-
-/** Reads secret names and variables independently so one failure keeps the other's result. */
-const readExistingSetup = Effect.fn('auth.readExistingSetup')(function* (repo: string) {
-  const repoArg = githubRepoArg(repo);
-  const secrets = yield* runGh(['secret', 'list', '--repo', repoArg, '--json', 'name']).pipe(
+const readHasAuthKey = (repo: string) =>
+  runGh(['secret', 'list', '--repo', githubRepoArg(repo), '--json', 'name']).pipe(
     Effect.flatMap(Schema.decodeEffect(SecretListSchema)),
-    Effect.option,
+    Effect.map(secrets => secrets.some(({ name }) => name === AUTH_KEY_SECRET_NAME)),
   );
-  const variables = yield* runGh([
-    'variable',
-    'list',
-    '--repo',
-    repoArg,
-    '--json',
-    'name,value',
-  ]).pipe(Effect.flatMap(Schema.decodeEffect(VariableListSchema)), Effect.option);
-  const wereSecretsRead = Option.isSome(secrets);
-  const wereVariablesRead = Option.isSome(variables);
-  const setup =
-    wereSecretsRead || wereVariablesRead
-      ? summarizeExistingSetup(
-          Option.match(secrets, {
-            onNone: () => [],
-            onSome: listed => listed.map(({ name }) => name),
-          }),
-          Option.getOrElse(variables, () => []),
-        )
-      : undefined;
-  return { setup, wereSecretsRead, wereVariablesRead };
-});
 
-const selectAgent = (agents: readonly AgentName[]) =>
-  Prompt.Select<AgentName>({
-    message: 'Which agent should CodeTinder run?',
-    choices: agents.map(agent => ({ title: AGENT_PROVIDERS[agent].label, value: agent })),
+const chooseAgent = (given: Option.Option<AgentName>) =>
+  Option.match(given, {
+    onSome: Effect.succeed,
+    onNone: () =>
+      Prompt.Select<AgentName>({
+        message: 'Which agent should CodeTinder run?',
+        choices: AGENT_NAMES.map(agent => ({ title: AGENT_PROVIDERS[agent].label, value: agent })),
+      }),
   });
-
-/** The agent to set up, offering to keep the one the repository already has. */
-const chooseAgent = Effect.fn('auth.chooseAgent')(function* ({
-  repo,
-  given,
-  existingSetup,
-  isInteractive,
-  canAsk,
-}: {
-  readonly repo: string;
-  readonly given: Option.Option<AgentName>;
-  readonly existingSetup: ExistingSetup | undefined;
-  readonly isInteractive: boolean;
-  /** Whether a choice the flags already made may be questioned. */
-  readonly canAsk: boolean;
-}) {
-  const currentAgent = existingSetup?.activeAgent;
-  if (currentAgent === undefined || !isInteractive) {
-    return Option.isSome(given) ? given.value : yield* selectAgent(AGENT_NAMES);
-  }
-  const { shortName: currentName } = AGENT_PROVIDERS[currentAgent];
-  if (Option.isNone(given)) {
-    const shouldSwitch = yield* Prompt.Select({
-      message: 'What would you like to do?',
-      choices: [
-        { title: `Re-authenticate ${currentName}`, value: false },
-        { title: 'Switch to another agent', value: true },
-      ],
-    });
-    if (!shouldSwitch) return currentAgent;
-    return yield* selectAgent(AGENT_NAMES.filter(agent => agent !== currentAgent));
-  }
-  if (!canAsk) return given.value;
-  if (given.value === currentAgent) {
-    yield* Console.log(`${currentName} is already set up: re-authenticating it.`);
-    return currentAgent;
-  }
-  const targetShortName = AGENT_PROVIDERS[given.value].shortName;
-  return yield* Prompt.Select<AgentName>({
-    message: `${currentName} is already set up on ${repo}. What would you like to do?`,
-    choices: [
-      { title: `Switch to ${targetShortName}`, value: given.value },
-      { title: `Re-authenticate ${currentName} instead`, value: currentAgent },
-    ],
-  });
-});
 
 const chooseMode = (given: Option.Option<AuthMode>) =>
   Option.match(given, {
@@ -702,41 +524,22 @@ const gatherCredential = Effect.fn('auth.gatherCredential')(function* (
   return { secret, isLocalLoginTaken: false } satisfies NewCredential;
 });
 
-const RepositorySchema = Schema.fromJsonString(Schema.Struct({ id: Schema.Int }));
-
-/** The repository's number, which names it in GitHub Actions whatever it is renamed to. */
-const readRepositoryId = Effect.fn('auth.readRepositoryId')(function* (repo: string) {
-  const { id } = yield* runGh(['api', '--hostname', 'github.com', `repos/${repo}`]).pipe(
-    Effect.flatMap(Schema.decodeEffect(RepositorySchema)),
-    Effect.mapError(error =>
-      userError(
-        `Nothing was set: \`gh\` couldn't read ${repo}: ${typeof error === 'string' ? error : 'its answer has no id'}`,
-      ),
-    ),
-  );
-  return id;
-});
-
 /**
  * Encrypts the credential under a new key, and has the ciphertext stored once the developer approves
  * it. The key it returns is in no request, nor in any message.
  */
 const storeEncrypted = Effect.fn('auth.storeEncrypted')(function* ({
-  plan: { agent, mode },
-  repositoryId,
+  plan: { repo, agent, mode },
   secret,
   isInteractive,
 }: {
   readonly plan: AuthPlan;
-  readonly repositoryId: number;
   readonly secret: Redacted.Redacted<string>;
   readonly isInteractive: boolean;
 }) {
   const { rawKey, epoch, keyBase64Url } = yield* Effect.sync(generateAgentAuthKey);
-  const projectId = `gh:${repositoryId}`;
   const ciphertext = yield* encryptAgentAuth({
     keyBase64Url,
-    projectId,
     agent,
     epoch,
     generation: 1,
@@ -747,7 +550,7 @@ const storeEncrypted = Effect.fn('auth.storeEncrypted')(function* ({
     ),
   );
   yield* requestApproval({
-    payload: { projectId, agent, mode, epoch, ciphertext },
+    payload: { repoFullName: repo, agent, mode, epoch, ciphertext },
     isInteractive,
   });
   yield* Console.log('Approved: the encrypted credential is stored.');
@@ -769,6 +572,121 @@ const setAuthKey = Effect.fn('auth.setAuthKey')(function* (
   yield* Console.log(`Set the secret ${AUTH_KEY_SECRET_NAME}`);
 });
 
+type KeyAction = {
+  readonly title: string;
+  readonly isCopied?: boolean;
+  readonly isOpened?: boolean;
+  readonly isRevealed?: boolean;
+};
+
+const KEY_ACTIONS = {
+  copyAndOpen: {
+    title: 'Copy key to clipboard and open GitHub Secrets',
+    isCopied: true,
+    isOpened: true,
+  },
+  copy: { title: 'Copy key to clipboard only', isCopied: true },
+  copyAgain: { title: 'Copy key to clipboard again', isCopied: true },
+  openAndReveal: {
+    title: 'Open GitHub Secrets and reveal key in terminal',
+    isOpened: true,
+    isRevealed: true,
+  },
+  open: { title: 'Open GitHub Secrets in browser', isOpened: true },
+  reveal: { title: 'Reveal key in terminal', isRevealed: true },
+} satisfies Readonly<Record<string, KeyAction>>;
+
+const toChoice = (action: KeyAction) => ({ title: action.title, value: action });
+
+/**
+ * Has the developer save the key in GitHub themselves. It is shown only when they ask for that, and
+ * a copy of it doesn't stay on their clipboard.
+ */
+const saveKeyByHand = Effect.fn('auth.saveKeyByHand')(function* (
+  { repo, origin }: AuthPlan,
+  rawKey: Redacted.Redacted<string>,
+) {
+  const browser = yield* CliAuthBrowserOpener;
+  const clipboard = yield* Clipboard;
+  const key = Redacted.value(rawKey);
+  const url = secretsUrl(repo);
+  const canCopyRef = yield* Ref.make(yield* clipboard.isAvailable());
+  const isCopiedRef = yield* Ref.make(false);
+
+  /** Whether all of it was done: nothing is opened for a key that couldn't be copied. */
+  const perform = Effect.fnUntraced(function* ({ isCopied, isOpened, isRevealed }: KeyAction) {
+    if (isCopied) {
+      // Set first: a copy that is cut off may have been made.
+      yield* Ref.set(isCopiedRef, true);
+      if (!(yield* clipboard.copy(key).pipe(Effect.isSuccess))) {
+        yield* Ref.set(canCopyRef, false);
+        yield* Console.log("Couldn't copy the key to your clipboard.");
+        return false;
+      }
+      yield* Console.log('Copied the key to your clipboard.');
+    }
+    if (isRevealed) yield* Console.log(`\n${key}\n`);
+    if (isOpened) yield* browser.open(url);
+    return true;
+  });
+
+  const clearClipboard = Effect.gen(function* () {
+    if (!(yield* Ref.get(isCopiedRef))) return;
+    const held = yield* clipboard.read();
+    // Whatever the developer has copied since is theirs to keep.
+    if (Option.isSome(held) && held.value.trim() !== key) return;
+    const isCleared = Option.isSome(held) && (yield* clipboard.copy('').pipe(Effect.isSuccess));
+    yield* Console.log(
+      isCleared
+        ? 'Cleared the key from your clipboard.'
+        : 'Your clipboard may still hold the key: copy something else to replace it.',
+    );
+  });
+
+  const handOver = Effect.gen(function* () {
+    yield* Console.log(`\nSave it at:   ${url}\nSecret name:  ${AUTH_KEY_SECRET_NAME}\n`);
+    yield* Effect.suspend(() => Ref.get(canCopyRef)).pipe(
+      Effect.flatMap(canCopy =>
+        Prompt.Select<KeyAction>({
+          message: `How do you want to add ${AUTH_KEY_SECRET_NAME} to GitHub?`,
+          choices: (canCopy
+            ? [KEY_ACTIONS.copyAndOpen, KEY_ACTIONS.copy, KEY_ACTIONS.reveal]
+            : [KEY_ACTIONS.openAndReveal, KEY_ACTIONS.reveal]
+          ).map(toChoice),
+        }),
+      ),
+      Effect.flatMap(perform),
+      Effect.repeat({ until: isDone => isDone }),
+    );
+    yield* Ref.get(canCopyRef).pipe(
+      Effect.flatMap(canCopy =>
+        Prompt.Select<KeyAction | undefined>({
+          message: `Saved ${AUTH_KEY_SECRET_NAME} in GitHub Secrets?`,
+          choices: [
+            { title: 'Done — I saved it', value: undefined },
+            ...[
+              ...(canCopy ? [KEY_ACTIONS.copyAgain] : []),
+              KEY_ACTIONS.open,
+              KEY_ACTIONS.reveal,
+            ].map(toChoice),
+          ],
+        }),
+      ),
+      Effect.tap(action => (action === undefined ? Effect.void : perform(action))),
+      Effect.repeat({ until: action => action === undefined }),
+    );
+  });
+
+  yield* handOver.pipe(
+    Effect.tapErrorTag('QuitError', () =>
+      Console.log(
+        `\nThe encrypted credential is already saved on ${origin}. If you didn't finish saving ${AUTH_KEY_SECRET_NAME} in GitHub, re-run \`npx codetinder auth\`.`,
+      ),
+    ),
+    Effect.ensuring(clearClipboard),
+  );
+});
+
 const offerLocalLogin = Effect.fn('auth.offerLocalLogin')(function* (
   agent: AgentName,
   isConfirmed: boolean,
@@ -784,9 +702,8 @@ const offerLocalLogin = Effect.fn('auth.offerLocalLogin')(function* (
 });
 
 /**
- * Sets a repository up for CodeTinder's workflow: the agent's credential encrypted on codetinder.dev,
- * the key to it as a GitHub Actions secret and which agent as a variable. Nothing changes until the
- * developer has seen it all and said yes.
+ * Connects a coding agent to a repository: its credential encrypted on codetinder.dev, and the key to
+ * it as a GitHub Actions secret. Nothing changes until the developer has seen it all and said yes.
  */
 export const auth = Effect.fn('auth.run')(
   function* ({
@@ -804,36 +721,28 @@ export const auth = Effect.fn('auth.run')(
         'Without a terminal, name the agent and how it signs in: --agent and --mode.',
       );
     }
-    const repo = yield* detectRepo(givenRepo);
+    const repo = yield* resolveRepo({ repo: givenRepo, canAsk: isInteractive && !yes && !dryRun });
     const hasGh = yield* isGhReady;
-    const inspection = hasGh
-      ? yield* readExistingSetup(repo)
-      : { setup: undefined, wereSecretsRead: false, wereVariablesRead: false };
-    const existingSetup = inspection.setup;
-    if (hasGh && !inspection.wereSecretsRead) {
-      yield* Console.log(`Couldn't read existing secrets on ${repo}.`);
-    } else if (hasGh && !inspection.wereVariablesRead) {
-      yield* Console.log(`Couldn't read existing variables on ${repo}; active agent is unknown.`);
+    if (!hasGh && !dryRun && (yes || !isInteractive)) {
+      return yield* userError(
+        isInteractive
+          ? `Nothing was set: --yes requires \`gh\` to set ${AUTH_KEY_SECRET_NAME} automatically. Install and sign in to \`gh\` (\`gh auth login\`), or run without --yes to copy-paste it yourself.`
+          : `Nothing was set: without an interactive terminal to copy-paste ${AUTH_KEY_SECRET_NAME}, install and sign in to \`gh\` (\`gh auth login\`).`,
+      );
     }
-    if (
-      existingSetup !== undefined &&
-      (existingSetup.activeAgent !== undefined || existingSetup.managedSecretNames.length > 0)
-    ) {
-      yield* Console.log(describeExistingSetup(repo, existingSetup, inspection));
+    if (hasGh) {
+      const hasAuthKey = yield* readHasAuthKey(repo).pipe(Effect.option);
+      if (Option.isNone(hasAuthKey)) {
+        yield* Console.log(`Couldn't read existing secrets on ${repo}.`);
+      }
+      if (Option.contains(hasAuthKey, true)) {
+        yield* Console.log(`${repo} already has ${AUTH_KEY_SECRET_NAME} set.`);
+      }
     }
-    const canAsk = isInteractive && !yes && !dryRun;
-    const agent = yield* chooseAgent({
-      repo,
-      given: givenAgent,
-      existingSetup,
-      isInteractive,
-      canAsk,
-    });
-    const modeForChosenAgent =
-      Option.isSome(givenAgent) && agent !== givenAgent.value ? Option.none() : givenMode;
-    const mode = yield* chooseMode(modeForChosenAgent);
+    const agent = yield* chooseAgent(givenAgent);
+    const mode = yield* chooseMode(givenMode);
     const { origin } = yield* CliAuthClient;
-    const plan = makeAuthPlan({ repo, agent, mode, origin });
+    const plan: AuthPlan = { repo, agent, mode, origin, hasGh };
     yield* Console.log(describePlan(plan));
 
     const stopWith = (reason: string) => Console.log(`${reason}\n\n${describeManualSetup(plan)}`);
@@ -844,28 +753,31 @@ export const auth = Effect.fn('auth.run')(
     const isConfirmed =
       yes || (yield* Prompt.Confirm({ message: `Apply these changes to ${repo}?` }));
     if (!isConfirmed) return yield* stopWith('Nothing was set.');
-    if (!hasGh) {
-      return yield* userError(
-        "Nothing was set: the GitHub CLI (`gh`) isn't installed and signed in. Run `gh auth login` and try again.",
-      );
-    }
 
-    const repositoryId = yield* readRepositoryId(repo);
     const { secret, isLocalLoginTaken } = yield* gatherCredential(plan, session);
-    const rawKey = yield* storeEncrypted({ plan, repositoryId, secret, isInteractive });
-    yield* setAuthKey(plan, rawKey);
+    const rawKey = yield* storeEncrypted({ plan, secret, isInteractive });
+    if (hasGh) {
+      yield* setAuthKey(plan, rawKey).pipe(
+        Effect.catchIf(
+          () => isInteractive && !yes,
+          error =>
+            Console.log(
+              `\n${error.message}\n\nFalling back to manual copy-paste so you don't lose this key:`,
+            ).pipe(Effect.andThen(saveKeyByHand(plan, rawKey))),
+        ),
+      );
+    } else {
+      yield* saveKeyByHand(plan, rawKey);
+    }
+    const agentName = AGENT_PROVIDERS[agent].shortName;
     if (isLocalLoginTaken) {
       yield* Console.log(
-        `\nThat login is GitHub Actions' now. Sign in again on this computer before you next use ${agent}: \`${LOGINS[agent].loginCommand}\``,
+        `\nThat login is GitHub Actions' now. Sign in again on this computer before you next use ${agentName}: \`${LOGINS[agent].loginCommand}\``,
       );
     }
-    yield* runGh(variableArgs(plan)).pipe(
-      Effect.mapError(message =>
-        userError(`\`gh\` couldn't set ${AGENT_VARIABLE_NAME}: ${message}`),
-      ),
+    yield* Console.log(
+      `\n${repo} is ready: CodeTinder runs ${agentName} on its next pull request.`,
     );
-    yield* Console.log(`Set the variable ${AGENT_VARIABLE_NAME}=${agent}`);
-    yield* Console.log(`\n${repo} is ready: CodeTinder runs ${agent} on its next pull request.`);
     if (isLocalLoginTaken) yield* offerLocalLogin(agent, yes);
   },
   Effect.catchTag('QuitError', () => Console.log('\nStopped.')),

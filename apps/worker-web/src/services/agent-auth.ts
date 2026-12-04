@@ -1,5 +1,6 @@
-// Owns `agent_auth` and `agent_auth_requests` (migrations/0003_agent_auth.sql). The credentials pass
-// through as ciphertext: the key is in the repository's GitHub Actions secrets and never comes here.
+// Owns `agent_auth` and `agent_auth_requests` (migrations/0003_agent_auth.sql and
+// 0004_agent_auth_request_repo.sql). The credentials pass through as ciphertext: the key is in the
+// repository's GitHub Actions secrets and never comes here.
 import { timingSafeEqual } from 'node:crypto';
 import {
   BadRequestError,
@@ -15,6 +16,7 @@ import {
   type ForbiddenError,
   type GitHubProjectId,
   GitHubProjectIdSchema,
+  GitHubRepoFullNameSchema,
   NotFoundError,
   RateLimitedError,
   type RepoAgentAuthSummary,
@@ -49,7 +51,7 @@ import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as SqlSchema from 'effect/sql/SqlSchema';
 import { AppInstallUrlConfig, OriginConfig } from '../platform/config';
-import { Repositories, requireWrite } from './repositories';
+import { Repositories, requireWrite, toProjectId } from './repositories';
 
 /** Anyone may ask for an upload, so what can wait for approval at once is bounded. */
 export const MAX_PENDING_PER_REPO = 5;
@@ -59,7 +61,7 @@ export const SETTLED_REQUEST_GRACE_MS = 5 * 60 * 1000;
 
 const RequestRowSchema = Schema.Struct({
   id: AgentAuthRequestIdSchema,
-  projectId: GitHubProjectIdSchema,
+  repoFullName: GitHubRepoFullNameSchema,
   agent: AgentNameSchema,
   mode: AgentAuthModeSchema,
   userCode: AgentAuthUserCodeSchema,
@@ -176,7 +178,7 @@ export class AgentAuth extends Context.Service<
         Request: AgentAuthRequestIdSchema,
         Result: RequestRowSchema,
         execute: id =>
-          sql`SELECT id, project_id, agent, mode, user_code, poll_token_hash, status, expires_at
+          sql`SELECT id, repo_full_name, agent, mode, user_code, poll_token_hash, status, expires_at
               FROM agent_auth_requests WHERE id = ${id}`,
       });
 
@@ -226,20 +228,22 @@ export class AgentAuth extends Context.Service<
             WHERE ${isUndecided(id, nowMs)}
             RETURNING id`;
 
-      /** The request and its repository, for a user who may decide on it. */
+      /** The request and the repository its name leads to, for a user who may decide on it. */
       const findDecidable = Effect.fnUntraced(function* ({ user, id }: BrowserRequest) {
         const request = yield* findRequest(id).pipe(Effect.orDie);
         const nowMs = yield* Clock.currentTimeMillis;
         if (Option.isNone(request) || isPastGrace(request.value, nowMs)) {
           return yield* requestNotFound();
         }
-        const repo = yield* repositories.findByIdForUser({
-          user,
-          projectId: request.value.projectId,
-        });
-        if (Option.isNone(repo)) return yield* requestNotFound();
-        yield* requireWrite(repo.value);
-        return { request: request.value, repo: repo.value };
+        const [owner, name] = request.value.repoFullName.split('/');
+        if (owner === undefined || name === undefined) {
+          throw new Error(`Request ${id} names no owner/repo`);
+        }
+        const repo = yield* repositories
+          .findForUser({ user, owner, repo: name })
+          .pipe(Effect.catchTag('NotFoundError', () => Effect.fail(requestNotFound())));
+        yield* requireWrite(repo);
+        return { request: request.value, repo, projectId: toProjectId(repo.id) };
       });
 
       /** Why a decision changed nothing. */
@@ -276,7 +280,7 @@ export class AgentAuth extends Context.Service<
 
       return AgentAuth.of({
         createRequest: Effect.fn('AgentAuth.createRequest')(function* ({
-          projectId,
+          repoFullName,
           agent,
           mode,
           epoch,
@@ -291,15 +295,17 @@ export class AgentAuth extends Context.Service<
           const userCode = formatAgentAuthUserCode(
             crypto.getRandomValues(new Uint8Array(AGENT_AUTH_USER_CODE_BYTES)),
           );
+          // GitHub names are case-insensitive, so every casing of one shares its allowance.
+          const repoKey = repoFullName.toLowerCase();
           const isWaiting = sql`status = 'pending' AND expires_at > ${nowMs}`;
           const inserted = yield* sql`
             INSERT INTO agent_auth_requests
-              (id, project_id, agent, mode, epoch, ciphertext, byte_size, user_code,
+              (id, repo_key, repo_full_name, agent, mode, epoch, ciphertext, byte_size, user_code,
                 poll_token_hash, created_at, expires_at)
-            SELECT ${id}, ${projectId}, ${agent}, ${mode}, ${epoch}, ${ciphertext},
+            SELECT ${id}, ${repoKey}, ${repoFullName}, ${agent}, ${mode}, ${epoch}, ${ciphertext},
               ${byteLengthOf(ciphertext)}, ${userCode}, ${pollTokenHash}, ${nowMs}, ${expiresAt}
             WHERE (SELECT COUNT(*) FROM agent_auth_requests
-                   WHERE project_id = ${projectId} AND ${isWaiting}) < ${MAX_PENDING_PER_REPO}
+                   WHERE repo_key = ${repoKey} AND ${isWaiting}) < ${MAX_PENDING_PER_REPO}
               AND (SELECT COUNT(*) FROM agent_auth_requests
                    WHERE ${isWaiting}) < ${MAX_PENDING_GLOBAL}
             RETURNING id`.pipe(Effect.orDie);
@@ -334,9 +340,9 @@ export class AgentAuth extends Context.Service<
         }),
 
         getRequestForBrowser: Effect.fn('AgentAuth.getRequestForBrowser')(function* (browser) {
-          const { request, repo } = yield* findDecidable(browser);
+          const { request, repo, projectId } = yield* findDecidable(browser);
           const [appToken, existing] = yield* Effect.all(
-            [repositories.appToken(repo), getSummary(request.projectId)],
+            [repositories.appToken(repo), getSummary(projectId)],
             { concurrency: 'unbounded' },
           );
           return {
@@ -356,7 +362,7 @@ export class AgentAuth extends Context.Service<
 
         approveRequest: Effect.fn('AgentAuth.approveRequest')(function* (browser) {
           const { id } = browser;
-          const { repo } = yield* findDecidable(browser);
+          const { repo, projectId } = yield* findDecidable(browser);
           const appToken = yield* repositories.appToken(repo);
           if (Option.isNone(appToken)) {
             return yield* new ConflictError({
@@ -369,7 +375,7 @@ export class AgentAuth extends Context.Service<
             .batch([
               sql`INSERT INTO agent_auth
                     (project_id, agent, epoch, generation, ciphertext, byte_size, updated_at)
-                  SELECT project_id, agent, epoch, 1, ciphertext, byte_size, ${nowMs}
+                  SELECT ${projectId}, agent, epoch, 1, ciphertext, byte_size, ${nowMs}
                   FROM agent_auth_requests WHERE ${isUndecided(id, nowMs)}
                   ON CONFLICT (project_id) DO UPDATE SET
                     agent = excluded.agent, epoch = excluded.epoch, generation = 1,

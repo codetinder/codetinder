@@ -22,11 +22,11 @@ describe('codetinder CLI', () => {
     }),
   );
 
-  it.effect('lists its three commands in --help, and only its own global flags', () =>
+  it.effect('lists its commands in --help, and only its own global flags', () =>
     Effect.gen(function* () {
       const { output } = yield* runCli(['--help']);
       assert.include(output, 'https://codetinder.dev');
-      for (const command of ['auth', 'generate', 'learn']) {
+      for (const command of ['setup', 'auth', 'prepare', 'generate', 'learn']) {
         assert.match(output, new RegExp(`^\\s+${command}\\s`, 'm'));
       }
       assert.notInclude(output, '--completions');
@@ -37,6 +37,8 @@ describe('codetinder CLI', () => {
   it.effect('explains each command without a job, a repository or a credential', () =>
     Effect.gen(function* () {
       const flagsOf = {
+        setup: ['--repo', '--remote', '--uninstall', '--skip-auth', '--yes', '--dry-run'],
+        prepare: [],
         auth: ['--repo', '--agent', '--mode', '--session', '--yes', '--dry-run'],
         generate: ['--pr', '--head-sha', '--event', '--comment-id'],
         learn: ['--round', '--ask'],
@@ -57,7 +59,7 @@ describe('codetinder CLI', () => {
       const words = output.replaceAll(/\s+/g, ' ');
       assert.include(words, 'codetinder.dev stores only the ciphertext');
       assert.include(words, 'CODETINDER_AUTH_KEY');
-      assert.notInclude(words, 'CODETINDER_SECRETS_PAT');
+      assert.notInclude(words, 'variable CODETINDER_AGENT');
     }),
   );
 

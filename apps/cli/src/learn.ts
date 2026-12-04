@@ -1,7 +1,6 @@
 import type { AskId, RoundId } from '@codetinder/api';
 import type { CiLearnProposePayload, CiLearnStartSuccess } from '@codetinder/api/github';
 import {
-  type AgentName,
   applyLearnAnswer,
   applyWrittenRuleEdits,
   citationsOf,
@@ -51,7 +50,6 @@ import {
   readPullRequestChanges,
   readWrittenRules,
 } from './checkout';
-import { selectAgent } from './generate';
 import { makeProjectChecks, PAST_DEADLINE, STAGE_FAILURE } from './project-checks';
 import { messageOfCause, userError } from './user-error';
 import { WorkerClient } from './worker-client';
@@ -85,13 +83,11 @@ ${texts.join('\n\n')}`,
 };
 
 const learnPrinciples = Effect.fn('learn.learnPrinciples')(function* ({
-  agent,
   cwd,
   start: { round, swipes, evidence },
   doc: { current },
   writtenRules,
 }: {
-  readonly agent: AgentName;
   readonly cwd: string;
   readonly start: CiLearnStartSuccess;
   readonly doc: PrinciplesDoc;
@@ -107,7 +103,6 @@ const learnPrinciples = Effect.fn('learn.learnPrinciples')(function* ({
     evidence,
   });
   const verdict = yield* askWithCorrection({
-    agent,
     cwd,
     task: withWrittenRules(task, writtenRules),
     check: text =>
@@ -165,13 +160,11 @@ const summaryOf = (reply: string): string =>
  */
 const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
   root,
-  agent,
   config,
   start: { prNumber, baseBranch, headSha, changedFiles },
   principles,
 }: {
   readonly root: string;
-  readonly agent: AgentName;
   readonly config: ProjectConfig;
   readonly start: CiLearnStartSuccess;
   readonly principles: readonly Principle[];
@@ -194,7 +187,6 @@ const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
       ...(previousFailure === undefined ? {} : { previousFailure }),
     });
     const reply = yield* driver.runPrompt({
-      agent,
       cwd: workspace.dir,
       prompt: promptFor(renderTask(task)),
       mode: 'edit',
@@ -321,19 +313,19 @@ const learnAndPropose = Effect.fn('learn.learnAndPropose')(function* ({
     Effect.mapError(userError),
   );
   const writtenRules = yield* readWrittenRules(root);
-  const agent = yield* selectAgent(config);
+  const { activeAgent } = yield* AgentDriver;
+  const agent = yield* activeAgent();
 
   yield* Console.log(`Asking ${agent} what ${start.swipes.length} developer(s) swiped for`);
   const learned = yield* Effect.scoped(
     Effect.gen(function* () {
       const { dir: cwd } = yield* makeAgentWorkspace(root);
-      return yield* learnPrinciples({ agent, cwd, start, doc, writtenRules });
+      return yield* learnPrinciples({ cwd, start, doc, writtenRules });
     }),
   );
   const principles = describeUpdate(doc, learned.principles);
   const { outcome: rewrite, patches } = yield* rewriteOrDrop({
     root,
-    agent,
     config,
     start,
     principles: learned.principles,
