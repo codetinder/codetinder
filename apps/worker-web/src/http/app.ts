@@ -8,6 +8,7 @@ import * as HttpApiBuilder from 'effect/http-api/HttpApiBuilder';
 import * as Layer from 'effect/Layer';
 import { AuthHandlers } from './api/auth';
 import { CiHandlers } from './api/ci';
+import { CliAuthHandlers } from './api/cli-auth';
 import { ReposHandlers } from './api/repos';
 import { RoundsHandlers } from './api/rounds';
 import { WaitlistHandlers } from './api/waitlist';
@@ -21,7 +22,7 @@ import { WaitlistGuardsLive } from './waitlist-guards';
 
 const ApiRoutes = HttpApiBuilder.layer(GitHubApi).pipe(
   Layer.provide(
-    Layer.mergeAll(AuthHandlers, ReposHandlers, RoundsHandlers, CiHandlers).pipe(
+    Layer.mergeAll(AuthHandlers, ReposHandlers, RoundsHandlers, CliAuthHandlers, CiHandlers).pipe(
       Layer.provideMerge(GuardsLive),
     ),
   ),

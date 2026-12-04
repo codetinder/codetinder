@@ -1,5 +1,10 @@
 import type { RepoSummary } from '@codetinder/api/github';
-import { CODETINDER_WORKFLOW_PATH, PRINCIPLES_PATH, PROJECT_CONFIG_PATH } from '@codetinder/core';
+import {
+  AUTH_KEY_SECRET_NAME,
+  CODETINDER_WORKFLOW_PATH,
+  PRINCIPLES_PATH,
+  PROJECT_CONFIG_PATH,
+} from '@codetinder/core';
 import { cn } from '@codetinder/ui';
 import { useAtom } from '@effect/atom-react';
 import { HeartBreakIcon } from '@phosphor-icons/react';
@@ -78,8 +83,9 @@ export const RemoveProjectDialog = ({
           )}
         </ul>
         <p className={dialogChangeTextClass}>
-          Your past rounds on codetinder.dev stay there. You can also remove any agent secrets in
-          GitHub Settings or uninstall the GitHub App.
+          Your past rounds and encrypted agent credential stay on codetinder.dev. Delete{' '}
+          <code className={codeClass}>{AUTH_KEY_SECRET_NAME}</code> from GitHub Secrets and the
+          credential can't be read again. You can also uninstall the GitHub App.
         </p>
       </div>
       {failure !== null && (

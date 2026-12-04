@@ -7,8 +7,10 @@ import * as FetchHttpClient from 'effect/http/FetchHttpClient';
 import * as Layer from 'effect/Layer';
 import * as Str from 'effect/String';
 import { ApiLimit } from './platform/api-limit';
+import { AuthRequestLimit } from './platform/auth-request-limit';
 import { SignupLimit } from './platform/signup-limit';
 import { SiteAssets } from './platform/site-assets';
+import { AgentAuth } from './services/agent-auth';
 import { BrowserRounds } from './services/browser-rounds';
 import { CiLearn } from './services/ci-learn';
 import { CiRounds } from './services/ci-rounds';
@@ -30,6 +32,7 @@ export const makeWorkerLayer = (env: Env) =>
     CiLearn.layer,
     Waitlist.layer,
   ).pipe(
+    Layer.provideMerge(AgentAuth.layer),
     Layer.provideMerge(Layer.mergeAll(Repositories.layer, RoundStore.layer, Sessions.layer)),
     Layer.provideMerge(GitHubLive),
     Layer.provideMerge(
@@ -38,6 +41,7 @@ export const makeWorkerLayer = (env: Env) =>
         FetchHttpClient.layer,
         ApiLimit.layer(env.API_LIMIT),
         SignupLimit.layer(env.SIGNUP_LIMIT),
+        AuthRequestLimit.layer(env.AUTH_REQUEST_LIMIT),
         SiteAssets.layer(env.ASSETS),
       ),
     ),

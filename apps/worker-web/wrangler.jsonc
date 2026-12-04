@@ -14,7 +14,7 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/api/*", "/auth/*", "/projects", "/projects/*", "/rounds/*"]
+    "run_worker_first": ["/api/*", "/auth/*", "/cli/*", "/projects", "/projects/*", "/rounds/*"]
   },
   "vars": {
     "GITHUB_APP_SLUG": "codetinder",
@@ -36,9 +36,9 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Per client IP: requests to /api and /auth (src/http/request-policy.ts), and the stricter one on
-  // waitlist signups (src/http/waitlist-guards.ts), each counted in each Cloudflare location on its
-  // own. A namespace id is unique across the account: two bindings sharing one share their counters.
+  // Per client IP: requests to /api and /auth (src/http/request-policy.ts), and the stricter ones on
+  // waitlist signups (src/http/waitlist-guards.ts) and agent credential uploads
+  // (src/http/api/cli-auth.ts), each counted in each Cloudflare location on its own. A namespace id is unique across the account: two bindings sharing one share their counters.
   "ratelimits": [
     {
       "name": "API_LIMIT",
@@ -49,9 +49,15 @@
       "name": "SIGNUP_LIMIT",
       "namespace_id": "2006",
       "simple": { "limit": 5, "period": 60 }
+    },
+    {
+      "name": "AUTH_REQUEST_LIMIT",
+      "namespace_id": "2007",
+      "simple": { "limit": 10, "period": 60 }
     }
   ],
-  // Daily prune of expired GitHub sign-in sessions so expired tokens never linger past 30 days.
+  // Daily prune of expired GitHub sign-in sessions, so expired tokens never linger past 30 days, and of
+  // agent credential uploads nobody approved in time.
   "triggers": {
     "crons": ["0 3 * * *"]
   },

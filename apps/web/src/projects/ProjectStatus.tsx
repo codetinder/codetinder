@@ -22,7 +22,7 @@ const STATUSES: Record<
   },
   SetupOpen: {
     tone: '[&>svg]:text-petal',
-    text: () => 'Waiting on its setup PR. Merge it and add an agent secret to start.',
+    text: () => 'Waiting on its setup PR. Merge it and connect a coding agent to start.',
     waitingOn: { label: 'Review setup PR', url: ({ setupPrUrl }) => setupPrUrl },
   },
   Removing: {

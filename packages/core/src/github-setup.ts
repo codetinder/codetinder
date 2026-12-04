@@ -5,7 +5,7 @@ import { PROJECT_CONFIG_PATH, type ProjectConfig, ProjectConfigSchema } from './
 import type { RepoFile, SetupFile, SetupPlan, Toolchain } from './setup';
 
 export const CODETINDER_WORKFLOW_PATH = '.github/workflows/codetinder.yml';
-export const CODETINDER_CLI_VERSION = '0.1.2';
+export const CODETINDER_CLI_VERSION = '0.2.0';
 export const SETUP_PR_BRANCH = 'codetinder/setup';
 export const SETUP_PR_TITLE = 'Add CodeTinder 💘';
 export const REMOVAL_PR_BRANCH = 'codetinder/remove';
@@ -108,15 +108,7 @@ jobs:
           ASK_ID: \${{ inputs.ask_id }}
           CODETINDER_URL: https://codetinder.dev
           CODETINDER_AGENT: \${{ vars.CODETINDER_AGENT }}
-          CODETINDER_ROTATED_AUTH_OUT: \${{ runner.temp }}/codetinder-rotated-auth.json
-          CODETINDER_CLAUDE_CODE_OAUTH_TOKEN: \${{ secrets.CODETINDER_CLAUDE_CODE_OAUTH_TOKEN }}
-          CODETINDER_ANTHROPIC_API_KEY: \${{ secrets.CODETINDER_ANTHROPIC_API_KEY }}
-          CODETINDER_OPENAI_API_KEY: \${{ secrets.CODETINDER_OPENAI_API_KEY }}
-          CODETINDER_XAI_API_KEY: \${{ secrets.CODETINDER_XAI_API_KEY }}
-          CODETINDER_GEMINI_API_KEY: \${{ secrets.CODETINDER_GEMINI_API_KEY }}
-          CODETINDER_CODEX_AUTH_JSON: \${{ secrets.CODETINDER_CODEX_AUTH_JSON }}
-          CODETINDER_GROK_AUTH_JSON: \${{ secrets.CODETINDER_GROK_AUTH_JSON }}
-          CODETINDER_AGY_AUTH_JSON: \${{ secrets.CODETINDER_AGY_AUTH_JSON }}
+          CODETINDER_AUTH_KEY: \${{ secrets.CODETINDER_AUTH_KEY }}
         run: |
           CLI="\${{ runner.temp }}/codetinder-cli/node_modules/.bin/codetinder"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$MODE" = "learn" ]; then
@@ -124,27 +116,6 @@ jobs:
           else
             "$CLI" generate
           fi
-
-      # Persist rotated OAuth credentials only in this isolated final step so the PAT never enters
-      # the agent or test environment.
-      - name: Persist rotated agent auth
-        if: always() && (vars.CODETINDER_AGENT == 'codex' || vars.CODETINDER_AGENT == 'grok' || vars.CODETINDER_AGENT == 'agy')
-        env:
-          GH_TOKEN: \${{ secrets.CODETINDER_SECRETS_PAT }}
-          CODETINDER_AGENT: \${{ vars.CODETINDER_AGENT }}
-          ROTATED_AUTH_FILE: \${{ runner.temp }}/codetinder-rotated-auth.json
-        run: |
-          if [ ! -s "$ROTATED_AUTH_FILE" ] || [ -z "$GH_TOKEN" ]; then
-            exit 0
-          fi
-          case "$CODETINDER_AGENT" in
-            codex) SECRET_NAME="CODETINDER_CODEX_AUTH_JSON" ;;
-            grok) SECRET_NAME="CODETINDER_GROK_AUTH_JSON" ;;
-            agy) SECRET_NAME="CODETINDER_AGY_AUTH_JSON" ;;
-            *) exit 0 ;;
-          esac
-          gh secret set "$SECRET_NAME" --repo "\${{ github.repository }}" < "$ROTATED_AUTH_FILE"
-          rm -f "$ROTATED_AUTH_FILE"
 `;
 
 const renderGitHubProjectConfig = (toolchain: Toolchain): string => {
@@ -294,7 +265,7 @@ ${[
 ${notices.map(notice => `\nℹ️ ${notice}\n`).join('')}
 ### Next step (one time)
 
-Add your agent secret to this repository's GitHub Secrets (tokens never touch \`codetinder.dev\`):
+Connect your coding agent (your credential is encrypted locally with AES-256-GCM; your terminal saves the decryption key \`CODETINDER_AUTH_KEY\` to GitHub Secrets, so \`codetinder.dev\` stores only ciphertext):
 
 \`\`\`sh
 npx codetinder auth

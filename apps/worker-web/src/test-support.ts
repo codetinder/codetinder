@@ -112,12 +112,14 @@ export const testWorld = ({
   const github = fakeGitHub({ jwks });
   const limit = fakeRateLimit(requestLimit);
   const signupLimit = fakeRateLimit(SIGNUP_ALLOWANCE);
+  const authRequestLimit = fakeRateLimit(AUTH_REQUEST_ALLOWANCE);
   const logging = captureLogs();
   const env = {
     DB: d1.d1,
     ASSETS: fakeAssets,
     API_LIMIT: limit,
     SIGNUP_LIMIT: signupLimit,
+    AUTH_REQUEST_LIMIT: authRequestLimit,
     GITHUB_APP_SLUG: 'codetinder',
     CODETINDER_URL: ORIGIN,
     DAILY_ROUND_LIMIT: '5000',
@@ -212,6 +214,7 @@ export const testWorld = ({
     github,
     limit,
     signupLimit,
+    authRequestLimit,
     logs: logging.logs,
     api: (request: Request) => handler(request),
     entries: () =>
@@ -271,6 +274,9 @@ export const VALID = { email: 'ada@example.com', consent: 'v1' } as const;
 
 /** How many signups per client the fake allows, as `SIGNUP_LIMIT` does in a minute. */
 export const SIGNUP_ALLOWANCE = 5;
+
+/** How many credential uploads per client the fake allows, as `AUTH_REQUEST_LIMIT` does in a minute. */
+export const AUTH_REQUEST_ALLOWANCE = 10;
 
 export const RUN_A = 'aaaaaaaa-0000-4000-8000-000000000000';
 export const RUN_B = 'bbbbbbbb-0000-4000-8000-000000000000';

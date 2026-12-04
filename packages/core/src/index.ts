@@ -1,3 +1,4 @@
+export * from './agent-auth';
 export * from './agent-config';
 export * from './agent-instructions';
 export * from './correction';

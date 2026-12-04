@@ -1,3 +1,4 @@
+import { AUTH_KEY_SECRET_NAME } from './agent-auth';
 import type { AgentName } from './project-config';
 
 export type AgentProviderSpec = {
@@ -6,11 +7,11 @@ export type AgentProviderSpec = {
   readonly shortName: string;
   readonly label: string;
   readonly isRotating: boolean;
-  /** The GitHub Actions secret that holds a subscription. */
+  /** Optional local env var name `codetinder auth` reads a static subscription token from. */
   readonly secretName: string;
   /** The variable the agent reads that secret from; none for a login restored as a file. */
   readonly secretEnvName: string | undefined;
-  /** The GitHub Actions secret that holds an API key. */
+  /** Optional local env var name `codetinder auth` reads an API key from. */
   readonly apiKeySecretName: string;
   /** The variable the agent reads the API key from. */
   readonly apiKeyEnvName: string;
@@ -32,8 +33,7 @@ export const AGENT_PROVIDERS = {
     apiKeyEnvName: 'ANTHROPIC_API_KEY',
     acpxAgent: 'claude',
     localAuthRelativePath: undefined,
-    loginHint:
-      'Run `claude setup-token` to mint a static token for CODETINDER_CLAUDE_CODE_OAUTH_TOKEN.',
+    loginHint: 'Run `claude setup-token` to mint a static token for Claude.',
   },
   codex: {
     id: 'codex',
@@ -77,17 +77,10 @@ export const AGENT_PROVIDERS = {
   },
 } as const satisfies Readonly<Record<AgentName, AgentProviderSpec>>;
 
-export const ROTATING_SECRETS_PAT_NAME = 'CODETINDER_SECRETS_PAT';
 export const AGENT_VARIABLE_NAME = 'CODETINDER_AGENT';
 
-/** Every secret CodeTinder stores in a repository: the only ones it ever lists or deletes. */
-export const MANAGED_SECRET_NAMES: readonly string[] = [
-  ...Object.values(AGENT_PROVIDERS).flatMap(({ secretName, apiKeySecretName }) => [
-    secretName,
-    apiKeySecretName,
-  ]),
-  ROTATING_SECRETS_PAT_NAME,
-];
+/** Every secret CodeTinder owns in a repository. */
+export const MANAGED_SECRET_NAMES: readonly string[] = [AUTH_KEY_SECRET_NAME];
 
 export type GitHubCommentCommand = { readonly _tag: 'Round' };
 

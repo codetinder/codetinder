@@ -1,4 +1,4 @@
-import type { RepoPrinciplesView, RepoSetupState } from '@codetinder/api/github';
+import type { RepoDetailSuccess, RepoPrinciplesView, RepoSetupState } from '@codetinder/api/github';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.hoisted(() => {
@@ -26,9 +26,19 @@ const empty: RepoPrinciplesView = { _tag: 'Empty', docUrl };
 
 const render = ({
   principles,
+  agentAuth,
   ...repo
-}: { readonly principles: RepoPrinciplesView } & Parameters<typeof makeRepo>[0]) =>
-  renderMarkup(<ProjectScreen detail={{ repo: makeRepo(repo), principles, recentRounds: [] }} />);
+}: Pick<RepoDetailSuccess, 'principles' | 'agentAuth'> & Parameters<typeof makeRepo>[0]) =>
+  renderMarkup(
+    <ProjectScreen
+      detail={{
+        repo: makeRepo(repo),
+        principles,
+        recentRounds: [],
+        ...(agentAuth !== undefined && { agentAuth }),
+      }}
+    />,
+  );
 
 describe('ProjectScreen', () => {
   it('puts setting up first until a round has been learned', async () => {
@@ -37,7 +47,17 @@ describe('ProjectScreen', () => {
     expect(markup.indexOf('Run rounds')).toBeLessThan(markup.indexOf('Your taste so far'));
     expect(markup).toContain('npx codetinder auth');
     expect(markup).toContain('href="https://github.com/octo/shop/settings/secrets/actions"');
+    expect(markup).toContain('Connect a coding agent');
+    expect(markup).not.toContain('Connected:');
     expect(markup).toContain('Nothing learned yet');
+  });
+
+  it('says which agent is connected, and since when', async () => {
+    const markup = await render({
+      principles: empty,
+      agentAuth: { agent: 'claude', updatedAt: '2026-12-04T12:00:00.000Z' },
+    });
+    expect(markup).toMatch(/Connected: Claude \(encrypted\) · updated [^<]*2026/u);
   });
 
   it('puts what it learned first after that, the setup folded into one row under it', async () => {

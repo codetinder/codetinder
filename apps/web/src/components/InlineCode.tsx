@@ -5,7 +5,7 @@ export const InlineCode = ({ markdown }: { readonly markdown: string }) =>
     index % 2 === 1 ? (
       <code
         key={index}
-        className="rounded-[6px] bg-card-sunk px-[0.3em] font-mono text-[0.88em] text-ink"
+        className="box-decoration-clone rounded-[6px] bg-card-sunk px-[0.3em] font-mono text-[0.88em] text-ink"
       >
         {piece}
       </code>

@@ -1,4 +1,13 @@
 import {
+  AgentAuthCiphertextSchema,
+  AgentAuthEpochSchema,
+  AgentAuthGenerationSchema,
+  AgentAuthModeSchema,
+  AgentAuthPollTokenSchema,
+  AgentAuthRequestIdSchema,
+  AgentAuthRequestStatusSchema,
+  AgentAuthUserCodeSchema,
+  AgentNameSchema,
   EnvironmentFailureSchema,
   PrincipleEvidenceSchema,
   PrinciplesSchema,
@@ -61,6 +70,10 @@ export const ConflictReasonSchema = Schema.Literals([
   'PullRequestClosed',
   'WorkflowMissing',
   'ActionsUnavailable',
+  'EpochMismatch',
+  'GenerationMismatch',
+  'RequestExpired',
+  'RequestSettled',
 ]);
 export type ConflictReason = typeof ConflictReasonSchema.Type;
 
@@ -226,10 +239,17 @@ export const RecentRoundSummarySchema = Schema.Struct({
 });
 export type RecentRoundSummary = typeof RecentRoundSummarySchema.Type;
 
+export const RepoAgentAuthSummarySchema = Schema.Struct({
+  agent: AgentNameSchema,
+  updatedAt: Schema.String,
+});
+export type RepoAgentAuthSummary = typeof RepoAgentAuthSummarySchema.Type;
+
 export const RepoDetailSuccessSchema = Schema.Struct({
   repo: RepoSummarySchema,
   principles: RepoPrinciplesViewSchema,
   recentRounds: Schema.Array(RecentRoundSummarySchema),
+  agentAuth: Schema.optionalKey(RepoAgentAuthSummarySchema),
 });
 export type RepoDetailSuccess = typeof RepoDetailSuccessSchema.Type;
 
@@ -631,6 +651,122 @@ export const CiLearnReportPayloadSchema = Schema.Struct({
   message: Schema.optionalKey(Schema.String),
 });
 
+export const CiAgentAuthSuccessSchema = Schema.Struct({
+  projectId: GitHubProjectIdSchema,
+  agent: AgentNameSchema,
+  epoch: AgentAuthEpochSchema,
+  generation: AgentAuthGenerationSchema,
+  ciphertext: AgentAuthCiphertextSchema,
+  updatedAt: Schema.String,
+});
+export type CiAgentAuthSuccess = typeof CiAgentAuthSuccessSchema.Type;
+
+export const CiRotateAgentAuthPayloadSchema = Schema.Struct({
+  agent: AgentNameSchema,
+  epoch: AgentAuthEpochSchema,
+  expectedGeneration: AgentAuthGenerationSchema,
+  ciphertext: AgentAuthCiphertextSchema,
+});
+export type CiRotateAgentAuthPayload = typeof CiRotateAgentAuthPayloadSchema.Type;
+
+export const CiRotateAgentAuthSuccessSchema = Schema.Struct({
+  generation: AgentAuthGenerationSchema,
+});
+export type CiRotateAgentAuthSuccess = typeof CiRotateAgentAuthSuccessSchema.Type;
+
+export const CliAuthCreateRequestPayloadSchema = Schema.Struct({
+  projectId: GitHubProjectIdSchema,
+  agent: AgentNameSchema,
+  mode: AgentAuthModeSchema,
+  epoch: AgentAuthEpochSchema,
+  ciphertext: AgentAuthCiphertextSchema,
+});
+export type CliAuthCreateRequestPayload = typeof CliAuthCreateRequestPayloadSchema.Type;
+
+export const CliAuthCreateRequestSuccessSchema = Schema.Struct({
+  id: AgentAuthRequestIdSchema,
+  approveUrl: Schema.String,
+  userCode: AgentAuthUserCodeSchema,
+  pollToken: AgentAuthPollTokenSchema,
+  expiresAt: Schema.String,
+});
+export type CliAuthCreateRequestSuccess = typeof CliAuthCreateRequestSuccessSchema.Type;
+
+export const CliAuthRequestStatusSuccessSchema = Schema.Struct({
+  status: AgentAuthRequestStatusSchema,
+});
+export type CliAuthRequestStatusSuccess = typeof CliAuthRequestStatusSuccessSchema.Type;
+
+export const CliAuthRequestDetailSchema = Schema.Struct({
+  id: AgentAuthRequestIdSchema,
+  repoFullName: Schema.String,
+  repoHtmlUrl: Schema.String,
+  agent: AgentNameSchema,
+  mode: AgentAuthModeSchema,
+  userCode: AgentAuthUserCodeSchema,
+  status: AgentAuthRequestStatusSchema,
+  expiresAt: Schema.String,
+  existingAgent: Schema.optionalKey(AgentNameSchema),
+  isAppInstalled: Schema.Boolean,
+  appInstallUrl: Schema.String,
+});
+export type CliAuthRequestDetail = typeof CliAuthRequestDetailSchema.Type;
+
+export const CliAuthRequestDecisionSuccessSchema = Schema.Struct({
+  status: Schema.Literals(['approved', 'rejected']),
+});
+export type CliAuthRequestDecisionSuccess = typeof CliAuthRequestDecisionSuccessSchema.Type;
+
+const cliAuthRequestParams = { id: AgentAuthRequestIdSchema };
+
+export class GitHubCliAuthGroup extends HttpApiGroup.make('cliAuth')
+  .add(
+    HttpApiEndpoint.post('createRequest', '/requests', {
+      payload: CliAuthCreateRequestPayloadSchema,
+      success: CliAuthCreateRequestSuccessSchema,
+      error: [coded(BadRequestError), coded(PayloadTooLargeError), coded(RateLimitedError)],
+    }),
+    HttpApiEndpoint.get('getRequestStatus', '/requests/:id/status', {
+      params: cliAuthRequestParams,
+      headers: { authorization: Schema.optionalKey(Schema.String) },
+      success: CliAuthRequestStatusSuccessSchema,
+      error: [coded(NotFoundError)],
+    }),
+    HttpApiEndpoint.get('getRequest', '/requests/:id', {
+      params: cliAuthRequestParams,
+      success: CliAuthRequestDetailSchema,
+      error: [
+        coded(UnauthorizedError),
+        coded(ForbiddenError),
+        coded(NotFoundError),
+        coded(UpstreamError),
+      ],
+    }).middleware(GitHubSessionAuth),
+    HttpApiEndpoint.post('approveRequest', '/requests/:id/approve', {
+      params: cliAuthRequestParams,
+      success: CliAuthRequestDecisionSuccessSchema,
+      error: [
+        coded(UnauthorizedError),
+        coded(ForbiddenError),
+        coded(NotFoundError),
+        coded(ConflictError),
+        coded(UpstreamError),
+      ],
+    }).middleware(GitHubSessionAuth),
+    HttpApiEndpoint.post('rejectRequest', '/requests/:id/reject', {
+      params: cliAuthRequestParams,
+      success: CliAuthRequestDecisionSuccessSchema,
+      error: [
+        coded(UnauthorizedError),
+        coded(ForbiddenError),
+        coded(NotFoundError),
+        coded(ConflictError),
+        coded(UpstreamError),
+      ],
+    }).middleware(GitHubSessionAuth),
+  )
+  .prefix('/cli/agent-auth') {}
+
 export class GitHubCiGroup extends HttpApiGroup.make('ci')
   .add(
     HttpApiEndpoint.post('claim', '/claims', {
@@ -698,6 +834,22 @@ export class GitHubCiGroup extends HttpApiGroup.make('ci')
       success: HttpApiSchema.NoContent,
       error: [coded(UnauthorizedError), coded(ForbiddenError), coded(NotFoundError)],
     }),
+    HttpApiEndpoint.get('getAgentAuth', '/agent-auth', {
+      success: CiAgentAuthSuccessSchema,
+      error: [coded(UnauthorizedError), coded(ForbiddenError), coded(NotFoundError)],
+    }),
+    HttpApiEndpoint.put('rotateAgentAuth', '/agent-auth', {
+      payload: CiRotateAgentAuthPayloadSchema,
+      success: CiRotateAgentAuthSuccessSchema,
+      error: [
+        coded(UnauthorizedError),
+        coded(ForbiddenError),
+        coded(NotFoundError),
+        coded(BadRequestError),
+        coded(ConflictError),
+        coded(PayloadTooLargeError),
+      ],
+    }),
   )
   .middleware(GitHubOidcAuth)
   .prefix('/ci') {}
@@ -706,6 +858,7 @@ export class GitHubApi extends HttpApi.make('codetinder-github')
   .add(GitHubAuthGroup)
   .add(GitHubReposGroup)
   .add(GitHubBrowserRoundsGroup)
+  .add(GitHubCliAuthGroup)
   .add(GitHubCiGroup)
   .middleware(GitHubRequestValidation)
   .prefix('/api') {}

@@ -14,7 +14,8 @@ import * as Effect from 'effect/Effect';
 import * as HttpClient from 'effect/http/HttpClient';
 import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
-import { AcpxAgentDriver } from './agent';
+import { AcpxAgentDriver, AgentAuthStore } from './agent';
+import { CliAuthBrowserOpener, CliAuthClient } from './approval';
 import { AUTH_MODES, auth, SESSION_SOURCES } from './auth';
 import { findRoot } from './checkout';
 import { generate } from './generate';
@@ -26,6 +27,12 @@ import { WorkerClient } from './worker-client';
 /** Any failure as the command's one error line. */
 const reportFailure = Effect.mapError((error: unknown) =>
   error instanceof CliError.UserError ? error : userError(messageOf(error)),
+);
+
+/** A job's agent and its connection to codetinder.dev, where the agent's credential is kept. */
+const JobLayer = AcpxAgentDriver.pipe(
+  Layer.provide(AgentAuthStore.layerFromWorkerClient),
+  Layer.provideMerge(WorkerClient.layer),
 );
 
 export const authCommand = Command.make(
@@ -53,19 +60,25 @@ export const authCommand = Command.make(
     yes: Flag.Boolean('yes').pipe(
       Flag.withAlias('y'),
       Flag.withDefault(false),
-      Flag.withDescription('Set the secrets and the variable without asking first'),
+      Flag.withDescription(
+        'Set the secret and the variable without asking first; you still approve in your browser',
+      ),
     ),
     dryRun: Flag.Boolean('dry-run').pipe(
       Flag.withDefault(false),
-      Flag.withDescription('Show what would be set, and how to set it by hand, then stop'),
+      Flag.withDescription('Show what would be uploaded and set, then stop'),
     ),
   },
-  flags => auth(flags).pipe(reportFailure),
+  flags =>
+    auth(flags).pipe(
+      Effect.provide(Layer.merge(CliAuthClient.layer, CliAuthBrowserOpener.layer)),
+      reportFailure,
+    ),
 ).pipe(
   Command.withDescription(
-    "Give a GitHub repository your coding agent's credential, as GitHub Actions secrets. It shows everything it will set and asks before it sets any of it; a secret goes straight to GitHub and never to codetinder.dev. A value is read from the environment variable of the secret's name, from stdin, or from a hidden prompt.",
+    "Connect your coding agent to a GitHub repository. Your credential is encrypted on this computer, and codetinder.dev stores only the ciphertext, once you approve it in your browser; the key that opens it goes straight to GitHub, as the one GitHub Actions secret CODETINDER_AUTH_KEY. It shows everything it will set and asks before it sets any of it. The credential comes from your agent's own login, from stdin, from a hidden prompt, or from an environment variable such as CODETINDER_ANTHROPIC_API_KEY.",
   ),
-  Command.withShortDescription("Store your agent's credential in GitHub Actions secrets"),
+  Command.withShortDescription('Connect your coding agent to a GitHub repository'),
 );
 
 export const generateCommand = Command.make(
@@ -96,9 +109,7 @@ export const generateCommand = Command.make(
         return yield* Console.log("No round: the comment isn't an `@codetinder round` command");
       }
       const root = yield* findRoot();
-      yield* generate({ root, request: request.value }).pipe(
-        Effect.provide(Layer.merge(WorkerClient.layer, AcpxAgentDriver)),
-      );
+      yield* generate({ root, request: request.value }).pipe(Effect.provide(JobLayer));
     }).pipe(reportFailure),
 ).pipe(
   Command.withDescription(
@@ -122,9 +133,7 @@ export const learnCommand = Command.make(
   ({ round: roundId, ask: askId }) =>
     Effect.gen(function* () {
       const root = yield* findRoot();
-      yield* learn({ root, roundId, askId }).pipe(
-        Effect.provide(Layer.merge(WorkerClient.layer, AcpxAgentDriver)),
-      );
+      yield* learn({ root, roundId, askId }).pipe(Effect.provide(JobLayer));
     }).pipe(reportFailure),
 ).pipe(
   Command.withDescription(

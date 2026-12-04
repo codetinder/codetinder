@@ -3,25 +3,30 @@ import { describe, expect, it } from 'vitest';
 import { APP_SHELL, ORIGIN, testWorld } from '../test-support';
 
 describe("the app's pages", () => {
-  it.each(['/projects', '/projects/acme/web', '/projects?q=1', '/rounds/AbCdEf123456'])(
-    'answers %s with the shell and its headers',
-    async path => {
-      const world = testWorld();
-      const response = await world.send('GET', path);
-      expect(response.status).toBe(200);
-      expect(await response.text()).toBe(APP_SHELL);
-      expect(Object.fromEntries(response.headers)).toMatchObject({
-        'content-type': 'text/html; charset=utf-8',
-        'cache-control': 'no-cache',
-        'content-security-policy': "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-        'x-content-type-options': 'nosniff',
-        'referrer-policy': 'strict-origin-when-cross-origin',
-      });
-      // A page is as cheap as a file: no allowance spent, nothing asked of GitHub.
-      expect(world.limit.keys).toEqual([]);
-      expect(world.github.requests).toEqual([]);
-    },
-  );
+  it.each([
+    '/projects',
+    '/projects/acme/web',
+    '/projects?q=1',
+    '/rounds/AbCdEf123456',
+    '/cli/auth/AbCdEf1234567890AbCdEf',
+  ])('answers %s with the shell and its headers', async path => {
+    const world = testWorld();
+    const response = await world.send('GET', path);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(APP_SHELL);
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-cache',
+      'content-security-policy': "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': path.startsWith('/cli/')
+        ? 'no-referrer'
+        : 'strict-origin-when-cross-origin',
+    });
+    // A page is as cheap as a file: no allowance spent, nothing asked of GitHub.
+    expect(world.limit.keys).toEqual([]);
+    expect(world.github.requests).toEqual([]);
+  });
 });
 
 describe('GET /rounds/:id/qr.png', () => {
@@ -69,16 +74,30 @@ describe('every request to /api and /auth', () => {
   it.each([
     ['/api/ci/rounds', 1024 * 1024],
     ['/api/ci/learn/propose', 4 * 1024 * 1024],
-  ])('refuses a body to %s over %d bytes, before looking at who sent it', async (path, bytes) => {
+    ['/api/ci/agent-auth', 128 * 1024, 'PUT'],
+  ])(
+    'refuses a body to %s over %d bytes, before looking at who sent it',
+    async (path, bytes, method = 'POST') => {
+      const world = testWorld();
+      const sendSized = (contentLength: string) =>
+        world.sendJson(method, path, { body: {}, headers: { 'content-length': contentLength } });
+      expect(await sendSized(String(bytes + 1))).toMatchObject({
+        status: 413,
+        body: { code: 'PayloadTooLargeError' },
+      });
+      expect((await sendSized('1e9')).status).toBe(413);
+      expect((await sendSized(String(bytes))).status).toBe(401);
+    },
+  );
+
+  it('refuses an agent credential upload over 128 KiB, which needs no sign-in', async () => {
     const world = testWorld();
-    const sendSized = (contentLength: string) =>
-      world.sendJson('POST', path, { body: {}, headers: { 'content-length': contentLength } });
-    expect(await sendSized(String(bytes + 1))).toMatchObject({
-      status: 413,
-      body: { code: 'PayloadTooLargeError' },
+    const response = await world.sendJson('POST', '/api/cli/agent-auth/requests', {
+      body: {},
+      headers: { 'content-length': String(128 * 1024 + 1) },
     });
-    expect((await sendSized('1e9')).status).toBe(413);
-    expect((await sendSized(String(bytes))).status).toBe(401);
+    expect(response).toMatchObject({ status: 413, body: { code: 'PayloadTooLargeError' } });
+    expect(world.authRequestLimit.keys).toEqual([]);
   });
 
   it('refuses a body that says nothing of its length', async () => {

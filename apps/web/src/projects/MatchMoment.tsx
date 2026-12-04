@@ -69,15 +69,14 @@ export const MatchMoment = ({
               Check the guessed install and test commands, then merge “Add CodeTinder 💘”.
             </p>
           </Step>
-          <Step title="Add an agent secret">
+          <Step title="Connect a coding agent">
             <p className={stepTextClass}>
-              Run this locally to push your coding agent token straight to GitHub Secrets (it never
-              touches codetinder.dev):
+              Run this locally to encrypt your agent's credential. Your terminal saves the
+              decryption key to GitHub Secrets — codetinder.dev stores only ciphertext:
             </p>
             <CommandStrip command="npx codetinder auth" />
             <p className="text-[0.9rem] leading-normal text-pretty text-ink-faint">
-              Works with Claude, Codex, Grok, or Antigravity (subscriptions or API keys) — or add
-              secrets in Repo Settings.
+              Works with Claude, Codex, Grok, or Antigravity (subscriptions or API keys).
             </p>
           </Step>
         </ol>

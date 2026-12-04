@@ -1,4 +1,19 @@
-import { AGENT_PROVIDERS, type AgentName, oneLine } from '@codetinder/core';
+import type {
+  CiAgentAuthSuccess,
+  CiRotateAgentAuthPayload,
+  CiRotateAgentAuthSuccess,
+} from '@codetinder/api/github';
+import {
+  AGENT_PROVIDERS,
+  type AgentAuthMode,
+  type AgentAuthPayload,
+  type AgentName,
+  AUTH_KEY_SECRET_NAME,
+  formatAgentAuthKey,
+  oneLine,
+  parseAgentAuthKey,
+} from '@codetinder/core';
+import * as Cause from 'effect/Cause';
 import * as Config from 'effect/Config';
 import * as Console from 'effect/Console';
 import * as Context from 'effect/Context';
@@ -8,11 +23,15 @@ import * as FileSystem from 'effect/FileSystem';
 import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Path from 'effect/Path';
+import * as Predicate from 'effect/Predicate';
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
 import * as Redacted from 'effect/Redacted';
 import * as Ref from 'effect/Ref';
 import * as Schema from 'effect/Schema';
+import { decryptAgentAuth, encryptAgentAuth } from './agent-auth-crypto';
 import { type ChildEnv, inheritEnv, runCaptured } from './shell';
+import { messageOf } from './user-error';
+import { WorkerClient } from './worker-client';
 
 /** `read-only` may read the copy it runs in; `edit` may also change files in it. Never a shell. */
 export type AgentMode = 'read-only' | 'edit';
@@ -43,6 +62,83 @@ export class AgentDriver extends Context.Service<
   AgentDriver,
   { readonly runPrompt: (prompt: AgentPrompt) => Effect.Effect<string, AgentFailedError> }
 >()('@codetinder/cli/AgentDriver') {}
+
+export class AgentAuthStoreError extends Schema.TaggedError<AgentAuthStoreError>()(
+  'AgentAuthStoreError',
+  {
+    reason: Schema.Literals([
+      'NotFound',
+      'EpochMismatch',
+      'GenerationMismatch',
+      'Forbidden',
+      'Unavailable',
+      'BadRequest',
+    ]),
+    message: Schema.String,
+  },
+) {}
+
+const STORE_ERROR_REASONS: Readonly<Record<string, AgentAuthStoreError['reason']>> = {
+  NotFoundError: 'NotFound',
+  UnauthorizedError: 'Forbidden',
+  ForbiddenError: 'Forbidden',
+  BadRequestError: 'BadRequest',
+  PayloadTooLargeError: 'BadRequest',
+  EpochMismatch: 'EpochMismatch',
+  GenerationMismatch: 'GenerationMismatch',
+};
+
+const toStoreError = (error: { readonly _tag: string; readonly reason?: unknown }) => {
+  const kind = error._tag === 'ConflictError' ? String(error.reason) : error._tag;
+  return new AgentAuthStoreError({
+    reason: STORE_ERROR_REASONS[kind] ?? 'Unavailable',
+    message: messageOf(error),
+  });
+};
+
+/** Keeps a job short of hanging on its last step, after the agent has answered. */
+const STORE_TIMEOUT = {
+  duration: '30 seconds',
+  orElse: () =>
+    Effect.fail(
+      new AgentAuthStoreError({
+        reason: 'Unavailable',
+        message: "codetinder.dev didn't answer in time",
+      }),
+    ),
+} as const;
+
+/** The repository's encrypted credential on codetinder.dev, which holds no key to it. */
+export class AgentAuthStore extends Context.Service<
+  AgentAuthStore,
+  {
+    readonly get: () => Effect.Effect<CiAgentAuthSuccess, AgentAuthStoreError>;
+    /** Replaces the ciphertext, unless another run or `npx codetinder auth` has done so first. */
+    readonly rotate: (
+      payload: CiRotateAgentAuthPayload,
+    ) => Effect.Effect<CiRotateAgentAuthSuccess, AgentAuthStoreError>;
+  }
+>()('@codetinder/cli/AgentAuthStore') {
+  static readonly layerFromWorkerClient = Layer.effect(
+    AgentAuthStore,
+    Effect.gen(function* () {
+      const { ci } = yield* WorkerClient;
+      return AgentAuthStore.of({
+        get: Effect.fn('AgentAuthStore.get')(
+          () => ci.getAgentAuth().pipe(Effect.mapError(toStoreError)),
+          Effect.timeoutOrElse(STORE_TIMEOUT),
+        ),
+        // Safe to repeat, as `WorkerClient` does: the server knows a rotation it has already taken.
+        rotate: Effect.fn('AgentAuthStore.rotate')(
+          payload => ci.rotateAgentAuth({ payload }).pipe(Effect.mapError(toStoreError)),
+          // It runs as a prompt ends, uninterruptible, where the timeout couldn't stop it otherwise.
+          Effect.interruptible,
+          Effect.timeoutOrElse(STORE_TIMEOUT),
+        ),
+      });
+    }),
+  );
+}
 
 type AgentLaunch = {
   /** The npm packages of the run, pinned: they are handed the credential. */
@@ -182,62 +278,107 @@ export const agentArgs = ({
 type Credential =
   | {
       readonly _tag: 'Variable';
-      /** The repository secret it came from. */
-      readonly secretName: string;
       /** The variable the agent reads it from. */
       readonly envName: string;
+      readonly isApiKey: boolean;
       readonly value: Redacted.Redacted<string>;
     }
   | { readonly _tag: 'AuthFile'; readonly file: string; readonly value: Redacted.Redacted<string> };
 
-const readSecret = (name: string) =>
-  Config.Redacted(name).pipe(
+/** An unacknowledged rotation kept whole so a retry matches the server's idempotent ciphertext check. */
+type PendingRotation = {
+  readonly secret: Redacted.Redacted<string>;
+  readonly payload: CiRotateAgentAuthPayload;
+};
+
+/** The decrypted credential, with what it takes to encrypt its next version. */
+type ActiveAgentAuth = {
+  readonly projectId: string;
+  readonly agent: AgentName;
+  readonly mode: AgentAuthMode;
+  readonly epoch: string;
+  readonly keyBase64Url: string;
+  /** The version on codetinder.dev this run last read or wrote. */
+  readonly generation: number;
+  readonly credential: Credential;
+  /** `npx codetinder auth` has replaced the key: what this run holds must not overwrite it. */
+  readonly isEpochStale: boolean;
+  /** The login was renewed, and its save hasn't been acknowledged yet. */
+  readonly pendingRotation: PendingRotation | undefined;
+};
+
+const missingCredential = (message: string) =>
+  new AgentFailedError({ reason: 'MissingCredential', message });
+
+const readAuthKey = Effect.fn('agent.readAuthKey')(function* () {
+  const rawKey = yield* Config.Redacted(AUTH_KEY_SECRET_NAME).pipe(Config.option, Effect.orDie);
+  if (Option.isNone(rawKey) || Redacted.value(rawKey.value).trim() === '') {
+    return yield* missingCredential(
+      `${AUTH_KEY_SECRET_NAME} is not set — run \`npx codetinder auth\` to connect an agent.`,
+    );
+  }
+  const parsedKey = parseAgentAuthKey(Redacted.value(rawKey.value));
+  if (parsedKey === undefined) {
+    return yield* missingCredential(
+      `${AUTH_KEY_SECRET_NAME} isn't a CodeTinder key — run \`npx codetinder auth\` to set it again.`,
+    );
+  }
+  return parsedKey;
+});
+
+const isGitHubActions = Config.String('GITHUB_ACTIONS').pipe(
+  Config.option,
+  Effect.orDie,
+  Effect.map(Option.contains('true')),
+);
+
+/** The server may not choose which repository a credential is for: the runner says which this is. */
+const checkProject = Effect.fn('agent.checkProject')(function* (projectId: string) {
+  const repositoryId = yield* Config.NonEmptyString('GITHUB_REPOSITORY_ID').pipe(
     Config.option,
     Effect.orDie,
-    Effect.map(Option.filter(secret => Redacted.value(secret).trim() !== '')),
   );
-
-/** The agent's subscription if the job has it, else its API key. */
-const readCredential = Effect.fn('agent.readCredential')(function* (agent: AgentName) {
-  const {
-    label,
-    secretName,
-    secretEnvName,
-    apiKeySecretName,
-    apiKeyEnvName,
-    localAuthRelativePath,
-  } = AGENT_PROVIDERS[agent];
-  const subscription = yield* readSecret(secretName);
-  if (Option.isSome(subscription)) {
-    if (localAuthRelativePath !== undefined) {
-      return {
-        _tag: 'AuthFile',
-        file: localAuthRelativePath,
-        value: subscription.value,
-      } satisfies Credential;
-    }
-    if (secretEnvName === undefined) return yield* Effect.die(`${agent} has no variable to read`);
-    return {
-      _tag: 'Variable',
-      secretName,
-      envName: secretEnvName,
-      value: subscription.value,
-    } satisfies Credential;
+  if (Option.isNone(repositoryId)) {
+    if (!(yield* isGitHubActions)) return;
+    return yield* new AgentFailedError({
+      reason: 'Failed',
+      message: 'GITHUB_REPOSITORY_ID is not set, so the credential cannot be checked against it',
+    });
   }
-  const apiKey = yield* readSecret(apiKeySecretName);
-  if (Option.isSome(apiKey)) {
-    return {
-      _tag: 'Variable',
-      secretName: apiKeySecretName,
-      envName: apiKeyEnvName,
-      value: apiKey.value,
-    } satisfies Credential;
+  if (!/^\d+$/.test(repositoryId.value)) {
+    return yield* new AgentFailedError({
+      reason: 'Failed',
+      message: 'GITHUB_REPOSITORY_ID is not a number',
+    });
   }
-  return yield* new AgentFailedError({
-    reason: 'MissingCredential',
-    message: `no credential for ${label}: set the repository secret ${secretName} or ${apiKeySecretName}, which \`npx codetinder auth\` does for you`,
-  });
+  if (projectId === `gh:${repositoryId.value}`) return;
+  return yield* missingCredential(
+    'the stored credential belongs to another repository — run `npx codetinder auth` for this one.',
+  );
 });
+
+const toCredential = ({ agent, mode, secret }: AgentAuthPayload) => {
+  const { apiKeyEnvName, localAuthRelativePath, secretEnvName } = AGENT_PROVIDERS[agent];
+  const value = Redacted.make(secret);
+  if (mode === 'api-key') {
+    return Effect.succeed<Credential>({
+      _tag: 'Variable',
+      envName: apiKeyEnvName,
+      isApiKey: true,
+      value,
+    });
+  }
+  if (localAuthRelativePath !== undefined) {
+    return Effect.succeed<Credential>({ _tag: 'AuthFile', file: localAuthRelativePath, value });
+  }
+  if (secretEnvName === undefined) return Effect.die(`${agent} has no variable to read`);
+  return Effect.succeed<Credential>({
+    _tag: 'Variable',
+    envName: secretEnvName,
+    isApiKey: false,
+    value,
+  });
+};
 
 /**
  * The agent's whole environment. It reads a pull request's text, which can hold instructions, so it
@@ -255,12 +396,7 @@ export const agentEnv = Effect.fn('agent.env')(function* ({
   const path = yield* Path.Path;
   const names =
     credential._tag === 'Variable'
-      ? [
-          credential.envName,
-          ...(credential.secretName === AGENT_PROVIDERS[agent].apiKeySecretName
-            ? AGENT_LAUNCHES[agent].apiKeyAliases
-            : []),
-        ]
+      ? [credential.envName, ...(credential.isApiKey ? AGENT_LAUNCHES[agent].apiKeyAliases : [])]
       : [];
   return {
     ...(yield* inheritEnv(['PATH', 'LANG', 'LC_ALL'])),
@@ -301,41 +437,118 @@ const failureLine = (stderr: string): string => {
 /** An agent's login file: some JSON object, whose fields are the vendor's own. */
 export const SessionFileSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
 
+/** Shorter strings in a login file are its settings, such as `chatgpt`, and not worth hiding. */
+const MIN_SECRET_LENGTH = 16;
+
 /** Every long string in a credential, so an error that quotes one can be cut out of our output. */
 const secretStrings = (credential: string): string[] => {
   const strings: string[] = [credential.trim()];
   const collect = (value: unknown): void => {
-    if (typeof value === 'string' && value.length >= 16) strings.push(value);
+    if (typeof value === 'string' && value.length >= MIN_SECRET_LENGTH) strings.push(value);
     if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect);
   };
   Option.map(Schema.decodeOption(SessionFileSchema)(credential), collect);
   return strings.filter(text => text !== '');
 };
 
+/**
+ * Has GitHub blank the credential out of the job's log. It knows only the secrets stored with it, and
+ * this one was decrypted here. A mask holds one line, so a text of several needs one for each.
+ */
+const maskInJobLog = Effect.fn('agent.maskInJobLog')(function* (credential: string) {
+  if (!(yield* isGitHubActions)) return;
+  const lines = secretStrings(credential)
+    .flatMap(text => text.split(/\r?\n|\r/))
+    .map(line => line.trim())
+    .filter(line => line.length >= MIN_SECRET_LENGTH);
+  yield* Effect.forEach(
+    new Set(lines),
+    // The runner reads `%` in a command as the start of an escape.
+    line => Console.log(`::add-mask::${line.replaceAll('%', '%25')}`),
+    { discard: true },
+  );
+});
+
+/** The repository's credential, fetched from codetinder.dev and decrypted with the job's key. */
+const loadAgentAuth = Effect.fn('agent.loadAgentAuth')(function* (agent: AgentName) {
+  const { epoch, keyBase64Url } = yield* readAuthKey();
+  const store = yield* AgentAuthStore;
+  const stored = yield* store.get().pipe(
+    Effect.mapError(({ reason, message }) =>
+      reason === 'NotFound'
+        ? missingCredential(
+            'codetinder.dev has no credential for this repository — run `npx codetinder auth` to connect an agent.',
+          )
+        : new AgentFailedError({
+            reason: 'Failed',
+            message: `couldn't fetch the encrypted credential: ${message}`,
+          }),
+    ),
+  );
+  yield* checkProject(stored.projectId);
+  if (stored.agent !== agent) {
+    return yield* missingCredential(
+      `the stored credential is for ${stored.agent}, not ${agent} — run \`npx codetinder auth\` to connect ${agent}.`,
+    );
+  }
+  if (stored.epoch !== epoch) {
+    return yield* missingCredential(
+      `${AUTH_KEY_SECRET_NAME} doesn't match the stored encrypted credential — re-run \`npx codetinder auth\` to replace both.`,
+    );
+  }
+  const { projectId, generation, ciphertext } = stored;
+  const payload = yield* decryptAgentAuth({
+    keyBase64Url,
+    projectId,
+    agent,
+    epoch,
+    generation,
+    ciphertext,
+  }).pipe(
+    Effect.mapError(({ message }) =>
+      missingCredential(
+        `couldn't decrypt the stored credential: ${message} — re-run \`npx codetinder auth\`.`,
+      ),
+    ),
+  );
+  yield* maskInJobLog(payload.secret);
+  return {
+    projectId,
+    agent,
+    mode: payload.mode,
+    epoch,
+    keyBase64Url,
+    generation,
+    credential: yield* toCredential(payload),
+    isEpochStale: false,
+    pendingRotation: undefined,
+  } satisfies ActiveAgentAuth;
+});
+
 const explainFailure = ({
-  agent,
-  credential,
+  activeAuth: { agent, credential, epoch, keyBase64Url },
+  renewedCredential,
   exitCode,
   stderr,
 }: {
-  readonly agent: AgentName;
-  readonly credential: Credential;
+  readonly activeAuth: ActiveAgentAuth;
+  /** What the run may have traded the credential for. */
+  readonly renewedCredential: Credential;
   readonly exitCode: number;
   readonly stderr: string;
 }): AgentFailedError => {
-  const { label, secretName, isRotating } = AGENT_PROVIDERS[agent];
+  const { label } = AGENT_PROVIDERS[agent];
   if (SESSION_EXPIRED.test(stderr)) {
-    if (isRotating && credential._tag === 'AuthFile') {
+    if (credential._tag === 'AuthFile') {
       return new AgentFailedError({
         reason: 'SessionSuperseded',
-        message: `Your rotating agent session (${secretName}) was superseded by another run or local login — start a new run or re-run \`npx codetinder auth\``,
+        message:
+          'Your rotating agent session was superseded by another run or local login — start a new run or re-run `npx codetinder auth`',
       });
     }
-    const refusedSecretName = credential._tag === 'Variable' ? credential.secretName : secretName;
-    return new AgentFailedError({
-      reason: 'MissingCredential',
-      message: `${label} refused the repository secret ${refusedSecretName} — renew it with \`npx codetinder auth\``,
-    });
+    return missingCredential(
+      `${label} refused the encrypted credential that ${AUTH_KEY_SECRET_NAME} opens — renew it with \`npx codetinder auth\``,
+    );
   }
   if (agent === 'agy' && COMMAND_MISSING.test(stderr)) {
     return new AgentFailedError({
@@ -344,34 +557,47 @@ const explainFailure = ({
         "the Antigravity CLI (`agy`) isn't installed on this runner — set the repository variable `CODETINDER_AGENT=agy` so the workflow installs it, or install it with `curl -fsSL https://antigravity.google/cli/install.sh | bash`",
     });
   }
-  const line = secretStrings(Redacted.value(credential.value)).reduce(
-    (text, secret) => text.replaceAll(secret, '***'),
-    failureLine(stderr),
-  );
+  const line = [
+    ...secretStrings(Redacted.value(credential.value)),
+    ...secretStrings(Redacted.value(renewedCredential.value)),
+    formatAgentAuthKey({ epoch, keyBase64Url }),
+    keyBase64Url,
+  ].reduce((text, secret) => text.replaceAll(secret, '***'), failureLine(stderr));
   return new AgentFailedError({
     reason: 'Failed',
     message: `the agent stopped with exit code ${exitCode}${line === '' ? '' : `: ${oneLine(line).slice(0, 300)}`}`,
   });
 };
 
+/** What becomes of a renewed login that codetinder.dev didn't take. */
+const UNSAVED_ROTATIONS = {
+  EpochMismatch: {
+    isEpochStale: true,
+    pendingRotation: undefined,
+    warning:
+      'Warning: `npx codetinder auth` replaced the credential while this run was active. The new one stays as it is, and this run finishes on its own login.',
+  },
+  GenerationMismatch: {
+    pendingRotation: undefined,
+    warning:
+      "Warning: another run already renewed the agent's login, so this run's own wasn't saved. If the next run can't sign in, re-run `npx codetinder auth`.",
+  },
+} as const;
+
 /**
  * Runs each prompt as a one-shot `acpx` session in a home made for it and deleted after. An agent on
  * a rotating login may trade its refresh token for a new one mid-run, which voids the old: the new
- * one is kept for the run's next prompt, and written to `CODETINDER_ROTATED_AUTH_OUT` for the
- * workflow's last step to store.
+ * one is kept for the run's next prompt, and saved encrypted on codetinder.dev for the next run.
  */
 const makeAcpxAgentDriver = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const rotatedAuthOut = yield* Config.NonEmptyString('CODETINDER_ROTATED_AUTH_OUT').pipe(
-    Config.option,
-    Effect.orDie,
-  );
+  const store = yield* AgentAuthStore;
   const npmCache = yield* fs
     .makeTempDirectoryScoped({ prefix: 'codetinder-npm-' })
     .pipe(Effect.orDie);
-  const rotated = yield* Ref.make(Option.none<Redacted.Redacted<string>>());
+  const activeAuthRef = yield* Ref.make(Option.none<ActiveAgentAuth>());
 
   const writePrivateFile = Effect.fnUntraced(function* (file: string, text: string) {
     yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -380,25 +606,166 @@ const makeAcpxAgentDriver = Effect.gen(function* () {
     yield* fs.chmod(file, 0o600);
   }, Effect.orDie);
 
-  const captureRotation = Effect.fnUntraced(function* (home: string, credential: Credential) {
+  const getActiveAuth = Effect.fnUntraced(
+    function* (agent: AgentName) {
+      const cached = yield* Ref.get(activeAuthRef);
+      if (Option.isSome(cached) && cached.value.agent === agent) return cached.value;
+      const loaded = yield* loadAgentAuth(agent);
+      yield* Ref.set(activeAuthRef, Option.some(loaded));
+      return loaded;
+    },
+    Effect.provideService(AgentAuthStore, store),
+  );
+
+  const sealRotation = (
+    { projectId, agent, mode, epoch, keyBase64Url }: ActiveAgentAuth,
+    expectedGeneration: number,
+    secret: string,
+  ) =>
+    encryptAgentAuth({
+      keyBase64Url,
+      projectId,
+      agent,
+      epoch,
+      generation: expectedGeneration + 1,
+      payload: { v: 1, agent, mode, secret },
+    }).pipe(
+      Effect.map(
+        (ciphertext): CiRotateAgentAuthPayload => ({
+          agent,
+          epoch,
+          expectedGeneration,
+          ciphertext,
+        }),
+      ),
+    );
+
+  const reportTransientRotationFailure = (
+    state: ActiveAgentAuth,
+    error: unknown,
+    pendingRotation: PendingRotation | undefined,
+  ) =>
+    Effect.as(
+      Console.log(
+        `Warning: couldn't save the agent's renewed login (${oneLine(messageOf(error))}). This run keeps it, and tries again after its next prompt; if it has none, re-run \`npx codetinder auth\`.`,
+      ),
+      { ...state, pendingRotation },
+    );
+
+  const putRotation = Effect.fnUntraced(function* (
+    state: ActiveAgentAuth,
+    secret: string,
+    payload: CiRotateAgentAuthPayload,
+    priorPending: PendingRotation | undefined,
+  ): Effect.fn.Return<ActiveAgentAuth> {
+    const attemptPending: PendingRotation = { secret: Redacted.make(secret), payload };
+    return yield* store.rotate(payload).pipe(
+      Effect.matchCauseEffect({
+        onSuccess: saved =>
+          Console.log('The agent renewed its login; saved the encrypted credential.').pipe(
+            Effect.as({ ...state, generation: saved.generation, pendingRotation: undefined }),
+          ),
+        // A defect too: the agent's answer is already in, and must not be lost with the login.
+        onFailure: cause => {
+          const error = Cause.squash(cause);
+          const reason = Predicate.hasProperty(error, 'reason') ? error.reason : undefined;
+          if (reason === 'EpochMismatch') {
+            const { warning, ...outcome } = UNSAVED_ROTATIONS.EpochMismatch;
+            return Effect.as(Console.log(warning), { ...state, ...outcome });
+          }
+          if (reason === 'GenerationMismatch') {
+            if (priorPending !== undefined) {
+              return reconcileOwnRotation(state, secret, priorPending);
+            }
+            const { warning, ...outcome } = UNSAVED_ROTATIONS.GenerationMismatch;
+            return Effect.as(Console.log(warning), { ...state, ...outcome });
+          }
+          return reportTransientRotationFailure(state, error, attemptPending);
+        },
+      }),
+    );
+  });
+
+  /**
+   * When a prior PUT may have committed without an ack before the agent renewed again, confirm the
+   * stored ciphertext is our exact unacknowledged payload before advancing to the next generation.
+   */
+  const reconcileOwnRotation = Effect.fnUntraced(function* (
+    state: ActiveAgentAuth,
+    secret: string,
+    priorPending: PendingRotation,
+  ): Effect.fn.Return<ActiveAgentAuth> {
+    const stored = yield* store.get().pipe(
+      Effect.matchCauseEffect({
+        onSuccess: value => Effect.succeed(Option.some(value)),
+        onFailure: cause =>
+          reportTransientRotationFailure(state, Cause.squash(cause), priorPending).pipe(
+            Effect.as(Option.none<CiAgentAuthSuccess>()),
+          ),
+      }),
+    );
+    if (Option.isNone(stored)) return { ...state, pendingRotation: priorPending };
+    if (stored.value.epoch !== state.epoch) {
+      const { warning, ...outcome } = UNSAVED_ROTATIONS.EpochMismatch;
+      return yield* Effect.as(Console.log(warning), { ...state, ...outcome });
+    }
+    if (
+      stored.value.agent !== state.agent ||
+      stored.value.ciphertext !== priorPending.payload.ciphertext
+    ) {
+      const { warning, ...outcome } = UNSAVED_ROTATIONS.GenerationMismatch;
+      return yield* Effect.as(Console.log(warning), { ...state, ...outcome });
+    }
+    const advancedState: ActiveAgentAuth = { ...state, generation: stored.value.generation };
+    return yield* sealRotation(advancedState, stored.value.generation, secret).pipe(
+      Effect.matchCauseEffect({
+        onSuccess: nextPayload => putRotation(advancedState, secret, nextPayload, undefined),
+        onFailure: cause =>
+          reportTransientRotationFailure(advancedState, Cause.squash(cause), undefined),
+      }),
+    );
+  });
+
+  /** The renewed login's next version on codetinder.dev, or why it isn't there. It never fails. */
+  const saveRotation = Effect.fnUntraced(function* (
+    renewed: ActiveAgentAuth,
+    secret: string,
+  ): Effect.fn.Return<ActiveAgentAuth> {
+    const priorPending = renewed.pendingRotation;
+    if (priorPending !== undefined && Redacted.value(priorPending.secret) === secret) {
+      return yield* putRotation(renewed, secret, priorPending.payload, undefined);
+    }
+    return yield* sealRotation(renewed, renewed.generation, secret).pipe(
+      Effect.matchCauseEffect({
+        onSuccess: payload => putRotation(renewed, secret, payload, priorPending),
+        onFailure: cause =>
+          reportTransientRotationFailure(renewed, Cause.squash(cause), priorPending),
+      }),
+    );
+  });
+
+  const captureRotation = Effect.fnUntraced(function* (home: string, activeAuth: ActiveAgentAuth) {
+    const { credential, isEpochStale, pendingRotation } = activeAuth;
     if (credential._tag === 'Variable') return;
     const current = yield* fs.readFileString(path.join(home, credential.file)).pipe(Effect.option);
-    if (Option.isNone(current) || current.value === Redacted.value(credential.value)) return;
+    if (Option.isNone(current)) return;
+    const isRenewed = current.value !== Redacted.value(credential.value);
+    if (!isRenewed && pendingRotation === undefined) return;
     // A file cut off as the agent was stopped must not replace a login that may still work.
     if (Option.isNone(Schema.decodeOption(SessionFileSchema)(current.value))) return;
-    yield* Ref.set(rotated, Option.some(Redacted.make(current.value)));
-    if (Option.isNone(rotatedAuthOut)) return;
-    yield* writePrivateFile(rotatedAuthOut.value, current.value);
-    yield* Console.log('The agent renewed its login; the workflow stores the new one at the end.');
+    if (isRenewed) yield* maskInJobLog(current.value);
+    const renewed = {
+      ...activeAuth,
+      credential: { ...credential, value: Redacted.make(current.value) },
+    };
+    const settled = isEpochStale ? renewed : yield* saveRotation(renewed, current.value);
+    yield* Ref.set(activeAuthRef, Option.some(settled));
   });
 
   const runPrompt = Effect.fn('AgentDriver.runPrompt')(function* (prompt: AgentPrompt) {
     const { agent, mode, timeout } = prompt;
-    const stored = yield* readCredential(agent);
-    const credential: Credential =
-      stored._tag === 'AuthFile'
-        ? { ...stored, value: Option.getOrElse(yield* Ref.get(rotated), () => stored.value) }
-        : stored;
+    const activeAuth = yield* getActiveAuth(agent);
+    const { credential } = activeAuth;
 
     const home = yield* fs
       .makeTempDirectoryScoped({ prefix: 'codetinder-agent-' })
@@ -433,7 +800,7 @@ const makeAcpxAgentDriver = Effect.gen(function* () {
         duration: Duration.sum(timeout, Duration.minutes(1)),
         orElse: () => Effect.succeed({ exitCode: TIMED_OUT_EXIT, stdout: '', stderr: '' }),
       }),
-      Effect.ensuring(captureRotation(home, credential)),
+      Effect.ensuring(captureRotation(home, activeAuth)),
     );
 
     if (exitCode === TIMED_OUT_EXIT) {
@@ -442,9 +809,18 @@ const makeAcpxAgentDriver = Effect.gen(function* () {
         message: `the agent didn't finish within ${Duration.format(timeout)}`,
       });
     }
+    const { credential: renewedCredential } = Option.getOrElse(
+      yield* Ref.get(activeAuthRef),
+      () => activeAuth,
+    );
     const providerError = PROVIDER_ERROR.exec(stdout)?.[0];
     if (providerError !== undefined) {
-      return yield* explainFailure({ agent, credential, exitCode, stderr: providerError });
+      return yield* explainFailure({
+        activeAuth,
+        renewedCredential,
+        exitCode,
+        stderr: providerError,
+      });
     }
     const hasAnswered = stdout.trim() !== '';
     // A refused request, such as one to run a command, doesn't spoil the answer given after it.
@@ -455,7 +831,7 @@ const makeAcpxAgentDriver = Effect.gen(function* () {
         message: 'the agent ended without an answer',
       });
     }
-    return yield* explainFailure({ agent, credential, exitCode, stderr });
+    return yield* explainFailure({ activeAuth, renewedCredential, exitCode, stderr });
   }, Effect.scoped);
 
   return AgentDriver.of({

@@ -20,22 +20,23 @@ finish the auth and privacy architecture; the GitHub beta remains live for dogfo
 self-hosting.
 
 The GitHub beta workflow runs in GitHub Actions using your own coding agent (Claude, Codex, Grok, or
-Antigravity through `acpx`) and your own GitHub Secrets — agent credentials never touch
-`codetinder.dev`.
+Antigravity through `acpx`). Your agent credential is encrypted on your computer: `codetinder.dev`
+stores only the ciphertext, and the key to it lives only in your GitHub Secrets.
 
 1. **Install and sign in** with GitHub on a running beta instance (e.g. your self-hosted Worker)
    and install the GitHub App on the repositories you want to swipe on.
 2. **Open the setup pull request** from `/projects`: CodeTinder proposes
    `.github/workflows/codetinder.yml`, `.codetinder/config.json`, `.codetinder/principles.md`, and
    a short pointer section in your agent guide (`AGENTS.md` / `CLAUDE.md`).
-3. **Add your agent credential to GitHub Secrets**:
+3. **Connect your coding agent**:
 
    ```sh
    npx codetinder auth
    ```
 
-   `codetinder auth` prints the exact repository, secret names, and `gh secret set` commands and
-   asks for confirmation before writing anything.
+   `codetinder auth` shows everything it will change and asks first. It encrypts the credential
+   locally, opens a page where you check a code and press **Approve**, then saves the decryption
+   key as one GitHub Actions secret, `CODETINDER_AUTH_KEY`.
 4. **Open a pull request** (or comment `@codetinder round` on any pull request, including drafts).
    CodeTinder comments with a link and QR code to your round. Swipe through the cards and press
    **Done** to update `.codetinder/principles.md` and propose the rewrite.
@@ -66,8 +67,9 @@ is thorough. Taste is function-level only, no architecture or folder structure y
 Waitlist signups store your email address, optional platform choice, consent wording, and join time
 in a Cloudflare D1 database in the EU. For beta users, `codetinder.dev` also stores encrypted GitHub
 sign-in tokens for up to 30 days (with only your GitHub user ID and username), alongside
-repositories' rounds and swipes. Agent secrets live only in your own GitHub Actions secrets. The
-marketing site counts visits with PostHog (EU cloud, cookieless until consent, session replay off);
+repositories' rounds and swipes, and agent credentials as AES-256-GCM ciphertext. The key that
+decrypts one, `CODETINDER_AUTH_KEY`, lives only in your own GitHub Actions secrets, which CodeTinder's
+GitHub App has no permission to read. The marketing site counts visits with PostHog (EU cloud, cookieless until consent, session replay off);
 the swiping app runs no third-party analytics.
 
 ## What is in this repository

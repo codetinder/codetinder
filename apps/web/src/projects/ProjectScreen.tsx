@@ -13,7 +13,7 @@ import { RemoveProjectDialog } from './RemoveProjectDialog';
 
 /** One match: where it stands and what it needs, then whichever comes next of setup and its taste. */
 export const ProjectScreen = ({ detail }: { readonly detail: RepoDetailSuccess }) => {
-  const { repo, principles } = detail;
+  const { repo, principles, agentAuth } = detail;
   const { isMounted, show, modal } = useModal();
   const agentSetup = agentSetupDisplay({ setupState: repo.setupState, principles });
 
@@ -46,9 +46,11 @@ export const ProjectScreen = ({ detail }: { readonly detail: RepoDetailSuccess }
         <ProjectCallToAction repo={repo} />
       </section>
 
-      {agentSetup === 'open' && <AgentSetupSection repo={repo} isFolded={false} />}
+      {agentSetup === 'open' && (
+        <AgentSetupSection repo={repo} agentAuth={agentAuth} isFolded={false} />
+      )}
       <LearnedPrinciplesSection principles={principles} defaultBranch={repo.defaultBranch} />
-      {agentSetup === 'folded' && <AgentSetupSection repo={repo} isFolded />}
+      {agentSetup === 'folded' && <AgentSetupSection repo={repo} agentAuth={agentAuth} isFolded />}
       {isMounted && <RemoveProjectDialog modal={modal} repo={repo} />}
     </ProjectsLayout>
   );

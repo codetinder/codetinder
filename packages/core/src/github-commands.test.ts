@@ -42,8 +42,7 @@ describe('AGENT_PROVIDERS', () => {
 });
 
 describe('MANAGED_SECRET_NAMES', () => {
-  it('holds nine secrets, every one prefixed with CODETINDER_', () => {
-    expect(MANAGED_SECRET_NAMES).toHaveLength(9);
-    expect(MANAGED_SECRET_NAMES.filter(name => !name.startsWith('CODETINDER_'))).toEqual([]);
+  it('holds only CODETINDER_AUTH_KEY', () => {
+    expect(MANAGED_SECRET_NAMES).toEqual(['CODETINDER_AUTH_KEY']);
   });
 });

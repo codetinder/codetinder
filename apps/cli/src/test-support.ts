@@ -15,22 +15,19 @@ import { WorkerClient } from './worker-client';
 /** The machine's own PATH, which the real git and shell of these tests need. */
 const hostPath = process.env.PATH ?? '';
 
+/** A key of the right form that is easy to spot where it shouldn't be. */
+export const AUTH_KEY = {
+  epoch: 'secret-epoch-'.padEnd(22, 'A'),
+  keyBase64Url: 'secret-key-'.padEnd(43, 'A'),
+} as const;
+
 /** Every secret a job may hold. None of these values may reach a child process that isn't its own. */
 export const JOB_SECRETS = {
-  CODETINDER_CLAUDE_CODE_OAUTH_TOKEN: 'secret-claude-oauth',
-  CODETINDER_ANTHROPIC_API_KEY: 'secret-anthropic-key',
-  CODETINDER_OPENAI_API_KEY: 'secret-openai-key',
-  CODETINDER_XAI_API_KEY: 'secret-xai-key',
-  CODETINDER_GEMINI_API_KEY: 'secret-gemini-key',
-  CODETINDER_CODEX_AUTH_JSON: '{"tokens":{"refresh_token":"secret-codex-refresh"}}',
-  CODETINDER_GROK_AUTH_JSON: '{"refresh_token":"secret-grok-refresh"}',
-  CODETINDER_AGY_AUTH_JSON:
-    '{"access_token":"secret-agy-access","refresh_token":"secret-agy-refresh"}',
+  CODETINDER_AUTH_KEY: `v1.${AUTH_KEY.epoch}.${AUTH_KEY.keyBase64Url}`,
   GITHUB_TOKEN: 'secret-github-token',
   GH_TOKEN: 'secret-gh-token',
   ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret-oidc-request-token',
   ACTIONS_ID_TOKEN_REQUEST_URL: 'https://oidc.test/token?secret-query=1',
-  CODETINDER_SECRETS_PAT: 'secret-pat',
   CODETINDER_OIDC_TOKEN: 'secret-oidc-token',
 } as const;
 

@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as ProjectsIndexRouteImport } from './routes/projects.index'
 import { Route as RoundsIdRouteImport } from './routes/rounds.$id'
+import { Route as CliAuthIdRouteImport } from './routes/cli.auth.$id'
 import { Route as ProjectsOwnerRepoRouteImport } from './routes/projects.$owner.$repo'
 
 const ProjectsIndexRoute = ProjectsIndexRouteImport.update({
@@ -23,6 +24,11 @@ const RoundsIdRoute = RoundsIdRouteImport.update({
   path: '/rounds/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CliAuthIdRoute = CliAuthIdRouteImport.update({
+  id: '/cli/auth/$id',
+  path: '/cli/auth/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProjectsOwnerRepoRoute = ProjectsOwnerRepoRouteImport.update({
   id: '/projects/$owner/$repo',
   path: '/projects/$owner/$repo',
@@ -32,30 +38,40 @@ const ProjectsOwnerRepoRoute = ProjectsOwnerRepoRouteImport.update({
 export interface FileRoutesByFullPath {
   '/rounds/$id': typeof RoundsIdRoute
   '/projects/': typeof ProjectsIndexRoute
+  '/cli/auth/$id': typeof CliAuthIdRoute
   '/projects/$owner/$repo': typeof ProjectsOwnerRepoRoute
 }
 export interface FileRoutesByTo {
   '/rounds/$id': typeof RoundsIdRoute
   '/projects': typeof ProjectsIndexRoute
+  '/cli/auth/$id': typeof CliAuthIdRoute
   '/projects/$owner/$repo': typeof ProjectsOwnerRepoRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/rounds/$id': typeof RoundsIdRoute
   '/projects/': typeof ProjectsIndexRoute
+  '/cli/auth/$id': typeof CliAuthIdRoute
   '/projects/$owner/$repo': typeof ProjectsOwnerRepoRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/rounds/$id' | '/projects/' | '/projects/$owner/$repo'
+  fullPaths:
+    '/rounds/$id' | '/projects/' | '/cli/auth/$id' | '/projects/$owner/$repo'
   fileRoutesByTo: FileRoutesByTo
-  to: '/rounds/$id' | '/projects' | '/projects/$owner/$repo'
-  id: '__root__' | '/rounds/$id' | '/projects/' | '/projects/$owner/$repo'
+  to: '/rounds/$id' | '/projects' | '/cli/auth/$id' | '/projects/$owner/$repo'
+  id:
+    | '__root__'
+    | '/rounds/$id'
+    | '/projects/'
+    | '/cli/auth/$id'
+    | '/projects/$owner/$repo'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   RoundsIdRoute: typeof RoundsIdRoute
   ProjectsIndexRoute: typeof ProjectsIndexRoute
+  CliAuthIdRoute: typeof CliAuthIdRoute
   ProjectsOwnerRepoRoute: typeof ProjectsOwnerRepoRoute
 }
 
@@ -75,6 +91,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RoundsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/cli/auth/$id': {
+      id: '/cli/auth/$id'
+      path: '/cli/auth/$id'
+      fullPath: '/cli/auth/$id'
+      preLoaderRoute: typeof CliAuthIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/projects/$owner/$repo': {
       id: '/projects/$owner/$repo'
       path: '/projects/$owner/$repo'
@@ -88,6 +111,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   RoundsIdRoute: RoundsIdRoute,
   ProjectsIndexRoute: ProjectsIndexRoute,
+  CliAuthIdRoute: CliAuthIdRoute,
   ProjectsOwnerRepoRoute: ProjectsOwnerRepoRoute,
 }
 export const routeTree = rootRouteImport

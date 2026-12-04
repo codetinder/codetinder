@@ -48,7 +48,8 @@ jobs:
   # npmjs.com. Every other package is private and never publishes.
   publish:
     name: Publish to npm
-    needs: gates
+    # Deploy Worker + D1 migrations first so a newly published CLI never hits missing routes.
+    needs: [gates, deploy]
     # GitHub-hosted on purpose: npm trusted publishing does not work on self-hosted runners.
     runs-on: ubuntu-latest
     timeout-minutes: 10

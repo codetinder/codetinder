@@ -51,6 +51,16 @@ describe('codetinder CLI', () => {
     }),
   );
 
+  it.effect('says where the credential and its key go before any of it is asked for', () =>
+    Effect.gen(function* () {
+      const { output } = yield* runCli(['auth', '--help']);
+      const words = output.replaceAll(/\s+/g, ' ');
+      assert.include(words, 'codetinder.dev stores only the ciphertext');
+      assert.include(words, 'CODETINDER_AUTH_KEY');
+      assert.notInclude(words, 'CODETINDER_SECRETS_PAT');
+    }),
+  );
+
   it.effect('requires a round and an ask to learn from, of the right shape', () =>
     Effect.gen(function* () {
       assert.strictEqual((yield* runCli(['learn'])).exit._tag, 'Failure');

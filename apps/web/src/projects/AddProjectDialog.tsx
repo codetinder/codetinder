@@ -343,8 +343,8 @@ export const AddProjectDialog = ({
         <ul className="my-4 grid gap-5">
           <Change title="Opens a pull request, “Add CodeTinder 💘”">
             <p className={dialogChangeTextClass}>
-              Nothing runs until you merge it and add an agent secret. Its install and test commands
-              are guesses, so give them a look. It adds:
+              Nothing runs until you merge it and connect a coding agent. Its install and test
+              commands are guesses, so give them a look. It adds:
             </p>
             <SetupFiles {...name} />
           </Change>

@@ -1,10 +1,16 @@
 import { Collapsible } from '@base-ui/react/collapsible';
-import type { RepoSummary } from '@codetinder/api/github';
-import { CODETINDER_WORKFLOW_PATH } from '@codetinder/core';
+import type { RepoDetailSuccess } from '@codetinder/api/github';
+import {
+  AGENT_PROVIDERS,
+  AGENT_VARIABLE_NAME,
+  AUTH_KEY_SECRET_NAME,
+  CODETINDER_WORKFLOW_PATH,
+} from '@codetinder/core';
 import { cn } from '@codetinder/ui';
-import { ArrowSquareOutIcon, CaretRightIcon } from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, CaretRightIcon, CheckCircleIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { CommandStrip } from '../components/ui/CommandStrip';
+import { formatLocalTime } from '../localTime';
 import { leadClass, quietLinkClass, sectionTitleClass } from './ProjectsLayout';
 
 const LEAD = "CodeTinder runs in your repo's GitHub Actions using your own coding agent.";
@@ -28,27 +34,43 @@ const Row = ({ label, children }: { readonly label: string; readonly children: R
 const rowTextClass = 'text-[1rem] leading-normal text-pretty text-ink-soft';
 
 /** Connecting a coding agent, then starting rounds: the two things done outside this page. */
-const AgentSetupRows = ({ repo }: { readonly repo: RepoSummary }) => (
+const AgentSetupRows = ({ repo, agentAuth }: Pick<RepoDetailSuccess, 'repo' | 'agentAuth'>) => (
   <>
-    <Row label="Add an agent secret">
+    <Row label="Connect a coding agent">
       <p className={rowTextClass}>
-        Run this locally to save your Claude, Codex, Grok, or Antigravity credential straight to
-        GitHub Secrets. Your tokens never touch codetinder.dev.
+        Run this locally to encrypt your Claude, Codex, Grok, or Antigravity credential and save its
+        decryption key to GitHub Secrets. codetinder.dev holds only ciphertext and never receives
+        the key.
       </p>
       <CommandStrip command="npx codetinder auth" />
+      {agentAuth !== undefined && (
+        <p className="flex items-start gap-[0.45rem] text-[0.95rem] text-ink-soft">
+          <CheckCircleIcon
+            className="h-[1lh] w-4 flex-none text-hot-pink"
+            weight="fill"
+            aria-hidden="true"
+          />
+          Connected: {AGENT_PROVIDERS[agentAuth.agent].shortName} (encrypted) · updated{' '}
+          {formatLocalTime(agentAuth.updatedAt, { dateStyle: 'medium' })}
+        </p>
+      )}
       <Collapsible.Root>
         <Collapsible.Trigger className="group -ml-1 flex min-h-11 cursor-pointer items-center gap-2 rounded-[0.6rem] px-1 text-left text-[0.95rem] font-semibold text-ink-soft hover:text-lipstick">
           <CaretRightIcon className={caretClass} aria-hidden="true" />
-          Which secrets does it add?
+          What does it store?
         </Collapsible.Trigger>
         <Collapsible.Panel className={panelClass}>
-          <p className="pb-2 pl-7 text-[0.95rem] leading-normal text-pretty text-ink-soft">
-            Claude subscriptions (
-            <code className={codeClass}>CODETINDER_CLAUDE_CODE_OAUTH_TOKEN</code>) and API keys
-            store one static secret. Codex, Grok, and Antigravity subscriptions store rotating auth
-            JSON with a single-repo <code className={codeClass}>Secrets: write</code> PAT. Every
-            secret CodeTinder stores starts with <code className={codeClass}>CODETINDER_</code>.
-          </p>
+          <ul className="grid list-disc gap-2 pb-2 pl-11 text-[0.95rem] leading-normal text-pretty text-ink-soft">
+            <li>
+              In GitHub Actions: one secret,{' '}
+              <code className={codeClass}>{AUTH_KEY_SECRET_NAME}</code>, and one variable,{' '}
+              <code className={codeClass}>{AGENT_VARIABLE_NAME}</code>.
+            </li>
+            <li>
+              On codetinder.dev: your credential as AES-256-GCM ciphertext, so renewed Codex, Grok,
+              and Antigravity logins are saved without a GitHub token.
+            </li>
+          </ul>
         </Collapsible.Panel>
       </Collapsible.Root>
       <a
@@ -77,11 +99,9 @@ const AgentSetupRows = ({ repo }: { readonly repo: RepoSummary }) => (
  */
 export const AgentSetupSection = ({
   repo,
+  agentAuth,
   isFolded,
-}: {
-  readonly repo: RepoSummary;
-  readonly isFolded: boolean;
-}) => {
+}: Pick<RepoDetailSuccess, 'repo' | 'agentAuth'> & { readonly isFolded: boolean }) => {
   if (isFolded) {
     return (
       <section className="mt-[clamp(1.5rem,4vw,2rem)]">
@@ -94,7 +114,7 @@ export const AgentSetupSection = ({
           </h2>
           <Collapsible.Panel className={panelClass}>
             <p className="px-6 py-5 text-[1rem] text-pretty text-ink-soft max-sm:px-5">{LEAD}</p>
-            <AgentSetupRows repo={repo} />
+            <AgentSetupRows repo={repo} agentAuth={agentAuth} />
           </Collapsible.Panel>
         </Collapsible.Root>
       </section>
@@ -107,7 +127,7 @@ export const AgentSetupSection = ({
       </h2>
       <p className={leadClass}>{LEAD}</p>
       <article className="overflow-hidden rounded-[16px] bg-card shadow-card">
-        <AgentSetupRows repo={repo} />
+        <AgentSetupRows repo={repo} agentAuth={agentAuth} />
       </article>
     </section>
   );

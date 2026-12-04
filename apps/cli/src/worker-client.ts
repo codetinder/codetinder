@@ -17,6 +17,12 @@ import { userError } from './user-error';
 /** Where rounds live; `CODETINDER_URL` overrides it. */
 export const CODETINDER_URL = 'https://codetinder.dev';
 
+export const readOrigin = Config.URL('CODETINDER_URL').pipe(
+  Config.withDefault(new URL(CODETINDER_URL)),
+  Effect.map(({ origin }) => origin),
+  Effect.catchTag('ConfigError', () => userError('CODETINDER_URL is not a URL.')),
+);
+
 const OidcTokenSchema = Schema.Struct({ value: Schema.RedactedFromValue(Schema.NonEmptyString) });
 
 /**
@@ -61,10 +67,7 @@ export class WorkerClient extends Context.Service<
   static readonly layer = Layer.effect(
     WorkerClient,
     Effect.gen(function* () {
-      const { origin } = yield* Config.URL('CODETINDER_URL').pipe(
-        Config.withDefault(new URL(CODETINDER_URL)),
-        Effect.catchTag('ConfigError', () => userError('CODETINDER_URL is not a URL.')),
-      );
+      const origin = yield* readOrigin;
       const { mintToken } = yield* makeMintToken(origin).pipe(
         Effect.catchTag('ConfigError', () =>
           userError("The job's OIDC variables (ACTIONS_ID_TOKEN_REQUEST_*) are malformed."),

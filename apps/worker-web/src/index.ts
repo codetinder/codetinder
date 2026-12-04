@@ -3,6 +3,7 @@ import * as HttpRouter from 'effect/http/HttpRouter';
 import * as Layer from 'effect/Layer';
 import { HttpApp } from './http/app';
 import { WorkerLive } from './runtime';
+import { AgentAuth } from './services/agent-auth';
 import { Sessions } from './services/sessions';
 
 // Built once per isolate, at module load: `toWebHandler` builds the app layer (and the services
@@ -19,9 +20,13 @@ export default {
   scheduled: (_controller, _env, ctx) => {
     ctx.waitUntil(
       Effect.runPromise(
-        Effect.flatMap(Sessions, sessions => sessions.pruneExpired()).pipe(
-          Effect.provide(WorkerLive),
-        ),
+        Effect.all(
+          [
+            Effect.flatMap(Sessions, sessions => sessions.pruneExpired()),
+            Effect.flatMap(AgentAuth, agentAuth => agentAuth.pruneExpiredRequests()),
+          ],
+          { concurrency: 'unbounded', discard: true },
+        ).pipe(Effect.provide(WorkerLive)),
       ),
     );
   },

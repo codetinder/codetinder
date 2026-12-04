@@ -1,4 +1,11 @@
-import { type ProjectConfig, pinnedCommand, readPins } from '@codetinder/core';
+import {
+  AGENT_NAMES,
+  AGENT_PROVIDERS,
+  MANAGED_SECRET_NAMES,
+  type ProjectConfig,
+  pinnedCommand,
+  readPins,
+} from '@codetinder/core';
 import * as Config from 'effect/Config';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
@@ -42,12 +49,28 @@ export const inheritEnv = Effect.fn('shell.inheritEnv')(function* (names: readon
 /** A child's environment: exactly `env`, or, for a tool we trust, ours without some names. */
 type ChildEnvironment = { readonly env: ChildEnv } | { readonly inheritExcept: readonly string[] };
 
+/** CodeTinder's own secret, local credential input env vars, and ambient vendor variables stripped from tools. */
+export const CREDENTIAL_ENV_NAMES: readonly string[] = [
+  ...MANAGED_SECRET_NAMES,
+  ...AGENT_NAMES.flatMap(agent => {
+    const { secretName, apiKeySecretName, secretEnvName, apiKeyEnvName } = AGENT_PROVIDERS[agent];
+    return [
+      secretName,
+      apiKeySecretName,
+      ...(secretEnvName === undefined ? [apiKeyEnvName] : [secretEnvName, apiKeyEnvName]),
+    ];
+  }),
+];
+
+/** Maps variable names to `undefined` so `extendEnv: true` drops them from a child process. */
+export const dropEnv = (names: readonly string[]): Readonly<Record<string, undefined>> =>
+  Object.fromEntries(names.map(name => [name, undefined]));
+
 const environmentOptions = (environment: ChildEnvironment) =>
   'env' in environment
     ? { env: environment.env, extendEnv: false }
     : {
-        // An undefined value drops the inherited variable.
-        env: Object.fromEntries(environment.inheritExcept.map(name => [name, undefined])),
+        env: dropEnv(environment.inheritExcept),
         extendEnv: true,
       };
 

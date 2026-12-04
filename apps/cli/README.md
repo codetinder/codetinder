@@ -5,54 +5,58 @@ bottleneck of agent-written code by sampling it: on each pull request it deals y
 cards, learns your taste from your swipes, and proposes the code rewritten your way. Also published
 as [`codetinder`](https://www.npmjs.com/package/codetinder).
 
-Your coding agent runs in your own GitHub Actions job, on your own subscription or API key. The
-credential is a GitHub Actions secret: it never reaches codetinder.dev.
+Your coding agent runs in your own GitHub Actions job, on your own subscription or API key. Its
+credential is encrypted on your computer: codetinder.dev stores only the ciphertext, and the key to it
+is a GitHub Actions secret that codetinder.dev never sees.
 
 ## Set a repository up
 
 Add the repository at [codetinder.dev](https://codetinder.dev), merge the pull request it opens, then
-give the repository your agent's credential:
+connect your agent:
 
 ```sh
 npx codetinder auth
 ```
 
-It shows every secret, variable and `gh` command that changes the repository and asks before it runs
-one. It needs the [GitHub CLI](https://cli.github.com), signed in; without it, it prints how to do the
-same by hand.
+It needs the [GitHub CLI](https://cli.github.com), signed in. It shows everything it will change and
+asks before it changes anything. Then it:
 
-| Agent | Subscription | API key |
+1. takes your agent's credential and encrypts it on your computer with AES-256-GCM, under a new key;
+2. uploads the ciphertext and opens a codetinder.dev page in your browser. Check that the code there
+   matches the one in your terminal, and press **Approve**. The link lasts 10 minutes, and approving
+   takes write access to the repository;
+3. saves the key as the GitHub Actions secret `CODETINDER_AUTH_KEY`, and which agent to run as the
+   variable `CODETINDER_AGENT`.
+
+That is one secret whichever agent you use, and no personal access token. Rejected or left to expire,
+the upload changes nothing.
+
+| `--agent` | `--mode subscription` | `--mode api-key` |
 | --- | --- | --- |
-| `claude` | `CODETINDER_CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token` | `CODETINDER_ANTHROPIC_API_KEY` |
-| `codex` | `CODETINDER_CODEX_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `CODETINDER_OPENAI_API_KEY` |
-| `grok` | `CODETINDER_GROK_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `CODETINDER_XAI_API_KEY` |
-| `agy` | `CODETINDER_AGY_AUTH_JSON` and `CODETINDER_SECRETS_PAT` | `CODETINDER_GEMINI_API_KEY` |
+| `claude` | a token from `claude setup-token`, or `CODETINDER_CLAUDE_CODE_OAUTH_TOKEN` | `CODETINDER_ANTHROPIC_API_KEY` |
+| `codex` | a `codex login` | `CODETINDER_OPENAI_API_KEY` |
+| `grok` | a `grok login` | `CODETINDER_XAI_API_KEY` |
+| `agy` | an `agy acp --login` | `CODETINDER_GEMINI_API_KEY` |
 
-`auth` takes a token or key from the environment variable of its secret's name, else asks for it.
-
-Run it again to switch agent or sign in anew. It says what the repository already has, asks which you
-want, and can keep the `CODETINDER_SECRETS_PAT` that is there. Once the new credential and the
-`CODETINDER_AGENT` variable are set, it removes the CodeTinder secrets the new setup has no use for.
-It lists and removes only the secrets named above, never another.
+The names in capitals are environment variables `auth` reads on your computer. Without one, it asks for
+the value.
 
 Codex, Grok and Antigravity renew a subscription's login by trading its refresh token for a new one,
 so GitHub Actions needs a login that nothing else uses. `auth` makes one for it, in a temporary home
-it deletes after (for Antigravity, with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so the login stays in
-a file rather than your OS keychain). The workflow stores each renewed login with
-`CODETINDER_SECRETS_PAT`, a fine-grained GitHub token for that one repository with
-"Secrets: Read and write" and nothing else.
+it deletes after (`--session fresh`), or takes the one on your computer, which then has to sign in
+again (`--session existing`).
 
-`auth` also runs in a script (`--yes` keeps an existing `CODETINDER_SECRETS_PAT` unless set in the
-environment, and deletes stale managed secrets after writing the new ones):
+Run it again to switch agent or sign in anew: it replaces the stored credential and its key.
+Deleting `CODETINDER_AUTH_KEY` makes the stored credential unreadable for good.
+
+`auth` also runs in a script; you still approve the upload in a browser, at the link it prints:
 
 ```sh
-CODETINDER_CLAUDE_CODE_OAUTH_TOKEN=… npx codetinder auth --repo owner/repo --agent claude --mode subscription --yes
-npx codetinder auth --agent codex --mode subscription --dry-run   # what it would set, and how by hand
+CODETINDER_OPENAI_API_KEY=… npx codetinder auth --repo owner/repo --agent codex --mode api-key --yes
+npx codetinder auth --agent codex --mode subscription --dry-run   # what it would change
 ```
 
-## In GitHub Actions
-
-The workflow in the setup pull request runs these; there is nothing to call yourself.
+The workflow runs the other two commands:
 
 - `codetinder generate` makes a round for a pull request. The agent picks a function and writes small
   changes to it, and the cards your project's tests pass on go up to swipe.
@@ -65,6 +69,11 @@ its agent configuration. It may read the copy, and edit it for a rewrite, but is
 gets its own credential and no other secret of the job, and your install and test commands get none.
 Those run from the repository's root with the files under test in `CODETINDER_TARGET_FILES` (a JSON
 array) and, when there is one, its path in `CODETINDER_TARGET_FILE`.
+
+Each run fetches the ciphertext from codetinder.dev, proving which repository it is with GitHub's OIDC
+token, and decrypts it with `CODETINDER_AUTH_KEY` inside the job. The decrypted credential is masked in
+the job's log (`::add-mask::`). When an agent renews its login, the new one is encrypted and saved
+straight after that prompt, so a run that fails later doesn't lose it.
 
 `agy` isn't on npm: when `CODETINDER_AGENT` is set to `agy`, the generated workflow installs it
 automatically from `https://antigravity.google/cli/install.sh` before running CodeTinder.

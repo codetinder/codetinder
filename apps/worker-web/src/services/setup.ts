@@ -45,6 +45,7 @@ import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Result from 'effect/Result';
 import { AppInstallUrlConfig } from '../platform/config';
+import { AgentAuth } from './agent-auth';
 import { Repositories, requireWrite, toProjectId } from './repositories';
 import { RoundStore } from './round-store';
 import { asAppCall, asUserCall } from './upstream';
@@ -131,6 +132,7 @@ export class Setup extends Context.Service<
       const github = yield* GitHubClient;
       const repositories = yield* Repositories;
       const store = yield* RoundStore;
+      const agentAuth = yield* AgentAuth;
       const appInstallUrl = yield* AppInstallUrlConfig;
 
       const requireInstalled = Effect.fnUntraced(function* (repo: UserRepo) {
@@ -230,7 +232,7 @@ export class Setup extends Context.Service<
           const repo = yield* repositories.findForUser(request);
           yield* requireInstalled(repo);
           const { accessToken: token } = request.user;
-          const [progress, principles, recentRounds] = yield* Effect.all(
+          const [progress, principles, recentRounds, storedAuth] = yield* Effect.all(
             [
               asUserCall(github.getSetupProgress({ token, repos: [repo] })),
               asUserCall(
@@ -243,6 +245,7 @@ export class Setup extends Context.Service<
                 }),
               ),
               store.listRounds(toProjectId(repo.id), RECENT_ROUNDS),
+              agentAuth.getSummary(toProjectId(repo.id)),
             ],
             { concurrency: 'unbounded' },
           );
@@ -256,6 +259,7 @@ export class Setup extends Context.Service<
               ...round,
               createdAt: DateTime.formatIso(DateTime.makeUnsafe(createdAt)),
             })),
+            ...(Option.isSome(storedAuth) ? { agentAuth: storedAuth.value } : {}),
           };
         }),
 
