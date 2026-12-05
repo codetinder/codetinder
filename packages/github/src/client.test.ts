@@ -57,7 +57,6 @@ const pullJson = (changes: Record<string, unknown> = {}) => ({
   head: { sha: 'a'.repeat(40), ref: 'feature/x', repo: { id: 42 } },
   base: { ref: 'main', sha: 'b'.repeat(40), repo: { id: 42 } },
   merged_at: null,
-  merge_commit_sha: 'd'.repeat(40),
   ...changes,
 });
 
@@ -298,11 +297,18 @@ describe('pull requests', () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect('knows what a merged PR became, and takes no test merge for that', () => {
+  it.effect('asks GraphQL what a merged PR became, as REST no longer says', () => {
     const { layer } = withClient({
       'GET /repos/acme/web/pulls/5': { json: pullJson() },
       'GET /repos/acme/web/pulls/6': {
         json: pullJson({ state: 'closed', merged_at: '2026-01-01T00:00:00Z' }),
+      },
+      'POST /graphql': ({ body }) => {
+        const { variables } = JSON.parse(body) as { variables: unknown };
+        expect(variables).toEqual({ owner: 'acme', name: 'web', number: 6 });
+        return {
+          json: { data: { repository: { pullRequest: { mergeCommit: { oid: 'd'.repeat(40) } } } } },
+        };
       },
     });
     return Effect.gen(function* () {

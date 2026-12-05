@@ -162,8 +162,6 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
       repo: { id: REPO_ID },
     },
     merged_at: pull.merged === undefined ? null : '2026-01-01T00:00:00Z',
-    // GitHub names a test merge of an open one here.
-    merge_commit_sha: pull.merged?.commitSha ?? sha1('a test merge'),
   });
 
   const commentJson = ({ id, issue, body, username, appId }: Comment) => ({
@@ -277,7 +275,15 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
     );
   };
 
-  const graphql = () => {
+  const graphql = ({ body }: GitHubRequest) => {
+    const { query, variables } = JSON.parse(body);
+    if (query.includes('mergeCommit')) {
+      const pull = pulls.find(candidate => candidate.number === variables.number);
+      const pullRequest = pull && {
+        mergeCommit: pull.merged === undefined ? null : { oid: pull.merged.commitSha },
+      };
+      return answer({ data: { repository: { pullRequest: pullRequest ?? null } } });
+    }
     const open = (branch: string) => ({
       nodes: pulls
         .filter(pull => pull.headBranch === branch && pull.state === 'open')

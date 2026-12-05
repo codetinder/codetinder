@@ -2,7 +2,14 @@ import * as Effect from 'effect/Effect';
 import * as HttpClientRequest from 'effect/http/HttpClientRequest';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
-import { type GitHubApi, type GitHubError, missingAsNone, type RepoAccess, repoPath } from '../api';
+import {
+  type GitHubApi,
+  type GitHubError,
+  GitHubUnavailableError,
+  missingAsNone,
+  type RepoAccess,
+  repoPath,
+} from '../api';
 
 const PullRequestSchema = Schema.Struct({
   number: Schema.Int,
@@ -21,8 +28,25 @@ const PullRequestSchema = Schema.Struct({
     repo: Schema.Struct({ id: Schema.Int }),
   }),
   merged_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  // Of an open PR, a test merge that is on no branch.
-  merge_commit_sha: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+
+// REST API version 2026-03-10 no longer names the merge commit of a pull request; GraphQL does.
+const MERGE_COMMIT_QUERY = `query ($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { mergeCommit { oid } } }
+}`;
+
+const MergeCommitAnswerSchema = Schema.Struct({
+  data: Schema.NullOr(
+    Schema.Struct({
+      repository: Schema.NullOr(
+        Schema.Struct({
+          pullRequest: Schema.NullOr(
+            Schema.Struct({ mergeCommit: Schema.NullOr(Schema.Struct({ oid: Schema.String })) }),
+          ),
+        }),
+      ),
+    }),
+  ),
 });
 
 export type PullRequest = {
@@ -38,16 +62,10 @@ export type PullRequest = {
   readonly merged?: { readonly commitSha: string; readonly baseSha: string };
 };
 
-const toPullRequest = ({
-  number,
-  html_url: url,
-  state,
-  draft,
-  head,
-  base,
-  merged_at: mergedAt,
-  merge_commit_sha: mergeCommitSha,
-}: typeof PullRequestSchema.Type): PullRequest => ({
+const toPullRequest = (
+  { number, html_url: url, state, draft, head, base }: typeof PullRequestSchema.Type,
+  mergeCommitSha: string | undefined,
+): PullRequest => ({
   number,
   url,
   isOpen: state === 'open',
@@ -56,9 +74,7 @@ const toPullRequest = ({
   headSha: head.sha,
   headBranch: head.ref,
   baseBranch: base.ref,
-  ...(typeof mergedAt === 'string' && typeof mergeCommitSha === 'string'
-    ? { merged: { commitSha: mergeCommitSha, baseSha: base.sha } }
-    : {}),
+  ...(mergeCommitSha !== undefined && { merged: { commitSha: mergeCommitSha, baseSha: base.sha } }),
 });
 
 const ChangedFilesSchema = Schema.Array(
@@ -133,7 +149,7 @@ export const findOpenPr = Effect.fnUntraced(function* (
   );
   return Option.fromUndefinedOr(
     pullRequests
-      .map(toPullRequest)
+      .map(open => toPullRequest(open, undefined))
       .find(pullRequest => !pullRequest.isFromFork && pullRequest.headBranch === headBranch),
   );
 });
@@ -143,14 +159,35 @@ export const pullRequests = (
   { appId }: { readonly appId: string },
 ): PullRequestsMethods => ({
   getPullRequest: Effect.fn('GitHubClient.getPullRequest')(function* ({ prNumber, ...repository }) {
-    const pullRequest = yield* missingAsNone(
+    const found = yield* missingAsNone(
       api.json(
         repository.token,
         HttpClientRequest.get(`${repoPath(repository)}/pulls/${prNumber}`),
         PullRequestSchema,
       ),
     );
-    return Option.map(pullRequest, toPullRequest);
+    if (Option.isNone(found)) return Option.none();
+    const pullRequest = found.value;
+    if (typeof pullRequest.merged_at !== 'string') {
+      return Option.some(toPullRequest(pullRequest, undefined));
+    }
+    const { data } = yield* api.json(
+      repository.token,
+      HttpClientRequest.post('/graphql').pipe(
+        HttpClientRequest.bodyJsonUnsafe({
+          query: MERGE_COMMIT_QUERY,
+          variables: { owner: repository.owner, name: repository.repo, number: prNumber },
+        }),
+      ),
+      MergeCommitAnswerSchema,
+    );
+    const mergeCommit = data?.repository?.pullRequest?.mergeCommit;
+    if (mergeCommit === undefined || mergeCommit === null) {
+      return yield* new GitHubUnavailableError({
+        message: `GitHub didn't name the commit #${prNumber} was merged as`,
+      });
+    }
+    return Option.some(toPullRequest(pullRequest, mergeCommit.oid));
   }),
 
   findOpenPrByBranch: Effect.fn('GitHubClient.findOpenPrByBranch')(branch =>
