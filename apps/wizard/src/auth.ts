@@ -321,8 +321,10 @@ export const extractClaudeToken = (raw: string): Option.Option<string> => {
   for (let index = 0; index < lines.length; index += 1) {
     index = collectCandidatesFromLine(lines, index, tokens);
   }
-  const [only, extra] = tokens;
-  return only !== undefined && extra === undefined ? Option.some(only) : Option.none();
+  const [firstToken, secondToken] = tokens;
+  return firstToken !== undefined && secondToken === undefined
+    ? Option.some(firstToken)
+    : Option.none();
 };
 
 const ptyClaudeSetupCommand = (
