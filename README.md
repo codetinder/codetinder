@@ -81,7 +81,8 @@ On each pull request:
    strengthening, weakening or dropping principles.
 5. **Rewrite.** Your agent rewrites the pull request's changed code to the learned principles. The
    rewrite must pass the project's test command too, then lands as a proposal pull request (or a
-   commit on the branch if configured).
+   commit on the branch if configured). Merged already? The proposal goes into the branch your pull
+   request was merged into.
 
 Tests are the gate, not a proof: a card or rewrite is only as safe as the project's test command
 is thorough. Taste is function-level only, no architecture or folder structure yet.

@@ -55,7 +55,9 @@ const pullJson = (changes: Record<string, unknown> = {}) => ({
   state: 'open',
   draft: false,
   head: { sha: 'a'.repeat(40), ref: 'feature/x', repo: { id: 42 } },
-  base: { ref: 'main', repo: { id: 42 } },
+  base: { ref: 'main', sha: 'b'.repeat(40), repo: { id: 42 } },
+  merged_at: null,
+  merge_commit_sha: 'd'.repeat(40),
   ...changes,
 });
 
@@ -293,6 +295,24 @@ describe('pull requests', () => {
       expect(Option.getOrThrow(yield* get(6)).isFromFork).toBe(true);
       expect(Option.getOrThrow(yield* get(7))).toMatchObject({ isFromFork: true, isOpen: false });
       expect(yield* get(8)).toEqual(Option.none());
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect('knows what a merged PR became, and takes no test merge for that', () => {
+    const { layer } = withClient({
+      'GET /repos/acme/web/pulls/5': { json: pullJson() },
+      'GET /repos/acme/web/pulls/6': {
+        json: pullJson({ state: 'closed', merged_at: '2026-01-01T00:00:00Z' }),
+      },
+    });
+    return Effect.gen(function* () {
+      const client = yield* GitHubClient;
+      const get = (prNumber: number) => client.getPullRequest({ ...repository, prNumber });
+      expect(Option.getOrThrow(yield* get(5)).merged).toBeUndefined();
+      expect(Option.getOrThrow(yield* get(6))).toMatchObject({
+        isOpen: false,
+        merged: { commitSha: 'd'.repeat(40), baseSha: 'b'.repeat(40) },
+      });
     }).pipe(Effect.provide(layer));
   });
 

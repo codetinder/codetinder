@@ -21,6 +21,7 @@ type PullRequest = {
   draft: boolean;
   /** Read from the branch unless set, for a fork's. */
   headSha?: string;
+  merged?: { commitSha: string; baseSha: string };
 };
 type Comment = { id: number; issue: number; body: string; username: string; appId: number | null };
 type Permission = 'admin' | 'write' | 'read' | 'none';
@@ -125,6 +126,20 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
     return opened;
   };
 
+  /** Squashes a pull request into its base, and deletes its branch as many repositories do. */
+  const mergePull = (number: number) => {
+    const pull = pulls.find(candidate => candidate.number === number);
+    const headSha = branches.get(pull?.headBranch ?? '');
+    const baseSha = branches.get(pull?.base ?? '');
+    if (pull === undefined || headSha === undefined || baseSha === undefined) {
+      throw new Error(`#${number} can't be merged`);
+    }
+    const commitSha = push(pull.base, Object.fromEntries(filesAt(headSha) ?? []));
+    Object.assign(pull, { state: 'closed', headSha, merged: { commitSha, baseSha } });
+    branches.delete(pull.headBranch);
+    return { commitSha, baseSha };
+  };
+
   const comment = (issue: number, body: string, username = 'ada') => {
     const posted = { id: state.nextCommentId++, issue, body, username, appId: null };
     comments.push(posted);
@@ -141,7 +156,14 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
       ref: pull.headBranch,
       repo: { id: pull.headRepoId },
     },
-    base: { ref: pull.base, repo: { id: REPO_ID } },
+    base: {
+      ref: pull.base,
+      sha: pull.merged?.baseSha ?? branches.get(pull.base) ?? '',
+      repo: { id: REPO_ID },
+    },
+    merged_at: pull.merged === undefined ? null : '2026-01-01T00:00:00Z',
+    // GitHub names a test merge of an open one here.
+    merge_commit_sha: pull.merged?.commitSha ?? sha1('a test merge'),
   });
 
   const commentJson = ({ id, issue, body, username, appId }: Comment) => ({
@@ -174,8 +196,8 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
   };
 
   const changedFiles = (pull: PullRequest) => {
-    const head = filesAt(branches.get(pull.headBranch) ?? '') ?? new Map();
-    const base = filesAt(branches.get(pull.base) ?? '') ?? new Map();
+    const head = filesAt(pull.headSha ?? branches.get(pull.headBranch) ?? '') ?? new Map();
+    const base = filesAt(pull.merged?.baseSha ?? branches.get(pull.base) ?? '') ?? new Map();
     return [...head]
       .filter(([path, file]) => base.get(path)?.content !== file.content)
       .map(([filename]) => ({ filename, status: 'modified' }));
@@ -490,6 +512,7 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
     commits,
     push,
     openPull,
+    mergePull,
     comment,
     /** A file on a branch: its content and mode. */
     fileOn: (branch: string, path: string) => filesAt(branches.get(branch) ?? '')?.get(path),

@@ -162,7 +162,7 @@ const summaryOf = (reply: string): string =>
 const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
   root,
   config,
-  start: { prNumber, baseBranch, headSha, changedFiles },
+  start: { prNumber, baseBranch, headSha, baseSha, changedFiles },
   principles,
 }: {
   readonly root: string;
@@ -174,7 +174,12 @@ const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
   if (!changedFiles.some(file => isRewritable(file, scope))) return UNCHANGED;
 
   const driver = yield* AgentDriver;
-  const { diff, files } = yield* readPullRequestChanges({ root, baseBranch, headSha });
+  const { diff, files } = yield* readPullRequestChanges({
+    root,
+    baseBranch,
+    headSha,
+    ...(baseSha === undefined ? {} : { merged: { baseSha, files: changedFiles } }),
+  });
   // The same copy for both tries: the second fixes the first.
   const workspace = yield* makeAgentWorkspace(root);
   const checks = yield* makeProjectChecks(root, config);
@@ -386,6 +391,16 @@ export const learn = Effect.fn('learn.run')(function* ({
   // A refusal here means the ask isn't this run's, so there is nothing of it to report.
   const start = yield* ci.startLearn({ payload: { roundId, askId } });
   yield* learnAndPropose({ root, roundId, askId, start }).pipe(
+    // Once only: what starts from the merge can't be overtaken by it.
+    Effect.catchTag(
+      'ConflictError',
+      Effect.fnUntraced(function* (error) {
+        if (error.reason !== 'PullRequestMerged') return yield* error;
+        yield* Console.log(`${error.message} Learning again from the merged code`);
+        const restarted = yield* ci.startLearn({ payload: { roundId, askId } });
+        yield* learnAndPropose({ root, roundId, askId, start: restarted });
+      }),
+    ),
     // The run's own boundary: whatever broke it, the round's page hears of it.
     Effect.catchCause(cause => {
       if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);

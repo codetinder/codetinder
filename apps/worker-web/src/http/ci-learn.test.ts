@@ -148,7 +148,7 @@ describe('POST /api/ci/learn/start', () => {
     });
   });
 
-  it('knows no round of another repository, and no closed pull request', async () => {
+  it('knows no round of another repository, and no pull request closed without merging', async () => {
     const { world, start, roundId, askId } = await askedWorld();
     const elsewhere = { event_name: 'workflow_dispatch', repository_id: '43' };
     world.github.state.interceptors.set('GET /repositories/43/installation', () =>
@@ -354,6 +354,65 @@ describe('POST /api/ci/learn/propose', () => {
     expect(proposed.status).toBe(200);
     expect(proposed.body).not.toHaveProperty('commentUrl');
     expect((await learn())._tag).toBe('Learned');
+  });
+});
+
+describe('a merged pull request', () => {
+  it('is learned from the commit it became, whose branch may be gone', async () => {
+    const { world, prNumber, branch, start, propose, learn } = await askedWorld();
+    const { commitSha, baseSha } = world.github.mergePull(prNumber);
+    const started = await start();
+    expect(started).toMatchObject({
+      status: 200,
+      body: {
+        baseBranch: 'main',
+        headBranch: 'main',
+        headSha: commitSha,
+        roundHeadSha: commitSha,
+        baseSha,
+      },
+    });
+    expect(started.body.changedFiles).toContain('src/sum.ts');
+
+    // Asked to push, it still only proposes: the branch to push to is now `main`.
+    const proposed = await propose({ headSha: commitSha, proposalMode: 'push' });
+    expect(proposed).toMatchObject({ status: 200, body: { delivery: { _tag: 'PullRequest' } } });
+    const { number, url } = proposed.body.delivery;
+    const proposal = world.github.pulls.find(pull => pull.number === number);
+    expect(proposal).toMatchObject({ headBranch: branch, base: 'main' });
+    expect(proposal?.body).toContain('into `main`');
+    expect(world.github.branches.get('main')).toBe(commitSha);
+    expect(world.github.commits.get(world.github.branches.get(branch) ?? '')?.parents).toEqual([
+      commitSha,
+    ]);
+    expect(notesOn(world, prNumber)[0]?.body).toContain('into `main` to accept');
+    expect(await learn()).toEqual({ _tag: 'Learned', deliveryUrl: url });
+  });
+
+  it('keeps telling the run of commits pushed after the round', async () => {
+    const { world, prNumber, headSha, start } = await askedWorld();
+    world.github.push('feature/x', { 'src/new.ts': 'export {};\n' });
+    const { commitSha } = world.github.mergePull(prNumber);
+    expect((await start()).body).toMatchObject({ headSha: commitSha, roundHeadSha: headSha });
+  });
+
+  it('sends back a run it was merged under, which starts the same ask again', async () => {
+    const { world, prNumber, branch, start, propose } = await askedWorld();
+    await start();
+    const { commitSha } = world.github.mergePull(prNumber);
+    expect(await propose()).toMatchObject({
+      status: 409,
+      body: { code: 'ConflictError', reason: 'PullRequestMerged' },
+    });
+    expect(world.github.branches.has(branch)).toBe(false);
+    expect((await start()).body.headSha).toBe(commitSha);
+    expect((await propose({ headSha: commitSha })).status).toBe(200);
+  });
+
+  it('can still be asked about with Done', async () => {
+    const { world, prNumber, press, start } = await askedWorld();
+    world.github.mergePull(prNumber);
+    expect((await start(await press({ c1: 'dislike' }), '9002')).status).toBe(200);
   });
 });
 

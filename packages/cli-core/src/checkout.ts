@@ -56,23 +56,31 @@ export const checkoutPullRequest = Effect.fn('checkout.checkoutPullRequest')(fun
   yield* git(root, ['checkout', '--quiet', '--detach', headSha]);
 });
 
-/** What the pull request changes: its diff, and the files in it. */
+/**
+ * What the pull request changes: its diff, and the files in it. A merged one is compared with
+ * `merged.baseSha`, in its own files only: others may have merged theirs in between.
+ */
 export const readPullRequestChanges = Effect.fn('checkout.readPullRequestChanges')(function* ({
   root,
   baseBranch,
   headSha,
+  merged,
 }: {
   readonly root: string;
   readonly baseBranch: string;
   readonly headSha: string;
+  readonly merged?: { readonly baseSha: string; readonly files: readonly string[] };
 }) {
   const diff = (...flags: string[]) =>
     git(root, [
+      '--literal-pathspecs',
       'diff',
       '--no-ext-diff',
       '--no-textconv',
       ...flags,
-      `${remoteBranch(baseBranch)}...${headSha}`,
+      `${merged?.baseSha ?? remoteBranch(baseBranch)}...${headSha}`,
+      '--',
+      ...(merged?.files ?? []),
     ]);
   const names = yield* diff('--name-only', '-z');
   const files = names.split('\0').filter(file => file !== '');

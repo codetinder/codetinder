@@ -33,6 +33,7 @@ import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Result from 'effect/Result';
 import { OriginConfig, roundUrl } from '../platform/config';
+import { proposalTarget } from './proposal-target';
 import { Repositories } from './repositories';
 import { RoundStore } from './round-store';
 import { asAppCall } from './upstream';
@@ -138,15 +139,19 @@ export class CiLearn extends Context.Service<
         message: 'A newer Done replaced this ask, so another run learns the round.',
       });
 
-      const findOpenPr = Effect.fnUntraced(function* (access: RepoAccess, prNumber: number) {
+      const findPrAndTarget = Effect.fnUntraced(function* (access: RepoAccess, prNumber: number) {
         const pullRequest = yield* asAppCall(github.getPullRequest({ ...access, prNumber }));
-        if (Option.isNone(pullRequest) || !pullRequest.value.isOpen) {
-          return yield* new ConflictError({ message: `Pull request #${prNumber} is closed.` });
+        const target = Option.flatMap(pullRequest, proposalTarget);
+        if (Option.isNone(pullRequest) || Option.isNone(target)) {
+          return yield* new ConflictError({
+            reason: 'PullRequestClosed',
+            message: `Pull request #${prNumber} was closed without merging.`,
+          });
         }
         if (pullRequest.value.isFromFork) {
           return yield* new ConflictError({ message: `Pull request #${prNumber} is from a fork.` });
         }
-        return pullRequest.value;
+        return { pullRequest: pullRequest.value, target: target.value };
       });
 
       const finishAsk = (
@@ -190,7 +195,7 @@ export class CiLearn extends Context.Service<
           }
           const access = yield* repositories.accessForRun(run);
           const { prNumber } = stored;
-          const { headSha, headBranch, baseBranch } = yield* findOpenPr(access, prNumber);
+          const { pullRequest, target } = yield* findPrAndTarget(access, prNumber);
           const changedFiles = yield* asAppCall(
             github.listPullRequestFiles({ ...access, prNumber }),
           );
@@ -199,7 +204,7 @@ export class CiLearn extends Context.Service<
             askId,
             change: ({ ended: _ended, ...ask }, nowMs) => ({
               ...ask,
-              headSha,
+              headSha: target.sha,
               startedAt: nowMs,
               workflowRunId: run.workflowRunId,
               workflowRunUrl: `https://github.com/${run.fullName}/actions/runs/${run.workflowRunId}`,
@@ -209,10 +214,12 @@ export class CiLearn extends Context.Service<
           return {
             round: stored.round,
             prNumber,
-            baseBranch,
-            headBranch,
-            headSha,
-            roundHeadSha: stored.headSha,
+            baseBranch: pullRequest.baseBranch,
+            headBranch: target.branch,
+            headSha: target.sha,
+            // A merge gives the round's code a new commit, which is not a change since the round.
+            roundHeadSha: pullRequest.headSha === stored.headSha ? target.sha : stored.headSha,
+            ...(pullRequest.merged === undefined ? {} : { baseSha: pullRequest.merged.baseSha }),
             changedFiles,
             swipes: started.value.swipes.map(({ updatedAt, ...developer }) => ({
               ...developer,
@@ -246,7 +253,15 @@ export class CiLearn extends Context.Service<
           }
 
           const access = yield* repositories.accessForRun(run);
-          const pullRequest = yield* findOpenPr(access, prNumber);
+          const { pullRequest, target } = yield* findPrAndTarget(access, prNumber);
+          const isMerged = pullRequest.merged !== undefined;
+          // The run's files are whole, so on the merge they could undo what others changed in them.
+          if (isMerged && learnAsk.headSha !== target.sha) {
+            return yield* new ConflictError({
+              reason: 'PullRequestMerged',
+              message: `Pull request #${prNumber} was merged during this run.`,
+            });
+          }
           const changedFiles = yield* asAppCall(
             github.listPullRequestFiles({ ...access, prNumber }),
           );
@@ -284,13 +299,14 @@ export class CiLearn extends Context.Service<
               ...change,
               // One branch a round, so a retry, or a later ask, updates the proposal it left.
               branch: `${CODETINDER_BRANCH_PREFIX}learn-${roundId}`,
-              base: pullRequest.headBranch,
+              base: target.branch,
               title,
               body: githubProposalDescription({
                 prNumber,
                 roundUrl: roundUrl(origin, roundId),
                 summary:
                   rewrite._tag === 'Applied' ? rewrite.summary : 'Updates the principles doc.',
+                targetBranch: target.branch,
               }),
             })
             .pipe(
@@ -299,8 +315,9 @@ export class CiLearn extends Context.Service<
               ),
             );
           const delivered =
-            payload.proposalMode === 'push'
-              ? github.pushCommit({ ...change, branch: pullRequest.headBranch }).pipe(
+            // `push` is leave to commit to the pull request's branch, never to the one it went into.
+            payload.proposalMode === 'push' && !isMerged
+              ? github.pushCommit({ ...change, branch: target.branch }).pipe(
                   Effect.map(({ sha }): GitHubDelivery => ({ _tag: 'Pushed', sha })),
                   Effect.catchTag('BranchMovedError', () => asPullRequest),
                 )
@@ -331,6 +348,7 @@ export class CiLearn extends Context.Service<
                 writtenRules: payload.writtenRuleUpdates,
                 rewrite,
                 delivery,
+                targetBranch: target.branch,
               }),
             })
             .pipe(asAppCall, Effect.option);

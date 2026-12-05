@@ -22,6 +22,7 @@ import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import { learnState } from './learn-ask';
+import { proposalTarget } from './proposal-target';
 import { Repositories, requireWrite } from './repositories';
 import { RoundStore } from './round-store';
 import { asAppCall } from './upstream';
@@ -162,16 +163,17 @@ export class BrowserRounds extends Context.Service<
           const pullRequest = yield* asAppCall(
             github.getPullRequest({ ...access, prNumber: stored.prNumber }),
           );
-          if (Option.isNone(pullRequest) || !pullRequest.value.isOpen) {
+          const target = Option.flatMap(pullRequest, proposalTarget);
+          if (Option.isNone(target)) {
             return yield* new ConflictError({
               reason: 'PullRequestClosed',
-              message: `Pull request #${stored.prNumber} is closed, so there is nothing to rewrite.`,
+              message: `Pull request #${stored.prNumber} was closed without merging, so there is nothing to rewrite.`,
             });
           }
 
           const { id: askId } = yield* store.recordDone({
             roundId,
-            headSha: pullRequest.value.headSha,
+            headSha: target.value.sha,
           });
           const started = yield* github
             .dispatchLearnWorkflow({ ...access, defaultBranch: repo.defaultBranch, roundId, askId })

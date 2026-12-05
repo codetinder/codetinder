@@ -1,6 +1,6 @@
 import type { AskId, RoundId } from '@codetinder/api';
 import { CiLearnStartPayloadSchema } from '@codetinder/api/github';
-import { readWrittenRules } from '@codetinder/cli-core';
+import { git, readWrittenRules } from '@codetinder/cli-core';
 import { PRINCIPLES_PATH, renderPrinciplesDoc } from '@codetinder/core';
 import { assert, describe, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
@@ -10,6 +10,7 @@ import * as Schema from 'effect/Schema';
 import type { AgentPrompt } from './agent';
 import { learn } from './learn';
 import {
+  commitFiles,
   consoleText,
   fakeAgent,
   makeCheckout,
@@ -183,6 +184,22 @@ const runLearn = ({
     };
   }).pipe(Effect.scoped, Effect.provide(testLayer()));
 
+/**
+ * Squashes the pull request into `main` on `origin`, after a change of someone else's, and deletes
+ * its branch. The run's own checkout has none of it.
+ */
+const mergeOnOrigin = Effect.fnUntraced(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const origin = (yield* git(root, ['remote', 'get-url', 'origin'])).trim();
+  const clone = yield* fs.makeTempDirectoryScoped();
+  yield* git(clone, ['clone', '--quiet', origin, '.']);
+  const baseSha = (yield* git(clone, ['rev-parse', 'HEAD'])).trim();
+  yield* commitFiles(clone, { 'src/theirs.js': 'export const theirs = 1;\n' });
+  const commitSha = yield* commitFiles(clone, { 'src/grade.js': FUNCTION });
+  yield* git(clone, ['push', '--quiet', 'origin', 'main', ':feature']);
+  return { baseSha, commitSha };
+});
+
 describe('learn', () => {
   it.live('proposes the principles, the written rule and the tested rewrite of the swipes', () =>
     Effect.gen(function* () {
@@ -348,6 +365,78 @@ describe('learn', () => {
       assert.strictEqual(prompts.length, 2);
       assert.include(reports[0], { roundId, askId, outcome: 'Failed' });
     }),
+  );
+
+  it.live('learns again from the merged code when the pull request is merged under it', () =>
+    Effect.gen(function* () {
+      const { root, headSha } = yield* makeCheckout({
+        base: {
+          '.codetinder/config.json': JSON.stringify({ ...CONFIG, install: 'true', test: 'true' }),
+          'AGENTS.md': '# Rules\n\nAlways write an else branch.\n',
+        },
+        change: { 'src/grade.js': FUNCTION },
+      });
+      const { baseSha, commitSha } = yield* mergeOnOrigin(root);
+      const open = { headBranch: 'feature', headSha, roundHeadSha: headSha };
+      const merged = {
+        headBranch: 'main',
+        headSha: commitSha,
+        roundHeadSha: commitSha,
+        baseSha,
+      };
+      const server = scriptedServer(({ route, body }) => {
+        if (route === 'POST /api/ci/learn/start') {
+          return {
+            body: {
+              round: ROUND,
+              prNumber: 7,
+              baseBranch: 'main',
+              changedFiles: ['src/grade.js'],
+              swipes: SWIPES,
+              evidence: [],
+              ...(server.bodiesOf(route).length === 1 ? open : merged),
+            },
+          };
+        }
+        if (Object(body).headSha === headSha) {
+          return {
+            status: 409,
+            body: { code: 'ConflictError', reason: 'PullRequestMerged', message: 'Merged.' },
+          };
+        }
+        return {
+          body: {
+            delivery: { _tag: 'PullRequest', number: 8, url: 'https://github.com/o/r/pull/8' },
+          },
+        };
+      });
+      const agent = fakeAgent(prompt =>
+        Effect.gen(function* () {
+          if (prompt.mode === 'read-only') return JSON.stringify(LEARNED);
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.writeFileString(`${prompt.cwd}/src/grade.js`, REWRITTEN);
+          return '{"summary":"Returns early","appliedPrincipleIds":["guard-clauses"]}';
+        }).pipe(Effect.orDie),
+      );
+      yield* learn({ root, roundId, askId }).pipe(
+        Effect.provide(server.layer),
+        Effect.provide(agent.layer),
+      );
+
+      const proposals = server.bodiesOf('POST /api/ci/learn/propose').map(body => Object(body));
+      assert.deepStrictEqual(
+        proposals.map(proposal => proposal.headSha),
+        [headSha, commitSha],
+      );
+      assert.deepStrictEqual(proposals[1].rewrittenFiles, [
+        { path: 'src/grade.js', content: REWRITTEN },
+      ]);
+      assert.deepStrictEqual(server.bodiesOf('POST /api/ci/learn/report'), []);
+      // The change is in `main` by then, so the agent is shown it against what `main` was before.
+      const rewritePrompt = agent.prompts.at(-1)?.prompt ?? '';
+      assert.include(rewritePrompt, '+export function grade(score)');
+      assert.notInclude(rewritePrompt, 'theirs');
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 
   it.live('reports a failure when the proposal is refused', () =>

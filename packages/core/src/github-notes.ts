@@ -216,6 +216,7 @@ export const githubLearnNote = ({
   writtenRules,
   rewrite,
   delivery,
+  targetBranch,
 }: {
   readonly tone: ProjectConfig['tone'];
   readonly askId: string;
@@ -224,6 +225,7 @@ export const githubLearnNote = ({
   readonly writtenRules: readonly WrittenRuleUpdate[];
   readonly rewrite: RewriteOutcome;
   readonly delivery: GitHubDelivery;
+  readonly targetBranch: string;
 }): string => {
   const marker = learnCommentMarker(askId);
   const heading = (() => {
@@ -238,7 +240,7 @@ export const githubLearnNote = ({
   })();
   const deliveryLine =
     delivery._tag === 'PullRequest'
-      ? `Review and merge **[#${delivery.number}](${delivery.url})** into this pull request's branch to accept.`
+      ? `Review and merge **[#${delivery.number}](${delivery.url})** into ${code(targetBranch)} to accept.`
       : `Committed directly to this pull request's branch as ${code(delivery.sha.slice(0, 7))}.`;
 
   return [
@@ -261,10 +263,12 @@ export const githubProposalDescription = ({
   prNumber,
   roundUrl,
   summary,
+  targetBranch,
 }: {
   readonly prNumber: number;
   readonly roundUrl: string;
   readonly summary: string;
+  readonly targetBranch: string;
 }): string =>
   `💘 **Proposed by CodeTinder for #${prNumber}**
 
@@ -272,7 +276,7 @@ Learned from [this swiped round](${roundUrl}).
 
 ${plain(summary)}
 
-Merge this pull request into #${prNumber}'s branch to accept the updated \`${PRINCIPLES_PATH}\` and rewrite, or close it to pass.
+Merge this pull request into ${code(targetBranch)} to accept the updated \`${PRINCIPLES_PATH}\` and rewrite, or close it to pass.
 `;
 
 export type GitHubLearnNoteInput = Omit<LearnOutcome, '_tag'>;

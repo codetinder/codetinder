@@ -15,7 +15,14 @@ const PullRequestSchema = Schema.Struct({
     // Null when the fork it came from is gone.
     repo: Schema.NullOr(Schema.Struct({ id: Schema.Int })),
   }),
-  base: Schema.Struct({ ref: Schema.String, repo: Schema.Struct({ id: Schema.Int }) }),
+  base: Schema.Struct({
+    ref: Schema.String,
+    sha: Schema.String,
+    repo: Schema.Struct({ id: Schema.Int }),
+  }),
+  merged_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  // Of an open PR, a test merge that is on no branch.
+  merge_commit_sha: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
 export type PullRequest = {
@@ -27,6 +34,8 @@ export type PullRequest = {
   readonly headSha: string;
   readonly headBranch: string;
   readonly baseBranch: string;
+  /** The commit it became on `baseBranch`, and one `baseBranch` was at before. */
+  readonly merged?: { readonly commitSha: string; readonly baseSha: string };
 };
 
 const toPullRequest = ({
@@ -36,6 +45,8 @@ const toPullRequest = ({
   draft,
   head,
   base,
+  merged_at: mergedAt,
+  merge_commit_sha: mergeCommitSha,
 }: typeof PullRequestSchema.Type): PullRequest => ({
   number,
   url,
@@ -45,6 +56,9 @@ const toPullRequest = ({
   headSha: head.sha,
   headBranch: head.ref,
   baseBranch: base.ref,
+  ...(typeof mergedAt === 'string' && typeof mergeCommitSha === 'string'
+    ? { merged: { commitSha: mergeCommitSha, baseSha: base.sha } }
+    : {}),
 });
 
 const ChangedFilesSchema = Schema.Array(

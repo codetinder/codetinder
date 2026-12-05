@@ -35,7 +35,7 @@ export const doneFailure = ({
   const conflictReason = error?._tag === 'ConflictError' ? error.reason : undefined;
   if (conflictReason === 'PullRequestClosed') {
     return {
-      text: "This pull request is closed or merged, so Done can't run learn on it.",
+      text: "This pull request was closed without merging, so Done can't run learn on it.",
     };
   }
   if (conflictReason === 'AppNotInstalled' || isAppGone) {

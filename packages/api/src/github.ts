@@ -73,6 +73,7 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()(
 export const ConflictReasonSchema = Schema.Literals([
   'AppNotInstalled',
   'PullRequestClosed',
+  'PullRequestMerged',
   'WorkflowMissing',
   'ActionsUnavailable',
   'EpochMismatch',
@@ -541,13 +542,18 @@ export const CiLearnStartPayloadSchema = Schema.Struct({
   askId: AskIdSchema,
 });
 
+/** Of a merged pull request, the head is the commit it became on `baseBranch`. */
 export const CiLearnStartSuccessSchema = Schema.Struct({
   round: RoundSchema,
   prNumber: Schema.Int,
   baseBranch: Schema.String,
+  /** The branch `headSha` is on. */
   headBranch: Schema.String,
   headSha: CommitShaSchema,
+  /** `headSha`, unless the pull request got new commits after the round. */
   roundHeadSha: CommitShaSchema,
+  /** Once merged, what to compare `headSha` with: `baseBranch` has the change itself. */
+  baseSha: Schema.optionalKey(CommitShaSchema),
   changedFiles: Schema.Array(Schema.String),
   swipes: Schema.Array(CiDeveloperSwipesSchema),
   evidence: Schema.Array(PrincipleEvidenceSchema),

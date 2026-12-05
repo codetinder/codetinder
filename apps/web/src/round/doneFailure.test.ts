@@ -36,10 +36,10 @@ describe('doneFailure', () => {
     });
   });
 
-  it('explains when the pull request is closed or merged', () => {
+  it('explains when the pull request was closed without merging', () => {
     const closed = new ConflictError({ reason: 'PullRequestClosed', message: 'closed' });
     expect(doneFailure({ ...given, error: closed })).toEqual({
-      text: "This pull request is closed or merged, so Done can't run learn on it.",
+      text: "This pull request was closed without merging, so Done can't run learn on it.",
     });
   });
 

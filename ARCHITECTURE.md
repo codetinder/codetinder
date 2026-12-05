@@ -74,6 +74,10 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
     D1's 10 GiB database limit.
   - `publications(round_id, ask_id, kind)` fences learn commits/PRs so retried `proposeLearn` calls
     return the already-created delivery.
+  - Learning survives the merge. Once its pull request is merged, a learn run starts from the commit
+    it became on the base branch, and proposes a pull request into that branch, never a push. A run
+    the merge overtakes is refused with `PullRequestMerged` and starts the same ask again from there.
+    Only a pull request closed without merging can't be learned.
 - **Setup wizard (`apps/wizard`, [`@codetinder/wizard`](apps/wizard/README.md))**: what a person
   runs, as `npx @codetinder/wizard@latest`. It is interactive only, with no subcommands or
   scripting flags.

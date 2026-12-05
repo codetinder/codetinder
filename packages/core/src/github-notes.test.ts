@@ -71,8 +71,10 @@ describe('github notes', () => {
         number: 42,
         url: 'https://github.com/acme/app/pull/42',
       },
+      targetBranch: 'feature/x',
     });
     expect(body).toContain(learnCommentMarker('ask-1'));
     expect(body).toContain('#42');
+    expect(body).toContain('into `feature/x` to accept');
   });
 });
