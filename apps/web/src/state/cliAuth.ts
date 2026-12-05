@@ -1,9 +1,10 @@
 import type { AgentAuthRequestId } from '@codetinder/core';
+import { faultsAsDefects } from '@internal/effect-api';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Atom from 'effect/reactivity/Atom';
 import * as Reactivity from 'effect/reactivity/Reactivity';
-import { ApiClient, faultsAsDefects } from './client';
+import { ApiClient } from './client';
 import { REPOS } from './repos';
 
 export type CliAuthDecision = 'approve' | 'reject';

@@ -1,6 +1,6 @@
 // The waitlist: one endpoint that adds an address, answering the same to one already listed.
 // The Worker (`apps/worker-web`) implements it and the site's form calls it.
-import { coded, ErrorMessageSchema } from '@internal/effect-api';
+import { coded, ErrorMessageSchema, InvalidRequestError } from '@internal/effect-api';
 import * as HttpApi from 'effect/http-api/HttpApi';
 import * as HttpApiEndpoint from 'effect/http-api/HttpApiEndpoint';
 import * as HttpApiGroup from 'effect/http-api/HttpApiGroup';
@@ -16,11 +16,7 @@ import {
   PLATFORMS,
 } from './waitlist-form';
 
-export class InvalidRequestError extends Schema.TaggedError<InvalidRequestError>()(
-  'InvalidRequestError',
-  { message: ErrorMessageSchema },
-  { httpApiStatus: 400 },
-) {}
+export { InvalidRequestError } from '@internal/effect-api';
 
 export class PayloadTooLargeError extends Schema.TaggedError<PayloadTooLargeError>()(
   'PayloadTooLargeError',

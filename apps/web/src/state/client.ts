@@ -11,12 +11,10 @@ import {
 import * as Effect from 'effect/Effect';
 import * as FetchHttpClient from 'effect/http/FetchHttpClient';
 import * as HttpClient from 'effect/http/HttpClient';
-import * as HttpClientError from 'effect/http/HttpClientError';
 import * as HttpApiMiddleware from 'effect/http-api/HttpApiMiddleware';
 import * as Layer from 'effect/Layer';
 import * as Atom from 'effect/reactivity/Atom';
 import * as AtomHttpApi from 'effect/reactivity/AtomHttpApi';
-import * as Schema from 'effect/Schema';
 
 // No request carries the b3 / traceparent headers HttpClient adds by default. A runtime reads its
 // global layers when it first builds, so this runs before any atom can mount.
@@ -47,17 +45,3 @@ export type ApiError =
   | NotFoundError
   | UnauthorizedError
   | UpstreamError;
-
-/**
- * A lost connection or a response that fails its schema is a fault, so it dies, as a query's does.
- * A write then fails only with the errors the API declares.
- */
-export const faultsAsDefects = <A, E, R>(
-  effect: Effect.Effect<A, E | HttpClientError.HttpClientError | Schema.SchemaError, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.catchIf(
-    effect,
-    (error): error is HttpClientError.HttpClientError | Schema.SchemaError =>
-      HttpClientError.isHttpClientError(error) || Schema.isSchemaError(error),
-    Effect.die,
-  );

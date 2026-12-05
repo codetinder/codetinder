@@ -16,6 +16,7 @@
     "@codetinder/core": "workspace:*",
     "@codetinder/ui": "workspace:*",
     "@effect/atom-react": "catalog:",
+    "@internal/effect-api": "workspace:*",
     "@phosphor-icons/react": "catalog:",
     "@tanstack/react-router": "catalog:",
     "effect": "catalog:",

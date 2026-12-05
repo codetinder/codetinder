@@ -19,7 +19,7 @@ import {
   VerdictsSchema,
   WrittenRuleEditSchema,
 } from '@codetinder/core';
-import { coded, ErrorMessageSchema } from '@internal/effect-api';
+import { coded, ErrorMessageSchema, UnauthorizedError } from '@internal/effect-api';
 import * as Context from 'effect/Context';
 import * as HttpApi from 'effect/http-api/HttpApi';
 import * as HttpApiEndpoint from 'effect/http-api/HttpApiEndpoint';
@@ -32,6 +32,8 @@ import * as Schema from 'effect/Schema';
 import { CommitShaSchema, RunIdSchema } from './claims';
 import { AskIdSchema } from './learn';
 import { RoundIdSchema } from './round-id';
+
+export { UnauthorizedError } from '@internal/effect-api';
 
 export const SESSION_COOKIE_NAME = 'codetinder_session';
 
@@ -51,12 +53,6 @@ export const GitHubRepoFullNameSchema = Schema.String.check(
   Schema.isPattern(/^(?!\.{1,2}\/)[A-Za-z0-9._-]{1,100}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/u),
 );
 export type GitHubRepoFullName = typeof GitHubRepoFullNameSchema.Type;
-
-export class UnauthorizedError extends Schema.TaggedError<UnauthorizedError>()(
-  'UnauthorizedError',
-  { message: ErrorMessageSchema },
-  { httpApiStatus: 401 },
-) {}
 
 export class ForbiddenError extends Schema.TaggedError<ForbiddenError>()(
   'ForbiddenError',

@@ -1,3 +1,4 @@
+import * as Num from 'effect/Number';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { WrittenRuleEditSchema } from './agent-instructions';
@@ -252,7 +253,7 @@ const narrowRefusal = (
   const bothWays = contradicting.find(ref => confirming.includes(ref));
   if (bothWays !== undefined) return `it cites "${bothWays}" both for and against the principle`;
   // Each card once: citing a card twice doesn't double its swipes.
-  const swipes = sum([...new Set(contradicting)].map(ref => citations.get(ref) ?? 0));
+  const swipes = Num.sumAll([...new Set(contradicting)].map(ref => citations.get(ref) ?? 0));
   if (swipes < MIN_EXCEPTION_SWIPES) {
     const swipeNoun = swipes === 1 ? 'swipe' : 'swipes';
     return `the cards it cites against the principle hold ${swipes} ${swipeNoun}; an exception needs ${MIN_EXCEPTION_SWIPES}`;
@@ -416,8 +417,6 @@ export const citationsOf = ({
 
 /** The cards learn could cite, as `task learn` keeps them for `render`. */
 export const CitationsSchema = Schema.Record(Schema.String, Schema.Int);
-
-const sum = (numbers: readonly number[]) => numbers.reduce((total, number) => total + number, 0);
 
 /** What a learn run learned, as `render` applied it: what `propose` commits and reports. */
 export const LearnedSchema = Schema.Struct({

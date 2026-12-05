@@ -1,5 +1,6 @@
+import { faultsAsDefects } from '@internal/effect-api';
 import * as Atom from 'effect/reactivity/Atom';
-import { ApiClient, faultsAsDefects } from './client';
+import { ApiClient } from './client';
 
 /** What names a repo in the API and in the app's URLs. */
 export type RepoName = { readonly owner: string; readonly repo: string };

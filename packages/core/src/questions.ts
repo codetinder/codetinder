@@ -1,3 +1,4 @@
+import * as Num from 'effect/Number';
 import * as Schema from 'effect/Schema';
 import { PrincipleIdSchema, StatementSchema } from './principles';
 import type { Round, Stance } from './round';
@@ -50,8 +51,8 @@ export const questionsOf = (
   const votes = (cardTallies: readonly CardTally[], stance: Stance) => {
     const withStance = cardTallies.filter(({ card }) => card.stance === stance);
     return {
-      likes: sum(withStance.map(({ likes }) => likes)),
-      dislikes: sum(withStance.map(({ dislikes }) => dislikes)),
+      likes: Num.sumAll(withStance.map(({ likes }) => likes)),
+      dislikes: Num.sumAll(withStance.map(({ dislikes }) => dislikes)),
     };
   };
   return [...Map.groupBy(tallies, ({ card }) => card.principle.id).values()].flatMap(
@@ -69,5 +70,3 @@ export const questionsOf = (
     },
   );
 };
-
-const sum = (numbers: readonly number[]) => numbers.reduce((total, n) => total + n, 0);

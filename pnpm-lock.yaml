@@ -477,6 +477,9 @@ importers:
       '@effect/atom-react':
         specifier: 'catalog:'
         version: 4.0.0(effect@4.0.0)(react@19.3.0)(scheduler@0.27.0)
+      '@internal/effect-api':
+        specifier: workspace:*
+        version: link:../../internal/effect-api
       '@phosphor-icons/react':
         specifier: 'catalog:'
         version: 2.1.10(react-dom@19.3.0(react@19.3.0))(react@19.3.0)

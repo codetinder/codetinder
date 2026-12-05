@@ -1,4 +1,5 @@
 import { type Principle, renderPrinciplesDoc, rulesOf, type Strength } from '@codetinder/core';
+import * as Num from 'effect/Number';
 import type { JudgedCard, RunRecord } from './record';
 
 /**
@@ -80,9 +81,9 @@ export const churnOf = (docs: readonly (readonly Principle[])[]): Churn => {
     };
   });
   return {
-    flipFlops: sum(counts.map(({ flipFlops }) => flipFlops)),
-    readded: sum(counts.map(({ readded }) => readded)),
-    rewordings: sum(counts.map(({ rewordings }) => rewordings)),
+    flipFlops: Num.sumAll(counts.map(({ flipFlops }) => flipFlops)),
+    readded: Num.sumAll(counts.map(({ readded }) => readded)),
+    rewordings: Num.sumAll(counts.map(({ rewordings }) => rewordings)),
   };
 };
 
@@ -103,7 +104,8 @@ export const sizeOf = (principles: readonly Principle[]): DocSize => {
   return {
     principles: rulesOf(principles).length,
     lines: renderPrinciplesDoc(principles).trimEnd().split('\n').length,
-    qualifiersPerPrinciple: principles.length === 0 ? 0 : sum(qualifiers) / principles.length,
+    qualifiersPerPrinciple:
+      principles.length === 0 ? 0 : Num.sumAll(qualifiers) / principles.length,
     maxQualifiers: Math.max(0, ...qualifiers),
   };
 };
@@ -131,5 +133,3 @@ export const scoreRun = ({ steps }: RunRecord): RunScore => {
     learnFailures: steps.filter(({ isLearnFailed }) => isLearnFailed).length,
   };
 };
-
-const sum = (numbers: readonly number[]) => numbers.reduce((total, number) => total + number, 0);

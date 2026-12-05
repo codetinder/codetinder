@@ -1,10 +1,11 @@
 import type { RoundId } from '@codetinder/api';
 import type { Verdicts } from '@codetinder/core';
+import { faultsAsDefects } from '@internal/effect-api';
 import * as Effect from 'effect/Effect';
 import * as Atom from 'effect/reactivity/Atom';
 import * as Reactivity from 'effect/reactivity/Reactivity';
 import * as Schedule from 'effect/Schedule';
-import { ApiClient, faultsAsDefects } from './client';
+import { ApiClient } from './client';
 import { REPOS } from './repos';
 
 /** How often the round's page reads where learning stands while a run learns. */

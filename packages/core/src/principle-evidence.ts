@@ -1,3 +1,4 @@
+import * as Num from 'effect/Number';
 import * as Schema from 'effect/Schema';
 import { unifiedDiff } from './diff';
 import { PrincipleIdSchema } from './principles';
@@ -38,8 +39,6 @@ export type PrincipleEvidence = typeof PrincipleEvidenceSchema.Type;
 /** The ids a round's cards test: the principles whose evidence its learn is shown. */
 export const testedPrinciples = (round: Pick<Round, 'cards'>): ReadonlySet<string> =>
   new Set(round.cards.map(({ principle }) => principle.id));
-
-const sum = (numbers: readonly number[]) => numbers.reduce((total, number) => total + number, 0);
 
 /**
  * The evidence on each of `principleIds` from `rounds`, the rounds before the one being learned,
@@ -95,8 +94,8 @@ export const principleEvidence = ({
     return [
       {
         id,
-        for: sum(cards.map(({ votes }) => votes.for)),
-        against: sum(cards.map(({ votes }) => votes.against)),
+        for: Num.sumAll(cards.map(({ votes }) => votes.for)),
+        against: Num.sumAll(cards.map(({ votes }) => votes.against)),
         confirming: confirming === undefined ? null : earlierCard(confirming),
         contradicting: contradicting === undefined ? null : earlierCard(contradicting),
       },

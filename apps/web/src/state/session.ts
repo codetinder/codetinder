@@ -1,7 +1,8 @@
+import { faultsAsDefects } from '@internal/effect-api';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import { siteUrl } from '../config';
-import { ApiClient, faultsAsDefects } from './client';
+import { ApiClient } from './client';
 import { toastManager } from './toasts';
 
 const DEFAULT_RETURN_PATH = '/projects';
