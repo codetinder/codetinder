@@ -1,5 +1,9 @@
 import type { CliAuthRequestDetail } from '@codetinder/api/github';
-import { type AgentAuthRequestId, AgentAuthRequestIdSchema } from '@codetinder/core';
+import {
+  type AgentAuthRequestId,
+  AgentAuthRequestIdSchema,
+  WIZARD_COMMAND,
+} from '@codetinder/core';
 import { cn, pillVariants } from '@codetinder/ui';
 import { useAtom, useAtomValue } from '@effect/atom-react';
 import { ArrowSquareOutIcon } from '@phosphor-icons/react';
@@ -38,14 +42,18 @@ export const NoRequest = ({ appInstallUrl }: { readonly appInstallUrl?: string }
   if (appInstallUrl === undefined) {
     return (
       <DeadEnd title="No upload request here">
-        <InlineCode markdown="It may have expired, or its repo is one your GitHub account or CodeTinder's GitHub App can't open. Check both, then run `npx codetinder auth` again." />
+        <InlineCode
+          markdown={`It may have expired, or its repo is one your GitHub account or CodeTinder's GitHub App can't open. Check both, then run \`${WIZARD_COMMAND}\` again.`}
+        />
       </DeadEnd>
     );
   }
   return (
     <NoticeFrame title="No upload request here">
       <p className="max-w-[34ch] text-[1.1rem] text-pretty text-ink-soft">
-        <InlineCode markdown="It may have expired, or it may belong to a private repo without CodeTinder's GitHub App installed yet. Install the App and switch back to this tab, or run `npx codetinder auth` again." />
+        <InlineCode
+          markdown={`It may have expired, or it may belong to a private repo without CodeTinder's GitHub App installed yet. Install the App and switch back to this tab, or run \`${WIZARD_COMMAND}\` again.`}
+        />
       </p>
       <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
         <button
@@ -145,6 +153,6 @@ const RequestRead = ({ id }: { readonly id: AgentAuthRequestId }) => {
     .render();
 };
 
-/** Where `npx codetinder auth` sends the browser: the visitor approves or rejects its upload. */
+/** Where `npx @codetinder/wizard@latest` sends the browser: the visitor approves or rejects its upload. */
 export const CliAuthPage = ({ id }: { readonly id: string }) =>
   isRequestId(id) ? <RequestRead key={id} id={id} /> : <NoRequest />;

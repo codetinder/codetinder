@@ -40,12 +40,15 @@ jobs:
       # Every package that has a build, parked ones included, one at a time: three of them build the
       # site, and two builds of it at once overwrite each other's output.
       - run: pnpm build
-      # The published CLI bundles its dependencies; run the built bundle alone from an empty dir.
-      - name: Smoke-test the built CLI bundle
+      # Both published packages bundle their dependencies; run each built bundle alone from an empty dir.
+      - name: Smoke-test the built wizard and runner bundles
         run: |
-          mkdir -p "$RUNNER_TEMP/cli-smoke"
-          cp apps/cli/dist/bin.js "$RUNNER_TEMP/cli-smoke/bin.js"
-          (cd "$RUNNER_TEMP/cli-smoke" && node bin.js --version && node bin.js --help)
+          for app in wizard runner; do
+            dir="$RUNNER_TEMP/${app}-smoke"
+            mkdir -p "$dir"
+            cp "apps/${app}/dist/bin.js" "$dir/bin.js"
+            (cd "$dir" && node bin.js --version && node bin.js --help)
+          done
 
   # The flow runs flow-steps as one downloaded file on its default image's Node 20, with no
   # node_modules. This job builds that file; flow-steps-node20 is what proves it runs there.

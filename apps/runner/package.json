@@ -1,0 +1,52 @@
+{
+  "name": "@codetinder/runner",
+  "version": "0.1.0",
+  "license": "MIT",
+  "homepage": "https://codetinder.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codetinder/codetinder.git",
+    "directory": "apps/runner"
+  },
+  "type": "module",
+  "description": "GitHub Actions runner for CodeTinder: prepares your coding agent, deals swipe cards on pull requests, and learns principles from your swipes. codetinder.dev",
+  "engines": {
+    "node": ">=26"
+  },
+  "bin": {
+    "codetinder-runner": "./dist/bin.js"
+  },
+  "exports": {
+    "./bin": "./dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "THIRD_PARTY_LICENSES"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "prepack": "pnpm build",
+    "runner": "pnpm build && node dist/bin.js",
+    "test": "vitest run",
+    "check:effect": "effect-tsgo diagnostics --project tsconfig.src.json --format text"
+  },
+  "devDependencies": {
+    "@codetinder/api": "workspace:*",
+    "@codetinder/cli-core": "workspace:*",
+    "@codetinder/core": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "tsdown": "catalog:",
+    "vitest": "catalog:",
+    "yaml": "catalog:"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      "./bin": "./dist/bin.js"
+    }
+  }
+}

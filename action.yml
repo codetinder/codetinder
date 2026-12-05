@@ -1,0 +1,57 @@
+name: CodeTinder
+description: >-
+  Run CodeTinder's coding agent inside GitHub Actions to deal swipe cards on pull requests and learn
+  your team's coding principles.
+
+inputs:
+  repo-private-key:
+    description: Repository X25519 private key from GitHub Secrets (CODETINDER_REPO_PRIVATE_KEY).
+    required: true
+  codetinder-url:
+    description: Base URL of the CodeTinder server.
+    required: false
+    default: https://codetinder.dev
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version: '26'
+
+    # Install outside the checked-out repository with repo npm config disabled so a pull request's
+    # .npmrc or node_modules/.bin cannot hijack runner resolution.
+    - name: Install CodeTinder runner
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        NPM_CONFIG_USERCONFIG: /dev/null
+        RUNNER_VERSION: 0.1.0
+      run: npm install --prefix "$RUNNER_TEMP/codetinder-runner" --no-save --ignore-scripts "@codetinder/runner@${RUNNER_VERSION}"
+
+    # Runs without CODETINDER_REPO_PRIVATE_KEY in its environment before the main step.
+    - name: Prepare coding agent
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        CODETINDER_URL: ${{ inputs.codetinder-url }}
+      run: |
+        "$RUNNER_TEMP/codetinder-runner/node_modules/.bin/codetinder-runner" prepare
+
+    - name: Run CodeTinder
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        MODE: ${{ github.event.inputs.mode }}
+        ROUND_ID: ${{ github.event.inputs.round_id }}
+        ASK_ID: ${{ github.event.inputs.ask_id }}
+        CODETINDER_URL: ${{ inputs.codetinder-url }}
+        CODETINDER_REPO_PRIVATE_KEY: ${{ inputs.repo-private-key }}
+      run: |
+        RUNNER="$RUNNER_TEMP/codetinder-runner/node_modules/.bin/codetinder-runner"
+        if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$MODE" = "learn" ]; then
+          "$RUNNER" learn --round "$ROUND_ID" --ask "$ASK_ID"
+        else
+          "$RUNNER" generate
+        fi

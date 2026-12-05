@@ -5,6 +5,7 @@ import {
   CODETINDER_WORKFLOW_PATH,
   PROJECT_CONFIG_PATH,
   REPO_PRIVATE_KEY_SECRET_NAME,
+  WIZARD_COMMAND,
 } from '@codetinder/core';
 import { cn } from '@codetinder/ui';
 import { ArrowSquareOutIcon, CaretRightIcon, CheckCircleIcon } from '@phosphor-icons/react';
@@ -80,7 +81,7 @@ const AgentSetupRows = ({ repo, agentAuth }: Pick<RepoDetailSuccess, 'repo' | 'a
         Encrypts your Claude, Codex, Grok, or Antigravity credential locally with this repo's public
         key. Switching agents leaves your GitHub secret unchanged.
       </p>
-      <CommandStrip command="npx codetinder auth" />
+      <CommandStrip command={WIZARD_COMMAND} />
       <AgentConnection repo={repo} agentAuth={agentAuth} />
       <Collapsible.Root>
         <Collapsible.Trigger className="group -ml-1 flex min-h-11 cursor-pointer items-center gap-2 rounded-[0.6rem] px-1 text-left text-[0.95rem] font-semibold text-ink-soft hover:text-lipstick">
@@ -91,7 +92,7 @@ const AgentSetupRows = ({ repo, agentAuth }: Pick<RepoDetailSuccess, 'repo' | 'a
           <ul className="grid list-disc gap-2 pb-2 pl-11 text-[0.95rem] leading-normal text-pretty text-ink-soft">
             <li>
               GitHub Secrets: <code className={codeClass}>{REPO_PRIVATE_KEY_SECRET_NAME}</code> (set
-              once by setup, no variables).
+              once during setup, no variables).
             </li>
             <li>
               Repo config: <code className={codeClass}>publicKey</code> in{' '}

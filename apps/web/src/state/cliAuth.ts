@@ -11,8 +11,8 @@ export type CliAuthDecision = 'approve' | 'reject';
 const cliAuthRequestKey = (id: AgentAuthRequestId) => `cli-auth:${id}`;
 
 /**
- * An encrypted agent credential `npx codetinder auth` asks to save. Read again when the visitor comes
- * back to the tab: they may have installed the app on GitHub, or the request may have expired.
+ * An encrypted agent credential `npx @codetinder/wizard@latest` asks to save. Read again when the
+ * visitor comes back to the tab: they may have installed the app on GitHub, or the request may have expired.
  */
 export const cliAuthRequestAtom = Atom.family((id: AgentAuthRequestId) =>
   ApiClient.query('cliAuth', 'getRequest', {

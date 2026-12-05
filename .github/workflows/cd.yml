@@ -1,10 +1,10 @@
 name: CD
 
-# Every push to main runs every gate (ci.yml), then deploys codetinder.dev and publishes whatever
-# CLI versions npm does not have yet. This is the only path to production, so what is live is
-# always a commit on this branch.
+# Every push to main runs every gate (ci.yml), deploys codetinder.dev, publishes any new
+# @codetinder/wizard or @codetinder/runner versions to npm, and updates the GitHub Action release
+# tags (v<runner-version> and floating v<major>).
 #
-# Keep this filename: npm trusted publishing validates it for both packages.
+# Keep this filename and the `production` environment: npm trusted publishing validates both.
 on:
   push:
     branches: [main]
@@ -44,15 +44,16 @@ jobs:
       - name: Build, apply D1 migrations, deploy the Worker
         run: pnpm -F @codetinder/worker-web run deploy
 
-  # No token: npm trusted publishing over the workflow's OIDC identity, configured per package on
-  # npmjs.com. Every other package is private and never publishes.
+  # No token: npm trusted publishing over the workflow's OIDC identity, bound to the `main`-only
+  # `production` environment on npmjs.com. Every other package is private and never publishes.
   publish:
     name: Publish to npm
-    # Deploy Worker + D1 migrations first so a newly published CLI never hits missing routes.
+    # Deploy Worker + D1 migrations first so a newly published package never hits missing routes.
     needs: [gates, deploy]
     # GitHub-hosted on purpose: npm trusted publishing does not work on self-hosted runners.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    environment: production
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
@@ -60,6 +61,8 @@ jobs:
     concurrency:
       group: publish
       cancel-in-progress: false
+    outputs:
+      runner-version: ${{ steps.versions.outputs.runner }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -69,30 +72,126 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - id: version
-        # `codetinder` is @codetinder/cli under its short name, so the two release in lockstep; the
-        # dist-tag comes from that one version.
+      - id: versions
         run: |
-          CLI=$(node -p "require('./apps/cli/package.json').version")
-          SHORT=$(node -p "require('./packages/codetinder/package.json').version")
-          if [ "$CLI" != "$SHORT" ]; then
-            echo "@codetinder/cli is $CLI and codetinder is $SHORT: bump them together" >&2; exit 1
+          WIZARD=$(node -p "require('./apps/wizard/package.json').version")
+          RUNNER=$(node -p "require('./apps/runner/package.json').version")
+          ACTION=$(grep -E '^\s+RUNNER_VERSION:' action.yml | awk '{print $2}')
+          if [ "$RUNNER" != "$ACTION" ]; then
+            echo "apps/runner is $RUNNER but action.yml pins $ACTION" >&2
+            exit 1
           fi
-          TAG=$(echo "$CLI" | grep -oE 'alpha|beta|rc' || true)
-          echo "version=$CLI" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG:-latest}" >> "$GITHUB_OUTPUT"
-      # A recursive publish skips the private packages and any version npm already has, and
-      # publishes @codetinder/cli before the `codetinder` that depends on it. Each bundled package
-      # builds its dist/ in `prepack`.
-      - run: pnpm -r publish --tag ${{ steps.version.outputs.tag }}
-      # A new version can take minutes to show on the registry, so ask for this exact one for up to
-      # ten minutes.
-      - name: Check npm has the CLI under both names
+          echo "wizard=$WIZARD" >> "$GITHUB_OUTPUT"
+          echo "runner=$RUNNER" >> "$GITHUB_OUTPUT"
+      # Publish each package independently only when npm does not already have its version, then
+      # wait up to 10 minutes per package for registry propagation before tagging the Action.
+      - name: Publish updated packages
+        env:
+          WIZARD_VERSION: ${{ steps.versions.outputs.wizard }}
+          RUNNER_VERSION: ${{ steps.versions.outputs.runner }}
         run: |
-          for name in @codetinder/cli codetinder; do
+          dist_tag_of() {
+            node -e '
+              const version = process.argv[1];
+              const match = /^\d+\.\d+\.\d+(?:-([0-9A-Za-z-]+)(?:\.[0-9A-Za-z-]+)*)?(?:\+.*)?$/.exec(version);
+              if (!match) {
+                console.error(`Invalid SemVer version: ${version}`);
+                process.exit(1);
+              }
+              const pre = match[1];
+              if (!pre) console.log("latest");
+              else console.log(/^[A-Za-z][A-Za-z0-9-]*$/.test(pre) ? pre.toLowerCase() : "next");
+            ' "$1"
+          }
+          publish_if_missing() {
+            name="$1"
+            version="$2"
+            if [ "$(npm view "${name}@${version}" version 2>/dev/null || true)" = "$version" ]; then
+              echo "${name}@${version} is already on npm; skipping."
+              return 0
+            fi
+            tag=$(dist_tag_of "$version")
+            pnpm -F "$name" publish --tag "$tag"
             for _ in $(seq 1 40); do
-              [ "$(npm view "$name@${{ steps.version.outputs.version }}" version)" = "${{ steps.version.outputs.version }}" ] && continue 2
+              if [ "$(npm view "${name}@${version}" version 2>/dev/null || true)" = "$version" ]; then
+                return 0
+              fi
               sleep 15
             done
-            echo "npm does not have $name@${{ steps.version.outputs.version }}" >&2; exit 1
-          done
+            echo "npm does not have ${name}@${version}" >&2
+            exit 1
+          }
+          publish_if_missing "@codetinder/wizard" "$WIZARD_VERSION"
+          publish_if_missing "@codetinder/runner" "$RUNNER_VERSION"
+
+  tag-action:
+    name: Tag GitHub Action
+    needs: [gates, deploy, publish]
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: tag-action
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+      # Verify the published runner installs cleanly using the exact flags in action.yml.
+      - name: Smoke-test published runner install
+        working-directory: ${{ runner.temp }}
+        env:
+          NPM_CONFIG_USERCONFIG: /dev/null
+          RUNNER_VERSION: ${{ needs.publish.outputs.runner-version }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/action-smoke" --no-save --ignore-scripts "@codetinder/runner@${RUNNER_VERSION}"
+          "$RUNNER_TEMP/action-smoke/node_modules/.bin/codetinder-runner" --version
+          "$RUNNER_TEMP/action-smoke/node_modules/.bin/codetinder-runner" prepare --help
+      - name: Update release and floating major tags
+        env:
+          RUNNER_VERSION: ${{ needs.publish.outputs.runner-version }}
+        run: |
+          if ! node -e 'process.exit(/^\d+\.\d+\.\d+$/.test(process.argv[1]) ? 0 : 1)' "$RUNNER_VERSION"; then
+            echo "Skipping Action tags for non-stable version $RUNNER_VERSION."
+            exit 0
+          fi
+          git fetch --tags --force origin
+          EXACT="v${RUNNER_VERSION}"
+          MAJOR="v${RUNNER_VERSION%%.*}"
+          if ! git rev-parse -q --verify "refs/tags/${EXACT}" >/dev/null; then
+            git tag "$EXACT" HEAD
+            git push origin "refs/tags/${EXACT}"
+          fi
+          HIGHEST=$(git tag -l "${MAJOR}.*" | node -e '
+            const fs = require("node:fs");
+            const current = process.argv[1];
+            const parse = v => v.replace(/^v/, "").split(".").map(Number);
+            const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+            const stable = fs.readFileSync(0, "utf8")
+              .split(/\r?\n/)
+              .filter(tag => /^v\d+\.\d+\.\d+$/.test(tag));
+            stable.sort((a, b) => cmp(parse(a), parse(b)));
+            const top = stable.at(-1) ?? `v${current}`;
+            console.log(top);
+          ' "$RUNNER_VERSION")
+          if [ "$HIGHEST" != "$EXACT" ]; then
+            echo "Keeping ${MAJOR} at newer release ${HIGHEST} (skipping older ${EXACT})."
+            exit 0
+          fi
+          EXACT_SHA=$(git rev-parse "refs/tags/${EXACT}^{commit}")
+          OLD_MAJOR_SHA=$(git ls-remote origin "refs/tags/${MAJOR}" | awk '{print $1}')
+          if [ "$OLD_MAJOR_SHA" = "$EXACT_SHA" ]; then
+            echo "${MAJOR} already points to ${EXACT}."
+            exit 0
+          fi
+          git tag -f "$MAJOR" "$EXACT_SHA"
+          if [ -n "$OLD_MAJOR_SHA" ]; then
+            git push --force-with-lease="refs/tags/${MAJOR}:${OLD_MAJOR_SHA}" origin "refs/tags/${MAJOR}"
+          else
+            git push origin "refs/tags/${MAJOR}"
+          fi

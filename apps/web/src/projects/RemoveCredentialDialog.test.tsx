@@ -1,4 +1,5 @@
 import { ForbiddenError, NotFoundError, UnauthorizedError } from '@codetinder/api/github';
+import { WIZARD_COMMAND } from '@codetinder/core';
 import { RegistryProvider } from '@effect/atom-react';
 import * as Cause from 'effect/Cause';
 import * as AsyncResult from 'effect/reactivity/AsyncResult';
@@ -37,7 +38,7 @@ describe('RemoveCredentialDialog', () => {
     const markup = await render();
     expect(markup).toContain('Remove stored credential?');
     expect(markup).toContain('any pending uploads for octo/shop from codetinder.dev');
-    expect(markup).toContain('>npx codetinder auth</code>');
+    expect(markup).toContain(`>${WIZARD_COMMAND}</code>`);
     expect(markup).toContain('>Cancel</button>');
     expect(markup).toContain('Remove credential');
     expect(markup).not.toContain('disabled=""');

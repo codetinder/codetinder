@@ -1,3 +1,4 @@
+import { WIZARD_COMMAND } from '@codetinder/core';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -25,22 +26,23 @@ describe('RemoveProjectDialog', () => {
     expect(markup).toContain('Close setup PR');
     expect(markup).toContain('Cancel');
     expect(markup).toContain('>CODETINDER_REPO_PRIVATE_KEY</code>');
-    expect(markup).not.toContain('npx codetinder setup');
+    expect(markup).not.toContain(WIZARD_COMMAND);
   });
 
-  it('hands over the uninstall command once CodeTinder is merged', async () => {
+  it('hands over the wizard, and what to choose in it, once CodeTinder is merged', async () => {
     const markup = await render({ setupState: 'Ready' });
-    expect(markup).toContain('>npx codetinder setup --uninstall</code>');
+    expect(markup).toContain(`>${WIZARD_COMMAND}</code>`);
+    expect(markup).toContain('>Remove CodeTinder</strong>');
     expect(markup).toContain('>CODETINDER_REPO_PRIVATE_KEY</code>');
     expect(markup).toContain('>Copy</span>');
     expect(markup).toContain('>Close</button>');
     expect(markup).not.toContain('Close setup PR');
-    expect(markup).not.toContain('>Remove');
+    expect(markup).not.toMatch(/>Remove[^<]*<\/button>/u);
   });
 
   it('also offers to close a setup PR left open beside a merged one', async () => {
     const markup = await render({ setupState: 'Ready', setupPrUrl });
     expect(markup).toContain('Close setup PR');
-    expect(markup).toContain('npx codetinder setup --uninstall');
+    expect(markup).toContain(WIZARD_COMMAND);
   });
 });

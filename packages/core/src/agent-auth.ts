@@ -79,6 +79,9 @@ export const AgentAuthPayloadSchema = Schema.Struct({
 });
 export type AgentAuthPayload = typeof AgentAuthPayloadSchema.Type;
 
+/** An agent's login file: some JSON object, whose fields are the vendor's own. */
+export const SessionFileSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
+
 export type ParsedRepoKey = {
   readonly version: typeof REPO_KEY_VERSION;
   readonly keyBase64Url: string;

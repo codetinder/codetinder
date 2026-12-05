@@ -4,6 +4,7 @@ import {
   PRINCIPLES_PATH,
   PROJECT_CONFIG_PATH,
   REPO_PRIVATE_KEY_SECRET_NAME,
+  WIZARD_COMMAND,
 } from '@codetinder/core';
 import { cn } from '@codetinder/ui';
 import { useAtom } from '@effect/atom-react';
@@ -90,10 +91,11 @@ export const RemoveProjectDialog = ({
               )}
               <Change title={`Run in your clone of ${repo.fullName}`}>
                 <div className="my-2">
-                  <CommandStrip command="npx codetinder setup --uninstall" />
+                  <CommandStrip command={WIZARD_COMMAND} />
                 </div>
                 <p className={dialogChangeTextClass}>
-                  Opens a pull request to delete{' '}
+                  Choose <strong className="font-bold text-ink">Remove CodeTinder</strong>. Opens a
+                  pull request to delete{' '}
                   <code className={dialogCodeClass}>{CODETINDER_WORKFLOW_PATH}</code> and{' '}
                   <code className={dialogCodeClass}>{PROJECT_CONFIG_PATH}</code>. Keeps{' '}
                   <code className={dialogCodeClass}>{PRINCIPLES_PATH}</code> and{' '}

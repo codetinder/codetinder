@@ -1,4 +1,5 @@
 import type { RepoDetailSuccess, RepoPrinciplesView, RepoSetupState } from '@codetinder/api/github';
+import { WIZARD_COMMAND } from '@codetinder/core';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.hoisted(() => {
@@ -45,7 +46,7 @@ describe('ProjectScreen', () => {
     const markup = await render({ principles: empty });
     expect(markup.indexOf('Run rounds')).toBeGreaterThan(-1);
     expect(markup.indexOf('Run rounds')).toBeLessThan(markup.indexOf('Your taste so far'));
-    expect(markup).toContain('npx codetinder auth');
+    expect(markup).toContain(WIZARD_COMMAND);
     expect(markup).toContain('href="https://github.com/octo/shop/settings/secrets/actions"');
     expect(markup).toContain('Connect a coding agent');
     expect(markup).not.toContain('Connected:');
@@ -76,7 +77,7 @@ describe('ProjectScreen', () => {
     expect(markup.indexOf('Agent setup &amp; commands')).toBeGreaterThan(
       markup.indexOf('Your taste so far'),
     );
-    expect(markup).not.toContain('npx codetinder auth');
+    expect(markup).not.toContain(WIZARD_COMMAND);
   });
 
   it('offers Remove only to someone who can push', async () => {

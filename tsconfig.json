@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "./packages/core" },
+    { "path": "./packages/cli-core" },
     { "path": "./packages/api" },
     { "path": "./packages/github" },
     { "path": "./packages/gitlab" },
@@ -13,7 +14,8 @@
     { "path": "./apps/web" },
     { "path": "./apps/site" },
     { "path": "./apps/worker-web" },
-    { "path": "./apps/cli" },
+    { "path": "./apps/wizard" },
+    { "path": "./apps/runner" },
     { "path": "./internal/cf-deploy" },
     { "path": "./internal/cookie-consent" },
     { "path": "./internal/effect-api" },

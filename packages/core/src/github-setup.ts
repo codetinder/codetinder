@@ -11,7 +11,8 @@ import {
 import type { RepoFile, SetupFile, SetupPlan, Toolchain } from './setup';
 
 export const CODETINDER_WORKFLOW_PATH = '.github/workflows/codetinder.yml';
-export const CODETINDER_CLI_VERSION = '0.4.0';
+export const CODETINDER_ACTION_REF = 'codetinder/codetinder@v0';
+export const WIZARD_COMMAND = 'npx @codetinder/wizard@latest';
 export const SETUP_PR_BRANCH = 'codetinder/setup';
 export const SETUP_PR_TITLE = 'Add CodeTinder 💘';
 export const REMOVAL_PR_BRANCH = 'codetinder/remove';
@@ -27,9 +28,9 @@ export type GitHubAgentInstructionFile = {
 };
 
 export const renderGitHubWorkflow = ({
-  cliVersion = CODETINDER_CLI_VERSION,
+  actionRef = CODETINDER_ACTION_REF,
 }: {
-  readonly cliVersion?: string;
+  readonly actionRef?: string;
 } = {}): string => `name: CodeTinder
 
 on:
@@ -80,43 +81,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 26
-
-      # Install the published CLI outside the checked-out repository with repo npm config disabled
-      # so a pull request's .npmrc or node_modules/.bin cannot hijack CLI resolution.
-      - name: Install CodeTinder CLI
-        working-directory: \${{ runner.temp }}
-        env:
-          NPM_CONFIG_USERCONFIG: /dev/null
-        run: npm install --prefix "\${{ runner.temp }}/codetinder-cli" --no-save codetinder@${cliVersion}
-
-      # Runs without ${REPO_PRIVATE_KEY_SECRET_NAME} in its environment before the main step.
-      - name: Prepare coding agent
-        working-directory: \${{ runner.temp }}
-        env:
-          CODETINDER_URL: https://codetinder.dev
-        run: |
-          "\${{ runner.temp }}/codetinder-cli/node_modules/.bin/codetinder" prepare
-
       - name: Run CodeTinder
-        id: codetinder
-        env:
-          EVENT_NAME: \${{ github.event_name }}
-          MODE: \${{ inputs.mode }}
-          ROUND_ID: \${{ inputs.round_id }}
-          ASK_ID: \${{ inputs.ask_id }}
-          CODETINDER_URL: https://codetinder.dev
-          ${REPO_PRIVATE_KEY_SECRET_NAME}: \${{ secrets.${REPO_PRIVATE_KEY_SECRET_NAME} }}
-        run: |
-          CLI="\${{ runner.temp }}/codetinder-cli/node_modules/.bin/codetinder"
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$MODE" = "learn" ]; then
-            "$CLI" learn --round "$ROUND_ID" --ask "$ASK_ID"
-          else
-            "$CLI" generate
-          fi
+        uses: ${actionRef}
+        with:
+          repo-private-key: \${{ secrets.${REPO_PRIVATE_KEY_SECRET_NAME} }}
 `;
 
 const ProjectConfigJsonSchema = Schema.fromJsonString(ProjectConfigSchema, { space: 2 });
@@ -167,7 +135,7 @@ export const setupGitHubPlan = ({
   existingConfig,
   existingPrinciples,
   agentInstructions,
-  cliVersion = CODETINDER_CLI_VERSION,
+  actionRef = CODETINDER_ACTION_REF,
   publicKey,
 }: {
   readonly toolchain: Toolchain;
@@ -175,7 +143,7 @@ export const setupGitHubPlan = ({
   readonly existingConfig: GitHubRepoFile;
   readonly existingPrinciples: GitHubRepoFile;
   readonly agentInstructions: readonly GitHubAgentInstructionFile[];
-  readonly cliVersion?: string;
+  readonly actionRef?: string;
   readonly publicKey?: RepoPublicKey;
 }): SetupPlan => {
   const files: SetupFile[] = [];
@@ -183,7 +151,7 @@ export const setupGitHubPlan = ({
     [];
   const notices: string[] = [];
 
-  const workflowContent = renderGitHubWorkflow({ cliVersion });
+  const workflowContent = renderGitHubWorkflow({ actionRef });
   if (existingWorkflow._tag === 'Missing') {
     files.push({ path: CODETINDER_WORKFLOW_PATH, action: 'create', content: workflowContent });
   } else if (existingWorkflow._tag === 'Text' && existingWorkflow.content !== workflowContent) {
@@ -280,7 +248,7 @@ export const setupGitHubPlan = ({
 
 const GITHUB_FILE_PURPOSE: Readonly<Record<string, string>> = {
   [CODETINDER_WORKFLOW_PATH]:
-    'GitHub Actions workflow that runs `npx codetinder generate` on pull requests (and `@codetinder round` comments) and `npx codetinder learn` when you press **Done**',
+    'GitHub Actions workflow that runs CodeTinder on pull requests (and `@codetinder round` comments) and learns from your swipes when you press **Done**',
   [PROJECT_CONFIG_PATH]:
     'project settings (install command, test command, proposal mode, tone, and repository public key; commands are guessed, review and tweak if needed)',
   [PRINCIPLES_PATH]: 'your coding principles document, updated after each swiped round',
@@ -308,10 +276,10 @@ ${[
 ${notices.map(notice => `\nℹ️ ${notice}\n`).join('')}
 ### Next step (one time)
 
-Connect your coding agent if you haven't already during \`npx codetinder setup\` (your credential is encrypted locally with this repository's public key; \`${REPO_PRIVATE_KEY_SECRET_NAME}\` lives only in GitHub Secrets, so \`codetinder.dev\` stores only ciphertext):
+Connect your coding agent if you haven't already in the wizard (your credential is encrypted locally with this repository's public key; \`${REPO_PRIVATE_KEY_SECRET_NAME}\` lives only in GitHub Secrets, so \`codetinder.dev\` stores only ciphertext):
 
 \`\`\`sh
-npx codetinder auth
+${WIZARD_COMMAND}
 \`\`\`
 
 Once this PR is merged and \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is set, every new pull request (or any \`@codetinder round\` comment) will deal cards to swipe!
@@ -323,7 +291,7 @@ export const rotateKeyPullRequestDescription = (publicKey: RepoPublicKey): strin
 
 Updates \`publicKey\` in \`${PROJECT_CONFIG_PATH}\` to \`${publicKey}\`.
 
-Make sure \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is updated in GitHub Secrets and re-run \`npx codetinder auth\` so GitHub Actions can decrypt the stored credential.
+Make sure \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is updated in GitHub Secrets, then run \`${WIZARD_COMMAND}\` and reconnect your coding agent so GitHub Actions can decrypt the stored credential.
 `;
 
 export type RemovalGitHubPlan = {

@@ -1,7 +1,7 @@
 import { Collapsible } from '@base-ui/react/collapsible';
 import { Combobox } from '@base-ui/react/combobox';
 import type { RepoSummary } from '@codetinder/api/github';
-import { SETUP_PR_TITLE } from '@codetinder/core';
+import { SETUP_PR_TITLE, WIZARD_COMMAND } from '@codetinder/core';
 import { cn, pillVariants } from '@codetinder/ui';
 import { useAtomRefresh, useAtomValue } from '@effect/atom-react';
 import {
@@ -269,7 +269,7 @@ export const SetupSteps = ({
         <ul className="my-4 grid gap-5">
           <Change title={`Run in your clone of ${repo.fullName}`}>
             <div className="my-2">
-              <CommandStrip command="npx codetinder setup" />
+              <CommandStrip command={WIZARD_COMMAND} />
             </div>
             <p className={dialogChangeTextClass}>
               Leaves your working tree untouched. CodeTinder has no{' '}

@@ -40,6 +40,7 @@ import {
   AgentAuthUserCodeSchema,
   AgentNameSchema,
   formatAgentAuthUserCode,
+  WIZARD_COMMAND,
 } from '@codetinder/core';
 import * as D1Client from '@effect/sql-d1/D1Client';
 import * as Clock from 'effect/Clock';
@@ -117,12 +118,12 @@ const isPastGrace = (
 /** One answer for a request that isn't there and one the caller may not know of. */
 const requestNotFound = () =>
   new NotFoundError({
-    message: 'There is no such request for you here. Run `npx codetinder auth` to start a new one.',
+    message: `There is no such request for you here. Run \`${WIZARD_COMMAND}\` to start a new one.`,
   });
 
 const authNotFound = () =>
   new NotFoundError({
-    message: 'This repository has no agent credential yet. Run `npx codetinder auth` to add one.',
+    message: `This repository has no agent credential yet. Run \`${WIZARD_COMMAND}\` to add one.`,
   });
 
 type BrowserRequest = { readonly user: SessionUser; readonly id: AgentAuthRequestId };
@@ -262,7 +263,7 @@ export class AgentAuth extends Context.Service<
         if (statusAt(request.value, nowMs) === 'expired') {
           return yield* new ConflictError({
             reason: 'RequestExpired',
-            message: 'This request has expired. Run `npx codetinder auth` again.',
+            message: `This request has expired. Run \`${WIZARD_COMMAND}\` again.`,
           });
         }
         return yield* new ConflictError({

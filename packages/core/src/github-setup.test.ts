@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { formatRepoPublicKey, REPO_PRIVATE_KEY_SECRET_NAME } from './agent-auth';
 import {
-  CODETINDER_CLI_VERSION,
+  CODETINDER_ACTION_REF,
   CODETINDER_WORKFLOW_PATH,
   githubComparePrUrl,
   removalGitHubPlan,
@@ -10,6 +10,7 @@ import {
   rotateKeyPullRequestDescription,
   setupGitHubPlan,
   setupPullRequestDescription,
+  WIZARD_COMMAND,
   withConfigPublicKey,
 } from './github-setup';
 import { PRINCIPLES_PATH } from './principles';
@@ -34,7 +35,7 @@ describe('setupGitHubPlan', () => {
       'AGENTS.md',
     ]);
     expect(plan.untouched).toEqual([]);
-    expect(setupPullRequestDescription(plan)).toContain('npx codetinder auth');
+    expect(setupPullRequestDescription(plan)).toContain(WIZARD_COMMAND);
   });
 
   it('preserves existing principles and skips symlinked agent guides', () => {
@@ -100,27 +101,29 @@ describe('setupGitHubPlan', () => {
     expect(rotateKeyPullRequestDescription(rotatedKey)).toContain(REPO_PRIVATE_KEY_SECRET_NAME);
   });
 
-  it('renders a workflow with repo-wide concurrency, secret-free prepare step, and only CODETINDER_REPO_PRIVATE_KEY', () => {
-    const yaml = renderGitHubWorkflow({ cliVersion: '0.4.0' });
+  it('renders a thin workflow invoking the composite GitHub Action with repo-wide concurrency and only CODETINDER_REPO_PRIVATE_KEY', () => {
+    const yaml = renderGitHubWorkflow({ actionRef: 'codetinder/codetinder@v0' });
     const parsed = parseYaml(yaml, { strict: true }) as {
       readonly concurrency?: { readonly group?: string; readonly queue?: string };
       readonly jobs?: {
         readonly codetinder?: {
           readonly steps?: readonly {
             readonly name?: string;
-            readonly env?: Readonly<Record<string, string>>;
+            readonly uses?: string;
+            readonly with?: Readonly<Record<string, string>>;
           }[];
         };
       };
     };
     expect(parsed.concurrency?.group).toBe('codetinder');
     expect(parsed.concurrency?.queue).toBe('max');
-    const prepareStep = parsed.jobs?.codetinder?.steps?.find(
-      ({ name }) => name === 'Prepare coding agent',
-    );
-    expect(prepareStep).toBeDefined();
-    expect(prepareStep?.env).not.toHaveProperty(REPO_PRIVATE_KEY_SECRET_NAME);
-    expect(CODETINDER_CLI_VERSION).toBe('0.4.0');
+    const runStep = parsed.jobs?.codetinder?.steps?.find(({ name }) => name === 'Run CodeTinder');
+    expect(runStep?.uses).toBe('codetinder/codetinder@v0');
+    expect(runStep?.with).toEqual({
+      'repo-private-key': `\${{ secrets.${REPO_PRIVATE_KEY_SECRET_NAME} }}`,
+    });
+    expect(CODETINDER_ACTION_REF).toBe('codetinder/codetinder@v0');
+    expect(WIZARD_COMMAND).toBe('npx @codetinder/wizard@latest');
     expect(yaml).toContain('contents: read');
     expect(yaml).toContain('id-token: write');
     expect(yaml).toContain('persist-credentials: false');
@@ -131,10 +134,6 @@ describe('setupGitHubPlan', () => {
     expect(yaml).not.toContain('CODETINDER_AGENT');
     expect(yaml).not.toContain('vars.');
     expect(yaml).not.toContain('Persist rotated agent auth');
-    expect(yaml).toContain('Prepare coding agent');
-    expect(yaml).toContain('codetinder" prepare');
-    expect(yaml).toContain('codetinder@0.4.0');
-    expect(yaml).toContain('NPM_CONFIG_USERCONFIG: /dev/null');
   });
 
   it('builds a removal plan deleting only workflow and config', () => {

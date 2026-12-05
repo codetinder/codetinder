@@ -27,33 +27,40 @@ it lives only in your GitHub Secrets.
 1. **Install and sign in** with GitHub on a running beta instance (e.g. your self-hosted Worker)
    and install the GitHub App on the repositories you want to swipe on. (The App requests neither
    `secrets` nor `workflows` write access.)
-2. **Run setup in your clone**:
+2. **Run the wizard in your clone** (Node.js 26 or later):
 
    ```sh
-   npx codetinder setup
+   npx @codetinder/wizard@latest
    ```
 
-   `codetinder setup` previews every change and asks first. It makes a keypair for the repository
-   and saves the private key once as the GitHub secret `CODETINDER_REPO_PRIVATE_KEY` (through `gh`,
-   or via clipboard copy-paste). From a temporary shallow clone (never touching your working tree),
-   it pushes a `codetinder/setup` branch proposing `.github/workflows/codetinder.yml`,
-   `.codetinder/config.json` (which pins the `publicKey`), `.codetinder/principles.md`, and a short
-   pointer section in your agent guide (`AGENTS.md` / `CLAUDE.md`), opens the pull request via `gh`
-   (or gives a prefilled GitHub compare URL if `gh` isn't installed), and offers to connect your
-   coding agent right after. To connect or switch your agent, or renew a subscription:
+   [The wizard](apps/wizard/README.md) is interactive, with no subcommands to learn: it checks your
+   GitHub remote's default branch and offers what fits. In a repository without CodeTinder it
+   previews every change and asks first. It makes a keypair for the repository and saves the private
+   key once as the GitHub secret `CODETINDER_REPO_PRIVATE_KEY` (through `gh`, or via clipboard
+   copy-paste). From a temporary shallow clone (never touching your working tree), it pushes a
+   `codetinder/setup` branch proposing `.github/workflows/codetinder.yml`, `.codetinder/config.json`
+   (which pins the `publicKey`), `.codetinder/principles.md`, and a short pointer section in your
+   agent guide (`AGENTS.md` / `CLAUDE.md`), opens the pull request via `gh` (or gives a prefilled
+   GitHub compare URL if `gh` isn't installed), and connects your coding agent.
 
-   ```sh
-   npx codetinder auth
-   ```
+   Connecting encrypts the credential locally with that public key and gives you a page where you
+   check a code and press **Approve**. It needs no `gh` and no clone, and never touches GitHub
+   Secrets. Codex, Grok and Antigravity subscriptions sign in inside a temporary home, so your own
+   logins stay as they are. Before the wizard opens a link, it asks you.
 
-   It encrypts the credential locally with that public key and gives you a page where you check a
-   code and press **Approve**. It needs no `gh` and never touches GitHub Secrets. Codex, Grok and
-   Antigravity subscriptions sign in inside a temporary home, so your own logins stay as they are.
-   Before either command opens a link, it asks you.
+   Run the same command again in a repository that is already set up for a short menu:
 
-   `npx codetinder setup --rotate-key` replaces the keypair without touching the workflow; run
-   `auth` again afterwards. No repository variables are required. To remove the workflow later, run
-   `npx codetinder setup --uninstall`.
+   - connect or switch your coding agent, or renew a subscription;
+   - update the workflow and setup files;
+   - rotate the encryption key, by a `codetinder/rotate-key` pull request that changes only
+     `publicKey` (connect your agent again afterwards);
+   - remove CodeTinder, by a `codetinder/remove` pull request.
+
+   Outside a clone, it can still connect an agent: you give it `owner/repo` and the repository's
+   `publicKey`. No repository variables are required.
+
+   The workflow it adds runs the [`codetinder/codetinder@v0`](action.yml) GitHub Action, which runs
+   [`@codetinder/runner`](apps/runner/README.md) in your own job.
 3. **Open a pull request** (or comment `@codetinder round` on any pull request, including drafts).
    CodeTinder comments with a link and QR code to your round. Swipe through the cards and press
    **Done** to update `.codetinder/principles.md` and propose the rewrite.
@@ -97,11 +104,13 @@ cloud, cookieless until consent, session replay off); the swiping app runs no th
 | [`apps/site`](apps/site/) | the Astro marketing site, waitlist form, and interactive swipe demo | live | AGPL-3.0 |
 | [`apps/web`](apps/web/) | the swiping app and repository dashboard (React SPA) | live | AGPL-3.0 |
 | [`apps/worker-web`](apps/worker-web/) | the Cloudflare Worker serving the site, waitlist API, app, GitHub sign-in, and round API over D1 | live | AGPL-3.0 |
-| [`apps/cli`](apps/cli/), [`packages/codetinder`](packages/codetinder/) | `@codetinder/cli` and `codetinder`: `setup`, `auth`, `prepare`, `generate`, and `learn` commands | live | MIT |
+| [`apps/wizard`](apps/wizard/README.md) | `@codetinder/wizard`: the interactive wizard that sets a repository up, connects its coding agent, and maintains or removes CodeTinder | live | MIT |
+| [`apps/runner`](apps/runner/README.md) | `@codetinder/runner`: the CI-only `prepare`, `generate`, and `learn` commands, run by the composite GitHub Action in [`action.yml`](action.yml) | live | MIT |
+| [`packages/cli-core`](packages/cli-core/) | what the wizard and runner share: sealed-box crypto, shell and git sandboxing, checkout config, errors, and test helpers | live | MIT |
 | [`packages/github`](packages/github/) | GitHub App JWT, OAuth PKCE, OIDC JWT verification, REST/GraphQL client, QR PNG encoder | live | AGPL-3.0 |
 | [`packages/api`](packages/api/) | the Effect `HttpApi` contracts (`@codetinder/api/waitlist` and `@codetinder/api/github` live; legacy round API parked) | live and parked | MIT |
 | [`packages/core`](packages/core/) | the pure TypeScript domain (cards, principles, GitHub setup, notes, commands) | live | MIT |
-| `internal/effect-api` | Effect `HttpApi` helpers bundled by `@codetinder/api` and the CLI | live | MIT |
+| `internal/effect-api` | Effect `HttpApi` helpers bundled by `@codetinder/api`, the wizard, and the runner | live | MIT |
 | [`packages/ui`](packages/ui/) | the shared React design system | live | AGPL-3.0 |
 | [`apps/server`](apps/server/), [`packages/gitlab`](packages/gitlab/), [`packages/flow-steps`](packages/flow-steps/), [`packages/flows`](packages/flows/), [`packages/learn-bench`](packages/learn-bench/) | the parked GitLab Duo hackathon version and learn benchmark | parked | AGPL-3.0 |
 
@@ -131,7 +140,8 @@ a pull request, since a change has to be applied upstream.
 ## Licence
 
 [AGPL-3.0](LICENSE) for the Worker, the swiping app, the landing page, and every package without a
-different licence declared in its manifest. The CLI (`@codetinder/cli`, `codetinder`) and the
-packages it bundles (`packages/api`, `packages/core`, `internal/effect-api`) are
-[MIT](apps/cli/LICENSE), so they can go into any repository or CI job; `internal/effect-worker` and
+different licence declared in its manifest. The wizard (`@codetinder/wizard`), the runner
+(`@codetinder/runner`) and the packages they bundle (`packages/cli-core`, `packages/api`,
+`packages/core`, `internal/effect-api`) are [MIT](apps/wizard/LICENSE), so they can go into any
+repository or CI job; `internal/effect-worker` and
 `internal/cf-deploy` also declare MIT in their own manifests.

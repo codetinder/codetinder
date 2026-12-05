@@ -10,9 +10,9 @@ encrypted agent credential API over D1.
 | `/api/auth`, `/api/repos`, `/api/rounds` | the API for a signed-in person's pages, by session cookie |
 | `…/api/repos/<owner>/<repo>/setup-plan`, `POST …/setup/close` | what adding CodeTinder would change, read only; closes an open setup pull request |
 | `DELETE /api/repos/<owner>/<repo>/agent-auth` | wipes the repository's encrypted credential and the uploads waiting for it (`204`, also when there is none) |
-| `/api/cli/agent-auth/requests`, `…/<id>/status` | `npx codetinder auth`: leaves an encrypted credential to approve, and follows it by its poll token |
+| `/api/cli/agent-auth/requests`, `…/<id>/status` | the wizard (`npx @codetinder/wizard@latest`): leaves an encrypted credential to approve, and follows it by its poll token |
 | `/api/cli/agent-auth/requests/<id>`, `…/approve`, `…/reject` | the page that approves it, by session cookie |
-| `/api/ci` | the API for a run of `.github/workflows/codetinder.yml`, by its OIDC token; `/api/ci/agent-auth` reads and rotates its encrypted credential |
+| `/api/ci` | the API for `@codetinder/runner` in a run of `.github/workflows/codetinder.yml`, by its OIDC token; `/api/ci/agent-auth` reads and rotates its encrypted credential |
 | `/auth/github/start`, `/auth/github/callback`, `POST /auth/logout` | signing in and out |
 | `/projects`, `/projects/*`, `/rounds/*`, `/cli/*` | the app's one HTML file, `dist/_app/index.html` |
 | `/rounds/<id>/qr.png` | a QR code of the round's link |
@@ -32,7 +32,7 @@ the API does on GitHub is `@codetinder/github`. In
 - **A workflow run** is whatever its OIDC token says, in a repository the app is installed on. The pull
   request, the comment that asked and who wrote it are read from GitHub, never from the run. A learn
   run's files are checked again here against what the pull request changes: an agent worked in it.
-- **`npx codetinder auth`** is trusted with nothing: what it uploads names a repository as `owner/repo`,
+- **The wizard** (`npx @codetinder/wizard@latest`) is trusted with nothing: what it uploads names a repository as `owner/repo`,
   and counts only once someone with write access to it approves it at `/cli/auth/<id>`, where that name
   is resolved on GitHub to the repository's id. The credential is ciphertext, and the key that opens
   it, `CODETINDER_REPO_PRIVATE_KEY`, is never sent here ([how](../../ARCHITECTURE.md#agent-credentials)).

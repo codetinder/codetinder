@@ -1,0 +1,51 @@
+{
+  "name": "@codetinder/wizard",
+  "version": "0.1.0",
+  "license": "MIT",
+  "homepage": "https://codetinder.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codetinder/codetinder.git",
+    "directory": "apps/wizard"
+  },
+  "type": "module",
+  "description": "Interactive setup wizard for CodeTinder: install the GitHub Actions workflow, manage your repository's X25519 key pair, and connect a coding agent. codetinder.dev",
+  "engines": {
+    "node": ">=26"
+  },
+  "bin": {
+    "codetinder-wizard": "./dist/bin.js"
+  },
+  "exports": {
+    "./bin": "./dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "THIRD_PARTY_LICENSES"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "prepack": "pnpm build",
+    "wizard": "pnpm build && node dist/bin.js",
+    "test": "vitest run",
+    "check:effect": "effect-tsgo diagnostics --project tsconfig.src.json --format text"
+  },
+  "devDependencies": {
+    "@codetinder/api": "workspace:*",
+    "@codetinder/cli-core": "workspace:*",
+    "@codetinder/core": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "tsdown": "catalog:",
+    "vitest": "catalog:"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      "./bin": "./dist/bin.js"
+    }
+  }
+}

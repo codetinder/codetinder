@@ -7,11 +7,11 @@ export type AgentProviderSpec = {
   readonly shortName: string;
   readonly label: string;
   readonly isRotating: boolean;
-  /** Optional local env var name `codetinder auth` reads a static subscription token from. */
+  /** Optional local env var name `@codetinder/wizard` reads a static subscription token from. */
   readonly secretName: string;
   /** The variable the agent reads that secret from; none for a login restored as a file. */
   readonly secretEnvName: string | undefined;
-  /** Optional local env var name `codetinder auth` reads an API key from. */
+  /** Optional local env var name `@codetinder/wizard` reads an API key from. */
   readonly apiKeySecretName: string;
   /** The variable the agent reads the API key from. */
   readonly apiKeyEnvName: string;

@@ -1,8 +1,9 @@
 packages:
-  - apps/cli
+  - apps/runner
   - apps/server
   - apps/site
   - apps/web
+  - apps/wizard
   - apps/worker-web
   - internal/cf-deploy
   - internal/cookie-consent
@@ -10,7 +11,7 @@ packages:
   - internal/effect-worker
   - internal/marketing
   - packages/api
-  - packages/codetinder
+  - packages/cli-core
   - packages/core
   - packages/flow-steps
   - packages/flows
@@ -26,7 +27,6 @@ cleanupUnusedCatalogs: true
 minimumReleaseAgeExclude:
   - "@baymutt/*"
   - "@codetinder/*"
-  - codetinder
 overrides:
   "@types/node": "catalog:"
   "@babel/core": "catalog:"

@@ -1,4 +1,5 @@
 import type { SetupPlanSuccess } from '@codetinder/api/github';
+import { WIZARD_COMMAND } from '@codetinder/core';
 import { RegistryProvider } from '@effect/atom-react';
 import * as AsyncResult from 'effect/reactivity/AsyncResult';
 import { describe, expect, it, vi } from 'vitest';
@@ -39,7 +40,7 @@ describe('AddProjectDialog, step two', () => {
       </RegistryProvider>,
     );
     expect(markup).toContain('Run in your clone of octo/shop');
-    expect(markup).toContain('>npx codetinder setup</code>');
+    expect(markup).toContain(`>${WIZARD_COMMAND}</code>`);
     expect(markup).toContain('>Copy</span>');
     expect(markup).toContain('.github/workflows/codetinder.yml');
     expect(markup).toContain('adds a section');
