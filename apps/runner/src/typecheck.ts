@@ -153,20 +153,19 @@ export const typecheck = Effect.fn('typecheck.run')(function* (
   if (Option.isNone(nearest)) return unchecked('no tsconfig.json above the function');
 
   const project = yield* owningProject(sandbox, nearest.value, targetFile);
-  const ambient = project.files
-    .filter(file => file.endsWith('.d.ts'))
-    .map(file => path.relative(dir, file));
+  const ambient = project.files.filter(file => file.endsWith('.d.ts'));
 
   const files = typecheckFiles(answer);
   const checkedFiles = [files.original, ...files.cards];
-  const tsconfigPath = path.join(dir, TYPECHECK_TSCONFIG);
+  // Beside the project's own: an inherited `types: ["./…"]` resolves from the config extending it.
+  const tsconfigPath = path.join(path.dirname(project.tsconfig), TYPECHECK_TSCONFIG);
   const writes = [
     ...checkedFiles.map(({ name, text }) => ({ file: path.join(dir, name), text })),
     {
       file: tsconfigPath,
       text: typecheckTsconfig({
         extendsPath: project.tsconfig,
-        files: [...checkedFiles.map(({ name }) => name), ...ambient],
+        files: [...checkedFiles.map(({ name }) => path.join(dir, name)), ...ambient],
       }),
     },
   ];

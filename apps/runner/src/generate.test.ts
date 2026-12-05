@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { checkoutPullRequest, git, readPlainFile } from '@codetinder/cli-core';
 import { assert, describe, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
@@ -78,7 +79,7 @@ const config = process.argv[process.argv.indexOf('-p') + 1];
 if (process.argv.includes('--showConfig')) { console.log('{}'); process.exit(); }
 if (process.argv.includes('--listFilesOnly')) process.exit();
 const errors = JSON.parse(fs.readFileSync(config, 'utf8')).files.flatMap(name => {
-  const file = path.join(path.dirname(config), name);
+  const file = path.resolve(path.dirname(config), name);
   return fs.readFileSync(file, 'utf8').split('\\n').flatMap((line, index) => {
     const at = path.relative('.', file) + '(' + (index + 1) + ',1): error ';
     if (line.includes('MISSING')) return [at + 'TS2307: Cannot find it.'];
@@ -249,6 +250,49 @@ describe('generate', () => {
       assert.deepStrictEqual(
         log.filter(line => line.startsWith('leaked')),
         [],
+      );
+    }),
+  );
+
+  it.live('typechecks under a tsconfig that names its own type file, as a Worker has', () =>
+    Effect.gen(function* () {
+      // The real compiler: only it resolves `types` as it does.
+      const tsc = fileURLToPath(new URL('bin/tsc', import.meta.resolve('typescript/package.json')));
+      const worker = (text: string) =>
+        text
+          .replace('(score: number)', '(score: Env["SCORE"])')
+          .replace('TYPE_ERROR', "' + score.gone + '");
+      const { server } = yield* runGenerate({
+        base: {
+          'worker/tsconfig.json':
+            '{ "files": [], "references": [{ "path": "./tsconfig.worker.json" }] }',
+          'worker/tsconfig.worker.json': JSON.stringify({
+            compilerOptions: {
+              composite: true,
+              strict: true,
+              types: ['./worker-configuration.d.ts'],
+            },
+            include: ['src', 'worker-configuration.d.ts'],
+          }),
+          'worker/worker-configuration.d.ts': 'interface Env { SCORE: number }\n',
+        },
+        change: { 'worker/src/grade.ts': `// Grades.\n${worker(TYPED_FUNCTION)}\n` },
+        config: {
+          install: `mkdir -p node_modules/.bin && printf '#!/bin/sh\\nexec node "${tsc}" "$@"\\n' > node_modules/.bin/tsc && chmod +x node_modules/.bin/tsc`,
+          test: 'true',
+        },
+        replies: [
+          answer(
+            TYPED_CARDS.map(typed => ({ ...typed, after: worker(typed.after) })),
+            { file: 'worker/src/grade.ts', text: worker(TYPED_FUNCTION) },
+          ),
+        ],
+      });
+      assert.deepStrictEqual(server.bodiesOf('POST /api/ci/rounds/skip'), []);
+      const [round] = server.bodiesOf('POST /api/ci/rounds');
+      assert.deepStrictEqual(
+        Object(round).round.cards.map(({ operation }: { operation: string }) => operation),
+        ['Operation first', 'Operation second', 'Operation third'],
       );
     }),
   );

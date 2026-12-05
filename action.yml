@@ -27,7 +27,7 @@ runs:
       working-directory: ${{ runner.temp }}
       env:
         NPM_CONFIG_USERCONFIG: /dev/null
-        RUNNER_VERSION: 0.1.1
+        RUNNER_VERSION: 0.1.2
       run: npm install --prefix "$RUNNER_TEMP/codetinder-runner" --no-save --ignore-scripts "@codetinder/runner@${RUNNER_VERSION}"
 
     # Runs without CODETINDER_REPO_PRIVATE_KEY in its environment before the main step.
