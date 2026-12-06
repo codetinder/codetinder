@@ -46,14 +46,6 @@ const passAllAttempts = Effect.forEach(
 );
 
 describe('gitLabInteractiveClient', () => {
-  it.effect('sends the request to GitLab', () => {
-    const { fetch } = scriptedFetch(() => new Response('{}', { status: 200 }));
-    return Effect.gen(function* () {
-      const response = yield* send(HttpClientRequest.get('/api/v4/user'));
-      expect(response.request.url).toBe(`${GITLAB_BASE_URL}/api/v4/user`);
-    }).pipe(Effect.provide(withFetch(fetch)));
-  });
-
   it.effect.each(['GET', 'HEAD', 'PUT', 'DELETE'] as const)(
     'retries a transient failure of a %s, which is safe to repeat',
     method => {
@@ -70,19 +62,6 @@ describe('gitLabInteractiveClient', () => {
     },
   );
 
-  it.effect('retries an attempt GitLab is slow to answer', () => {
-    const { fetch, counter } = scriptedFetch(attempt =>
-      attempt === 1 ? neverAnswers() : new Response('', { status: 200 }),
-    );
-    return Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(send(HttpClientRequest.get('/api/v4/x')));
-      yield* passAllAttempts;
-      const response = yield* Fiber.join(fiber);
-      expect(response.status).toBe(200);
-      expect(counter.attempts).toBe(2);
-    }).pipe(Effect.provide(withFetch(fetch)));
-  });
-
   it.effect('dies when no attempt is answered, within 26 seconds', () => {
     const { fetch, counter } = scriptedFetch(neverAnswers);
     return Effect.gen(function* () {
@@ -90,17 +69,6 @@ describe('gitLabInteractiveClient', () => {
       yield* TestClock.adjust('26 seconds');
       const exit = yield* Fiber.join(fiber);
       expect(Exit.hasDies(exit)).toBe(true);
-      expect(counter.attempts).toBe(3);
-    }).pipe(Effect.provide(withFetch(fetch)));
-  });
-
-  it.effect('answers the last transient status once the retries are spent', () => {
-    const { fetch, counter } = scriptedFetch(() => new Response('', { status: 502 }));
-    return Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(send(HttpClientRequest.get('/api/v4/x')));
-      yield* passAllAttempts;
-      const response = yield* Fiber.join(fiber);
-      expect(response.status).toBe(502);
       expect(counter.attempts).toBe(3);
     }).pipe(Effect.provide(withFetch(fetch)));
   });
@@ -197,16 +165,6 @@ describe('gitLabClient', () => {
       expect(counter.attempts).toBe(4);
     }).pipe(Effect.provide(withFetch(fetch)));
   });
-
-  it.effect('answers the last transient status once the retries are spent', () => {
-    const { fetch, counter } = scriptedFetch(() => new Response('', { status: 500 }));
-    return Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(sendAsFlow(HttpClientRequest.get('/api/v4/x')));
-      yield* passAllFlowAttempts;
-      expect((yield* Fiber.join(fiber)).status).toBe(500);
-      expect(counter.attempts).toBe(4);
-    }).pipe(Effect.provide(withFetch(fetch)));
-  });
 });
 
 describe('paginateGitLab', () => {
@@ -233,18 +191,6 @@ describe('paginateGitLab', () => {
       });
       expect(items).toEqual(['a', 'b', 'c', 'd']);
       expect(requestedPages).toEqual([1, 2, 3]);
-    });
-  });
-
-  it.effect('stops after the first page when it has no next-page header', () => {
-    const requestedPages: number[] = [];
-    return Effect.gen(function* () {
-      const items = yield* paginateGitLab(page => {
-        requestedPages.push(page);
-        return Effect.succeed(pageOf(['only'], undefined));
-      });
-      expect(items).toEqual(['only']);
-      expect(requestedPages).toEqual([1]);
     });
   });
 

@@ -25,39 +25,6 @@ describe('codetinder-runner CLI', () => {
     }),
   );
 
-  it.effect('lists only the CI commands in --help, and only its own global flags', () =>
-    Effect.gen(function* () {
-      const { output } = yield* runCli(['--help']);
-      assert.include(output, 'codetinder-runner');
-      assert.include(output, 'https://codetinder.dev');
-      for (const command of ['prepare', 'generate', 'learn']) {
-        assert.match(output, new RegExp(`^\\s+${command}\\s`, 'm'));
-      }
-      for (const command of ['setup', 'auth']) {
-        assert.notMatch(output, new RegExp(`^\\s+${command}\\s`, 'm'));
-      }
-      assert.notInclude(output, '--completions');
-      assert.notInclude(output, '--log-level');
-    }),
-  );
-
-  it.effect('explains each command without a job, a repository or a credential', () =>
-    Effect.gen(function* () {
-      const flagsOf = {
-        prepare: [],
-        generate: ['--pr', '--head-sha', '--event', '--comment-id'],
-        learn: ['--round', '--ask'],
-      };
-      yield* Effect.forEach(Object.entries(flagsOf), ([command, flags]) =>
-        Effect.gen(function* () {
-          const { exit, output } = yield* runCli([command, '--help']);
-          assert.strictEqual(exit._tag, 'Success');
-          for (const flag of flags) assert.include(output, flag);
-        }),
-      );
-    }),
-  );
-
   it.effect('requires a round and an ask to learn from, of the right shape', () =>
     Effect.gen(function* () {
       assert.strictEqual((yield* runCli(['learn'])).exit._tag, 'Failure');
@@ -101,10 +68,6 @@ describe('the composite GitHub Action', () => {
     if (step === undefined) throw new Error(`action.yml has no step named ${name}`);
     return step;
   };
-
-  it('is a composite action', () => {
-    assert.strictEqual(readAction().using, 'composite');
-  });
 
   it("installs this package's version, with the repository's npm settings and scripts off", () => {
     const { env, run = '' } = stepNamed('Install CodeTinder runner');

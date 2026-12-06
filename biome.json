@@ -120,7 +120,7 @@
       "linter": { "rules": { "suspicious": { "noConsole": "off" } } }
     },
     {
-      "includes": ["**/*.test.ts", "**/*.test.tsx"],
+      "includes": ["**/*.test.ts"],
       "linter": { "rules": { "style": { "noNonNullAssertion": "off" } } }
     }
   ]

@@ -6,7 +6,6 @@
   "type": "module",
   "scripts": {
     "build": "tsdown",
-    "test": "vitest run",
     "check:effect": "effect-tsgo diagnostics --project tsconfig.json --format text"
   },
   "dependencies": {

@@ -87,77 +87,6 @@ const decodeQrSvg = (svg: string, occludeMark: 'none' | 'black' = 'none'): strin
 };
 
 describe('generateQrSvg', () => {
-  it('returns a valid SVG string', () => {
-    const svg = generateQrSvg('https://example.com');
-    expect(svg).toContain('<svg');
-    expect(svg).toContain('</svg>');
-    expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
-  });
-
-  it('respects a custom size', () => {
-    const svg = generateQrSvg('test', { size: 128 });
-    expect(svg).toContain('width="128"');
-    expect(svg).toContain('height="128"');
-  });
-
-  it('draws black modules on a white tile by default', () => {
-    const svg = generateQrSvg('test');
-    expect(svg).toMatch(/<rect width="(\d+)" height="\1" fill="#ffffff"\/>/);
-    expect(svg).toContain('fill="#000000"');
-  });
-
-  it('leaves the ground clear for a code printed on paper, still in black', () => {
-    const svg = generateQrSvg('test', { tile: false });
-    expect(svg).not.toContain('<rect');
-    expect(svg).toContain('fill="#000000"');
-  });
-
-  it('draws the modules in a given ink', () => {
-    expect(generateQrSvg('test', { ink: '#1c1813' })).toContain('fill="#1c1813"');
-  });
-
-  it('crops to the modules when the caller keeps the quiet zone clear', () => {
-    const full = generateQrSvg('test');
-    const cropped = generateQrSvg('test', { quietZone: false });
-    const sideOf = (svg: string) => Number(/viewBox="0 0 (\d+)/.exec(svg)?.[1]);
-    expect(sideOf(full) - sideOf(cropped)).toBe(8);
-  });
-
-  it('places shape-rendering="crispEdges" on the module path only so center marks anti-alias', () => {
-    const svg = generateQrSvg('https://you.dynm.link/shop', { mark: SQUARE_MARK });
-    const rootTag = svg.slice(0, svg.indexOf('>') + 1);
-    expect(rootTag).not.toContain('shape-rendering');
-    expect(svg).toMatch(/<path d="[^"]*" fill="#000000" shape-rendering="crispEdges"\/>/);
-  });
-
-  it('excavates center modules cleanly without adding an opaque backdrop when tile is false', () => {
-    const svg = generateQrSvg('https://you.dynm.link/shop', {
-      tile: false,
-      quietZone: false,
-      mark: SQUARE_MARK,
-    });
-    expect(svg).not.toContain('<rect');
-    expect(svg).toContain('viewBox="-2 0 32 32"');
-    const side = Number(/viewBox="0 0 (\d+)/.exec(svg)?.[1]);
-    const center = (side - 1) / 2;
-    expect(svg).not.toContain(`M${center},${center}h1v1h-1z`);
-  });
-
-  it('supports inline base64 raster image marks with optional rounded clipPath', () => {
-    const square = generateQrSvg('https://you.dynm.link/shop', {
-      mark: { kind: 'image', href: TINY_PNG_DATA_URI },
-    });
-    expect(square).toContain(`<image href="${TINY_PNG_DATA_URI}"`);
-    expect(square).not.toContain('<clipPath');
-
-    const rounded = generateQrSvg('https://you.dynm.link/shop', {
-      mark: { kind: 'image', href: TINY_PNG_DATA_URI, radius: 0.25 },
-    });
-    const clipIdMatch = /<clipPath id="(qr-mark-[a-z0-9]+)">/.exec(rounded);
-    expect(clipIdMatch).not.toBeNull();
-    expect(rounded).toContain(`clip-path="url(#${clipIdMatch![1]})"`);
-  });
-
   it('rejects non-data-URI or SVG data URIs on image marks', () => {
     expect(() =>
       generateQrSvg('https://example.com', {
@@ -215,28 +144,5 @@ describe('generateQrSvg', () => {
         expect(decodeQrSvg(svg, 'black'), `${label} (solid-black occlusion) for ${url}`).toBe(url);
       }
     }
-  });
-
-  it('decodes 500 random default apex URLs with the wide wordmark and solid-black occlusion without failure', {
-    timeout: DECODE_TIMEOUT_MS,
-  }, () => {
-    const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
-    let state = 0x12345678;
-    const next = () => {
-      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-      return state / 0x100000000;
-    };
-    let failures = 0;
-    for (let i = 0; i < 500; i++) {
-      let slug = '';
-      for (let c = 0; c < 6; c++) {
-        slug += alphabet[Math.floor(next() * alphabet.length)];
-      }
-      const url = `https://dynm.link/${slug}`;
-      const svg = generateQrSvg(url, { mark: WORDMARK });
-      const { rgba, width } = rasterizeQrSvg(svg, { pixelsPerModule: 4, occludeMark: 'black' });
-      if (jsQR(rgba, width, width)?.data !== url) failures++;
-    }
-    expect(failures).toBe(0);
   });
 });

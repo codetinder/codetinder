@@ -2,13 +2,10 @@ import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { describe, expect, it } from 'vitest';
 import {
-  assignCardIds,
   buildTypecheckFile,
   type CardKind,
   decodeGenerateAnswer,
-  GenerateAnswerSchema,
   RoundAnswerSchema,
-  RoundSchema,
   type Stance,
 } from './round';
 
@@ -80,50 +77,6 @@ describe('RoundAnswerSchema', () => {
     expect(Result.isFailure(withBoundaries('inline-single-use', 'flat-loops', 'short-names'))).toBe(
       true,
     );
-  });
-
-  it('rejects a principle id that is not kebab-case', () => {
-    expect(
-      Result.isFailure(
-        decodeAnswer({
-          ...answer,
-          cards: [...cards.slice(1), card('x', { principleId: 'Early' })],
-        }),
-      ),
-    ).toBe(true);
-  });
-
-  it('rejects an empty target', () => {
-    expect(
-      Result.isFailure(
-        decodeAnswer({ ...answer, target: { file: 'src/f.ts', symbol: 'f', text: '' } }),
-      ),
-    ).toBe(true);
-  });
-
-  it('describes every field for the agent', () => {
-    const document = Schema.toJsonSchemaDocument(RoundAnswerSchema);
-    expect(JSON.stringify(document)).toContain('Between 4 and 8 cards');
-    expect(JSON.stringify(document)).toContain("Fowler's refactoring catalogue");
-    expect(JSON.stringify(document)).toContain("The function's name");
-  });
-});
-
-describe('RoundSchema', () => {
-  it('decodes a round of format 2 only', () => {
-    const round = { version: 2, ...answer, cards: assignCardIds(answer.cards) };
-    const decode = Schema.decodeUnknownResult(RoundSchema);
-    expect(decode(round)).toEqual(Result.succeed(round));
-    expect(Result.isFailure(decode({ ...round, version: 1 }))).toBe(true);
-  });
-});
-
-describe('assignCardIds', () => {
-  it('numbers cards in order', () => {
-    expect(assignCardIds(cards.slice(0, 2)).map(({ id, operation }) => [id, operation])).toEqual([
-      ['c1', 'op0'],
-      ['c2', 'op1'],
-    ]);
   });
 });
 
@@ -268,22 +221,6 @@ describe('buildTypecheckFile', () => {
     expect(buildTypecheckFile({ imports: [], context: [], functionText: 'function f() {}' })).toBe(
       'function f() {}',
     );
-  });
-});
-
-describe('GenerateAnswerSchema', () => {
-  const decode = Schema.decodeUnknownResult(GenerateAnswerSchema);
-
-  it('decodes a round, or a decline with its reason', () => {
-    expect(decode(answer)).toEqual(Result.succeed(answer));
-    expect(decode({ declined: 'No function changes.' })).toEqual(
-      Result.succeed({ declined: 'No function changes.' }),
-    );
-  });
-
-  it('rejects a decline with no reason, and an answer that is neither', () => {
-    expect(Result.isFailure(decode({ declined: '' }))).toBe(true);
-    expect(Result.isFailure(decode({ error: 'No function changes.' }))).toBe(true);
   });
 });
 

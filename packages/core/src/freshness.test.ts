@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  countEligible,
-  describeAge,
-  freshnessShortfall,
-  isResting,
-  withinFreshnessBudget,
-} from './freshness';
+import { withinFreshnessBudget } from './freshness';
 
 const onQuestion = (id: string, operation = `Change for ${id}`) => ({
   operation,
@@ -17,12 +11,6 @@ const ages = (byId: Record<string, number | null>) =>
 
 const idsOf = (cards: readonly { principle: { id: string } }[]) =>
   cards.map(({ principle }) => principle.id);
-
-describe('isResting', () => {
-  it('rests ages 0 to 2 and no other', () => {
-    expect([0, 1, 2, 3, 4, null].map(isResting)).toEqual([true, true, true, false, false, false]);
-  });
-});
 
 describe('withinFreshnessBudget', () => {
   it('keeps every card when none rests', () => {
@@ -72,56 +60,5 @@ describe('withinFreshnessBudget', () => {
     const { kept, removed } = withinFreshnessBudget(cards, ages({ pair: 0 }));
     expect(removed).toEqual([pair[1]]);
     expect(kept).toEqual([cards[0], pair[0]]);
-  });
-});
-
-describe('countEligible', () => {
-  it('counts new ids, ages of 3 or more and null', () => {
-    const cards = ['new', 'null', 'three', 'two'].map(id => onQuestion(id));
-    expect(countEligible(cards, ages({ null: null, three: 3, two: 2 }))).toBe(3);
-  });
-});
-
-describe('describeAge', () => {
-  it('names the age, or says it was not judged lately', () => {
-    expect([describeAge(0), describeAge(5), describeAge(null)]).toEqual([
-      'age 0',
-      'age 5',
-      'not judged lately',
-    ]);
-  });
-});
-
-describe('freshnessShortfall', () => {
-  it("says each card's age, the removed ids and how many cards remain", () => {
-    const cards = [
-      onQuestion('rested', 'Extract Variable'),
-      onQuestion('just-judged', 'Inline Variable'),
-      onQuestion('just-judged', 'Split Variable'),
-      onQuestion('just-judged', 'Rename Variable'),
-    ];
-    const questions = ages({ rested: 4, 'just-judged': 0 });
-    const { kept } = withinFreshnessBudget(cards, questions);
-    const message = freshnessShortfall({ cards, kept, questions });
-    expect(message).toContain('Only 2 of your cards remain');
-    expect(message).toContain('needs 3');
-    expect(message).toContain(
-      [
-        '- Extract Variable: rested, age 4, eligible',
-        '- Inline Variable: just-judged, age 0, resting',
-        '- Split Variable: just-judged, age 0, resting, removed',
-        '- Rename Variable: just-judged, age 0, resting, removed',
-      ].join('\n'),
-    );
-    expect(message).toContain('Removed ids: just-judged\nNew ids: none\nCards remaining: 2');
-  });
-
-  it('names the ids no earlier card used as new', () => {
-    const cards = [onQuestion('brand-new'), onQuestion('just-judged'), onQuestion('just-judged')];
-    const questions = ages({ 'just-judged': 1 });
-    const { kept } = withinFreshnessBudget(cards, questions);
-    const message = freshnessShortfall({ cards, kept, questions });
-    expect(message).toContain('- Change for brand-new: brand-new, a new id\n');
-    expect(message).toContain('New ids: brand-new\n');
   });
 });

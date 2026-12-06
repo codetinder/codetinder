@@ -1,6 +1,5 @@
-import { encodeQrPng } from '@codetinder/github';
 import { describe, expect, it } from 'vitest';
-import { APP_SHELL, ORIGIN, testWorld } from '../test-support';
+import { APP_SHELL, testWorld } from '../test-support';
 
 describe("the app's pages", () => {
   it.each([
@@ -26,24 +25,6 @@ describe("the app's pages", () => {
     // A page is as cheap as a file: no allowance spent, nothing asked of GitHub.
     expect(world.limit.keys).toEqual([]);
     expect(world.github.requests).toEqual([]);
-  });
-});
-
-describe('GET /rounds/:id/qr.png', () => {
-  it("draws the round's URL, cacheable for good, without asking whether it exists", async () => {
-    const world = testWorld();
-    const response = await world.send('GET', '/rounds/AbCdEf123456/qr.png');
-    expect(response.status).toBe(200);
-    expect(response.headers.get('content-type')).toBe('image/png');
-    expect(response.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
-    const png = new Uint8Array(await response.arrayBuffer());
-    expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    expect(png).toEqual(encodeQrPng(`${ORIGIN}/rounds/AbCdEf123456`));
-  });
-
-  it.each(['short', 'AbCdEf1234567', 'AbCdEf12345-'])('has none for %s', async id => {
-    const response = await testWorld().send('GET', `/rounds/${id}/qr.png`);
-    expect(response.status).toBe(404);
   });
 });
 

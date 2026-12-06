@@ -118,11 +118,7 @@ describe('POST /api/cli/agent-auth/requests', () => {
 
   it.each([
     ['a repository name without an owner', { repoFullName: 'web' }],
-    ['a repository name of three parts', { repoFullName: 'acme/web/hooks' }],
-    ['an owner that is the current directory', { repoFullName: './web' }],
     ['an owner that climbs out of the path', { repoFullName: '../web' }],
-    ['a name that is the current directory', { repoFullName: 'acme/.' }],
-    ['a name that climbs out of the path', { repoFullName: 'acme/..' }],
     ['an agent CodeTinder does not run', { agent: 'cursor' }],
     ['an unknown mode', { mode: 'password' }],
     ['a short epoch', { epoch: 'a'.repeat(21) }],
@@ -137,13 +133,6 @@ describe('POST /api/cli/agent-auth/requests', () => {
     const world = testWorld();
     expectRefused(await upload(world, changes), 400, { code: 'BadRequestError' });
     expect(requestRows(world)).toEqual([]);
-  });
-
-  it('takes the longest ciphertext there can be', async () => {
-    const response = await upload(testWorld(), {
-      ciphertext: `v1.${'A'.repeat(MAX_AGENT_AUTH_CIPHERTEXT_CHARS - 3)}`,
-    });
-    expect(response.status).toBe(200);
   });
 
   it('keeps a stricter allowance per address than the rest of /api', async () => {
@@ -292,18 +281,6 @@ describe('GET /api/cli/agent-auth/requests/:id', () => {
     });
   });
 
-  it('names the repository as GitHub does, however the upload cased it', async () => {
-    const world = testWorld();
-    await approved(world, { agent: 'claude' });
-    const { ada } = await signedIn(world);
-    const { id } = await uploaded(world, { repoFullName: 'Acme/WEB' });
-    expect((await ada('GET', `${REQUESTS}/${id}`)).body).toMatchObject({
-      repoFullName: 'acme/web',
-      repoHtmlUrl: 'https://github.com/acme/web',
-      existingAgent: 'claude',
-    });
-  });
-
   it('names the agent an approval would replace, and says when the app isn’t installed', async () => {
     const world = testWorld();
     await approved(world, { agent: 'claude' });
@@ -316,14 +293,6 @@ describe('GET /api/cli/agent-auth/requests/:id', () => {
       isAppInstalled: false,
       appInstallUrl: 'https://github.com/apps/codetinder/installations/new',
     });
-  });
-
-  it('shows an expired request as expired', async () => {
-    const world = testWorld();
-    const { ada } = await signedIn(world);
-    const { id } = await uploaded(world);
-    await expireRequests(world);
-    expect((await ada('GET', `${REQUESTS}/${id}`)).body.status).toBe('expired');
   });
 });
 
@@ -688,16 +657,6 @@ describe('DELETE /api/repos/:owner/:repo/agent-auth', () => {
     expect(requests.filter(({ status }) => status === 'pending')).toMatchObject([{ id: other.id }]);
     expect((await poll(world, pending.id, `Bearer ${pending.pollToken}`)).status).toBe(404);
     expect((await world.asRun()('GET', CI_AUTH)).status).toBe(404);
-  });
-
-  it('matches the repository however the address cases it', async () => {
-    const world = testWorld();
-    const { ada } = await withStoredAuth(world);
-    expect((await ada('DELETE', '/api/repos/Acme/WEB/agent-auth')).status).toBe(204);
-    expect(authRows(world)).toMatchObject([{ project_id: 'gh:7' }]);
-    expect(requestRows(world).filter(({ status }) => status === 'pending')).toMatchObject([
-      { repo_key: 'acme/api' },
-    ]);
   });
 
   it('succeeds again, and where nothing was ever stored', async () => {

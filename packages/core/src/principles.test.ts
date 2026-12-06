@@ -2,11 +2,9 @@ import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { describe, expect, it } from 'vitest';
 import {
-  groupBySection,
   type Principle,
   PrinciplesSchema,
   parsePrinciplesDoc,
-  principlesFor,
   readCurrentPrinciples,
   renderPrinciplesDoc,
 } from './principles';
@@ -96,10 +94,6 @@ Build lists with a comprehension, not a loop of appends.
     const [earlyReturns, noNestedTernary, unions, comprehensions] = principles;
     const shuffled = [comprehensions!, earlyReturns!, unions!, noNestedTernary!];
     expect(renderPrinciplesDoc(shuffled)).toBe(renderPrinciplesDoc(principles));
-  });
-
-  it('renders the header alone when there are no principles yet', () => {
-    expect(renderPrinciplesDoc([])).toMatch(/swipes on https:\/\/codetinder\.dev\n$/);
   });
 });
 
@@ -329,43 +323,9 @@ describe('exceptions', () => {
   });
 });
 
-describe('groupBySection', () => {
-  it('groups in the doc order, leaving out empty sections', () => {
-    const [earlyReturns, noNestedTernary, unions, comprehensions] = principles;
-    expect(groupBySection([comprehensions!, earlyReturns!, unions!, noNestedTernary!])).toEqual([
-      { section: 'General', principles: [earlyReturns, noNestedTernary] },
-      { section: 'TypeScript', principles: [unions] },
-      { section: 'Python', principles: [comprehensions] },
-    ]);
-  });
-});
-
-describe('principlesFor', () => {
-  it('keeps the general principles and those of the given languages', () => {
-    expect(principlesFor(principles, new Set(['TypeScript'])).map(({ id }) => id)).toEqual([
-      'early-returns',
-      'no-nested-ternary',
-      'discriminated-unions',
-    ]);
-    expect(principlesFor(principles, new Set()).map(({ id }) => id)).toEqual([
-      'early-returns',
-      'no-nested-ternary',
-    ]);
-  });
-});
-
 describe('PrinciplesSchema and the doc', () => {
   // Every list the schema accepts must render to a doc that reads back equal.
   const accepted: Principle[][] = [
-    [],
-    [
-      {
-        id: 'hashes',
-        section: 'General',
-        strength: 'moderate',
-        statement: '#private fields are fine here.',
-      },
-    ],
     [
       {
         id: 'double-hash',

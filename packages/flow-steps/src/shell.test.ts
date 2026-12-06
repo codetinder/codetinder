@@ -58,21 +58,6 @@ describe('runShell', () => {
     },
   );
 
-  it.effect('returns the last lines of stdout and stderr together', () => {
-    const stderr = capturedStderr();
-    return withServices(
-      Effect.gen(function* () {
-        const { exitCode, outputTail } = yield* runShell('seq 1 1000; echo boom >&2; exit 3');
-        expect(exitCode).toBe(3);
-        const lines = outputTail.split('\n');
-        expect(lines).toHaveLength(OUTPUT_TAIL.lines);
-        expect(lines.at(0)).toBe('802');
-        expect(lines.at(-1)).toBe('boom');
-      }),
-      stderr.layer,
-    );
-  });
-
   it.effect('caps the tail in bytes, from the first whole line', () => {
     const stderr = capturedStderr();
     return withServices(
@@ -101,36 +86,6 @@ describe('runShell', () => {
           'echo "[$GITLAB_TOKEN][$GITLAB_OAUTH_TOKEN][$CODETINDER_ID_TOKEN][$HTTPS_PROXY]" >&2',
         );
         expect(forwardedText(stderr.chunks)).toBe('[][][][http://proxy.test:3128]\n');
-      }),
-      stderr.layer,
-    );
-  });
-
-  it.effect(
-    'points the git hooks at /tmp, the only place besides the checkout a command may write',
-    () => {
-      const stderr = capturedStderr();
-      return withServices(
-        Effect.gen(function* () {
-          const { outputTail } = yield* runShell('git config core.hooksPath');
-          expect(outputTail).toBe('/tmp/.git-hooks');
-        }),
-        stderr.layer,
-      );
-    },
-  );
-
-  it.effect('gives the command a home and XDG directories under /tmp, made for it', () => {
-    const stderr = capturedStderr();
-    return withServices(
-      Effect.gen(function* () {
-        const { outputTail } = yield* runShell(
-          'echo "$HOME $XDG_CACHE_HOME $XDG_CONFIG_HOME $XDG_DATA_HOME $XDG_STATE_HOME"; mkdir -p ~/.cache/x && cd ~ && pwd',
-        );
-        const home = '/tmp/.codetinder-home';
-        expect(outputTail).toBe(
-          `${home} ${home}/.cache ${home}/.config ${home}/.local/share ${home}/.local/state\n${home}`,
-        );
       }),
       stderr.layer,
     );

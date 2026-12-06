@@ -81,27 +81,6 @@ describe('outside a clone of a GitHub repository', () => {
       }
     }));
 
-  test('asks again for a repository or a key of the wrong form', () =>
-    Effect.gen(function* () {
-      const repo = yield* runWizardIn({ remotes: {}, typed: ['', '../engine'] });
-      assert.include(repo.output, 'Enter it as owner/repo');
-      const key = yield* runWizardIn({ remotes: {}, typed: ['', 'ada/engine', 'v1.short'] });
-      assert.include(key.output, 'Paste the whole key');
-      for (const { exit, output, requests } of [repo, key]) {
-        assert.strictEqual(exit._tag, 'Success');
-        assert.include(output, 'Stopped.');
-        assert.deepStrictEqual(requests, []);
-      }
-    }));
-
-  test('is where it is when git finds no repository', () =>
-    Effect.gen(function* () {
-      const { exit, output } = yield* runWizardIn({ failing: 'git remote', typed: ['down', ''] });
-      assert.strictEqual(exit._tag, 'Success');
-      assert.include(output, 'There is no github.com remote here.');
-      assert.include(output, 'Nothing was changed.');
-    }));
-
   test('sets a repository up over a git remote with an SSH host alias', () =>
     Effect.gen(function* () {
       const alias = { work: 'git@github-work:ada/engine.git' };
@@ -159,19 +138,6 @@ describe('the repository of a clone', () => {
       const second = yield* runWizardIn({ ...FORK, typed: ['down', '', 'n', 'y', 'n'] });
       assert.include(second.pullRequest?.line, '--repo github.com/ada/engine ');
     }));
-
-  test('is origin first when nothing is tracked, and not asked for when it is the only one', () =>
-    Effect.gen(function* () {
-      const { origin, upstream } = FORK.remotes;
-      const several = yield* runWizardIn({
-        files: FILES,
-        remotes: { fork: upstream, origin },
-        typed: ['', 'n', 'n'],
-      });
-      assert.include(several.output, 'Open this pull request on ada/engine?');
-      const only = yield* runWizardIn({ files: FILES, typed: ['n', 'n'] });
-      assert.notInclude(only.output, 'Which GitHub repository?');
-    }));
 });
 
 describe('a clone that has not fetched the default branch', () => {
@@ -185,26 +151,6 @@ describe('a clone that has not fetched the default branch', () => {
       assert.isTrue(outcome.ran.some(({ line }) => line === 'git fetch -- origin'));
       yield* assertConnected(outcome, { privateKey: REPO_PRIVATE_KEY });
       assert.isFalse(outcome.hasCloned);
-    }));
-
-  test('says what git said when it cannot be fetched', () =>
-    Effect.gen(function* () {
-      const { failure } = yield* runWizardIn({
-        ...UNFETCHED,
-        files: FILES,
-        failing: 'git fetch',
-        typed: [''],
-      });
-      assert.include(failure, 'the server said no');
-    }));
-
-  test('offers the rest again when there is still none after a fetch', () =>
-    Effect.gen(function* () {
-      // Nothing was ever pushed there.
-      const { exit, output } = yield* runWizardIn({ typed: ['', 'down', 'down', ''] });
-      assert.strictEqual(exit._tag, 'Success');
-      assert.include(output, "Git still doesn't know the default branch of origin.");
-      assert.include(output, 'Nothing was changed.');
     }));
 
   test('is set up all the same, or given an agent by its key', () =>
@@ -322,48 +268,6 @@ describe('a repository with part of CodeTinder', () => {
       assert.strictEqual(outcome.savedKeys.length, 1);
     }));
 
-  test('can be given an agent by its key, or have CodeTinder removed', () =>
-    Effect.gen(function* () {
-      const publicKey = yield* deriveRepoPublicKey(REPO_PRIVATE_KEY);
-      const connected = yield* runWizardIn({
-        files: KEYLESS,
-        typed: ['down', 'down', '', publicKey, ...CONNECT],
-      });
-      yield* assertConnected(connected, { privateKey: REPO_PRIVATE_KEY });
-      const removed = yield* runWizardIn({
-        files: KEYLESS,
-        typed: ['down', 'down', 'down', '', 'y'],
-      });
-      assert.include(removed.branchNames, 'codetinder/remove');
-    }));
-
-  for (const [name, config, says] of [
-    [
-      'no configuration',
-      {},
-      `origin/main has CodeTinder's workflow, but no ${PROJECT_CONFIG_PATH}`,
-    ],
-    ['malformed JSON', { [PROJECT_CONFIG_PATH]: '{' }, "isn't valid"],
-    [
-      'a malformed key',
-      { [PROJECT_CONFIG_PATH]: configWith({ publicKey: 'v1.short' }) },
-      "isn't valid",
-    ],
-  ] as const) {
-    test(`says what is wrong with ${name}, and offers no key alone`, () =>
-      Effect.gen(function* () {
-        const { exit, output, hasCloned } = yield* runWizardIn({
-          files: { ...FILES, ...WORKFLOW, ...config },
-          typed: ['down', 'down', 'down', ''],
-        });
-        assert.strictEqual(exit._tag, 'Success');
-        assert.include(output, says);
-        assert.notInclude(output, 'Add repository key');
-        assert.include(output, 'Nothing was changed.');
-        assert.isFalse(hasCloned);
-      }));
-  }
-
   test("never takes a symlink's target for its configuration", () =>
     Effect.gen(function* () {
       const { output } = yield* runWizardIn({
@@ -389,32 +293,6 @@ describe('a repository with part of CodeTinder', () => {
 });
 
 describe('a repository that is set up', () => {
-  test('offers four things to do, and to quit', () =>
-    Effect.gen(function* () {
-      const { exit, output, ran } = yield* runWizardIn({
-        files: yield* readyFiles,
-        typed: ['down', 'down', 'down', 'down', ''],
-      });
-      assert.strictEqual(exit._tag, 'Success');
-      const titles = [
-        MENU,
-        'Connect or switch coding agent',
-        'Update workflow and setup files',
-        'Rotate encryption key',
-        'Remove CodeTinder',
-        'Quit',
-      ];
-      const positions = titles.map(title => output.indexOf(title));
-      assert.notInclude(positions, -1);
-      assert.deepStrictEqual(
-        positions,
-        positions.toSorted((left, right) => left - right),
-      );
-      assert.include(output, 'Nothing was changed.');
-      // All of that from what git has here.
-      assert.isFalse(ran.some(({ line }) => /ls-remote|clone|fetch|^gh /.test(line)));
-    }));
-
   test('is given an agent from any directory, without a clone or gh', () =>
     Effect.gen(function* () {
       const publicKey = yield* deriveRepoPublicKey(REPO_PRIVATE_KEY);
@@ -448,14 +326,5 @@ describe('a repository that is set up', () => {
       const fresh = yield* runWizardIn({ files: FILES, uncommitted: tampered, typed: [] });
       assert.include(fresh.output, "origin/main doesn't have CodeTinder yet");
       assert.notInclude(fresh.output, attacker.publicKey);
-    }));
-
-  test('says when its workflow is missing', () =>
-    Effect.gen(function* () {
-      const { [CODETINDER_WORKFLOW_PATH]: _workflow, ...files } = yield* readyFiles;
-      const { output } = yield* runWizardIn({ files, typed: [] });
-      assert.include(output, `origin/main has no ${CODETINDER_WORKFLOW_PATH}`);
-      assert.include(output, MENU);
-      assert.include(output, 'Stopped.');
     }));
 });

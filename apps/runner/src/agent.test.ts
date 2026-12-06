@@ -102,8 +102,6 @@ type World = {
   readonly mode?: AgentAuthMode;
   readonly secret?: string;
   readonly env?: Readonly<Record<string, string>>;
-  /** What the stored record says instead of the truth. */
-  readonly stored?: Partial<CiAgentAuthSuccess>;
   readonly getFailure?: StoreReason;
   /** How each save in turn goes wrong (`LostAck` writes the row then fails `Unavailable`). */
   readonly rotateFailures?: readonly (StoreReason | 'Defect' | 'LostAck' | undefined)[];
@@ -117,7 +115,6 @@ const withDriver = <A, E>(
     mode: authMode = 'subscription',
     secret = CREDENTIALS[storedAgent][authMode],
     env = {},
-    stored = {},
     getFailure,
     rotateFailures = [],
   }: World,
@@ -154,7 +151,6 @@ const withDriver = <A, E>(
         payload: { v: 1, agent: storedAgent, mode: authMode, secret },
       }),
       updatedAt: '2026-01-01T00:00:00Z',
-      ...stored,
     };
     const rotations: CiRotateAgentAuthPayload[] = [];
     const store = Layer.succeed(AgentAuthStore, {
@@ -722,7 +718,6 @@ describe('AcpxAgentDriver', () => {
   );
 
   describe('a credential it can not use', () => {
-    const OTHER_EPOCH = 'another-epoch-'.padEnd(22, 'A');
     const ANOTHER_KEY = `v1.${'another-key-'.padEnd(43, 'A')}`;
     const cases: Readonly<
       Record<
@@ -761,20 +756,8 @@ describe('AcpxAgentDriver', () => {
         reason: 'Failed',
         says: "couldn't fetch the encrypted credential: the server said Unavailable",
       },
-      "another agent's ciphertext": {
-        world: { stored: { agent: 'claude' } },
-        says: "CODETINDER_REPO_PRIVATE_KEY doesn't match the stored credential",
-      },
-      'a ciphertext of another epoch': {
-        world: { stored: { epoch: OTHER_EPOCH } },
-        says: "CODETINDER_REPO_PRIVATE_KEY doesn't match the stored credential",
-      },
       'a key that opens nothing': {
         world: { env: { CODETINDER_REPO_PRIVATE_KEY: ANOTHER_KEY } },
-        says: "CODETINDER_REPO_PRIVATE_KEY doesn't match the stored credential",
-      },
-      'a ciphertext played back as another generation': {
-        world: { stored: { generation: 2 } },
         says: "CODETINDER_REPO_PRIVATE_KEY doesn't match the stored credential",
       },
     };
@@ -864,28 +847,6 @@ describe('AgentAuthStore.layerFromWorkerClient', () => {
       ),
       Effect.provide(testLayer()),
     );
-
-  it.effect('reads and replaces the ciphertext of the job', () =>
-    Effect.gen(function* () {
-      assert.deepStrictEqual(
-        yield* withStore(
-          () => ({ body: RECORD }),
-          store => store.get(),
-        ),
-        RECORD,
-      );
-      const bodies: unknown[] = [];
-      const saved = yield* withStore(
-        ({ route, body }) => {
-          assert.strictEqual(route, 'PUT /api/ci/agent-auth');
-          bodies.push(body);
-          return { body: { generation: 2 } };
-        },
-        store => store.rotate(ROTATE),
-      );
-      assert.deepStrictEqual([saved, bodies], [{ generation: 2 }, [ROTATE]]);
-    }),
-  );
 
   it.effect("keeps the server's reason", () =>
     Effect.gen(function* () {

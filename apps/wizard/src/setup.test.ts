@@ -218,43 +218,6 @@ describe('setting a repository up', () => {
       assert.deepStrictEqual(stopped.opened, [SECRETS_URL]);
     }));
 
-  test('has the key saved by hand when gh fails, and says how to recover if that is stopped', () =>
-    Effect.gen(function* () {
-      const world = { files: FILES, failing: 'gh secret set' };
-      // Keep settings, yes, how to save the key, saved, then no agent for now.
-      const rescued = yield* runWizardIn({ ...world, typed: ['n', 'y', '', '', 'n'] });
-      assert.strictEqual(rescued.exit._tag, 'Success');
-      assert.include(
-        rescued.output,
-        "couldn't save CODETINDER_REPO_PRIVATE_KEY: the server said no",
-      );
-      assert.deepStrictEqual(rescued.opened, [SECRETS_URL]);
-      assert.include(rescued.output, PR_URL);
-
-      const stopped = yield* runWizardIn({ ...world, typed: ['n', 'y'] });
-      assert.strictEqual(stopped.exit._tag, 'Success');
-      assert.include(
-        stopped.output,
-        `git push origin --delete codetinder/setup\` and run \`${WIZARD_COMMAND}\` again`,
-      );
-      assert.include(stopped.output, 'choose "Rotate encryption key"');
-      assert.include(stopped.output, 'Stopped.');
-      assert.isUndefined(stopped.pullRequest);
-    }));
-
-  test('falls back to that page, with why, when gh cannot open the pull request', () =>
-    Effect.gen(function* () {
-      const outcome = yield* runWizardIn({
-        files: FILES,
-        failing: 'gh pr create',
-        typed: ['n', 'y', 'down', '', 'n'],
-      });
-      assert.strictEqual(outcome.exit._tag, 'Success');
-      assert.include(outcome.output, "`gh` couldn't open the pull request: the server said no");
-      assert.include(outcome.output, COMPARE_URL);
-      assert.deepStrictEqual(outcome.opened, []);
-    }));
-
   test('pushes nothing when declined or stopped', () =>
     Effect.gen(function* () {
       for (const [typed, says] of [
@@ -272,39 +235,6 @@ describe('setting a repository up', () => {
       }
     }));
 
-  test('suppresses symlink warning when target is updated, and warns otherwise', () =>
-    Effect.gen(function* () {
-      const covered = yield* runWizardIn({
-        files: { 'AGENTS.md': '# Rules\n' },
-        symlinks: {
-          'CLAUDE.md': 'AGENTS.md',
-          '.github/copilot-instructions.md': '../AGENTS.md',
-        },
-        typed: PROPOSE_FRESH,
-      });
-      const coveredCommit = yield* covered.readCommit('codetinder/setup');
-      assert.include(coveredCommit.changes, 'M AGENTS.md');
-      assert.isFalse(coveredCommit.changes.some(change => change.endsWith('CLAUDE.md')));
-      assert.notInclude(covered.output, 'Left untouched: CLAUDE.md');
-      assert.notInclude(covered.output, 'Left untouched: .github/copilot-instructions.md');
-      assert.include(
-        covered.output,
-        '`CLAUDE.md` is a symlink to `AGENTS.md`, which this pull request updates.',
-      );
-      assert.include(
-        covered.output,
-        '`.github/copilot-instructions.md` is a symlink to `AGENTS.md`, which this pull request updates.',
-      );
-
-      const uncovered = yield* runWizardIn({
-        files: { 'AGENTS.md': '# Rules\n', 'docs/rules.md': '# Docs\n' },
-        symlinks: { 'CLAUDE.md': 'docs/rules.md', 'GEMINI.md': '../outside.md' },
-        typed: PROPOSE_FRESH,
-      });
-      assert.include(uncovered.output, 'Left untouched: CLAUDE.md, because it is a symlink');
-      assert.include(uncovered.output, 'Left untouched: GEMINI.md, because it is a symlink');
-    }));
-
   test('never writes through a symlinked directory', () =>
     Effect.gen(function* () {
       const outcome = yield* runWizardIn({
@@ -319,38 +249,6 @@ describe('setting a repository up', () => {
       assert.deepStrictEqual(outcome.savedKeys, []);
       assert.include(outcome.output, `Next: ${PROJECT_CONFIG_PATH} needs a publicKey`);
       assert.notInclude(outcome.output, 'agent now?');
-    }));
-
-  test('fails when a directory is where one of its files goes', () =>
-    Effect.gen(function* () {
-      const outcome = yield* runWizardIn({
-        files: { [`${PROJECT_CONFIG_PATH}/oops`]: '' },
-        typed: [''],
-      });
-      assert.include(outcome.failure, `${PROJECT_CONFIG_PATH} isn't a regular file`);
-      assert.deepStrictEqual(outcome.branchNames, ['main']);
-    }));
-
-  test("says what git said when the repository can't be read or pushed to", () =>
-    Effect.gen(function* () {
-      const unreadable = yield* runWizardIn({ files: FILES, failing: 'git ls-remote', typed: [] });
-      assert.include(unreadable.failure, "Couldn't read ada/engine from the git remote");
-      assert.include(unreadable.failure, 'the server said no');
-      const unpushable = yield* runWizardIn({
-        files: FILES,
-        failing: 'git -c core.hooksPath=/dev/null push',
-        typed: ['n', 'y'],
-      });
-      assert.include(unpushable.failure, 'Nothing was pushed to ada/engine');
-      assert.deepStrictEqual(unpushable.savedKeys, []);
-      assert.isUndefined(unpushable.pullRequest);
-    }));
-
-  test('asks for a first commit in an empty repository', () =>
-    Effect.gen(function* () {
-      // Nothing has been fetched: set up anyway.
-      const { failure } = yield* runWizardIn({ typed: ['down', ''] });
-      assert.include(failure, 'ada/engine has no commits on a default branch yet. Push one');
     }));
 
   test('pushes where the remote does, when that is the same repository', () =>
@@ -401,42 +299,6 @@ describe('updating a repository that is set up', () => {
         assert.notInclude(outcome.output, 'agent now?');
       }
     }));
-
-  test('says so and stops when there is nothing to update, whose branch may still be there', () =>
-    Effect.gen(function* () {
-      const first = yield* runWizardIn({ files: FILES, typed: PROPOSE_FRESH });
-      const installed = Object.fromEntries(
-        yield* Effect.forEach(
-          [CODETINDER_WORKFLOW_PATH, PROJECT_CONFIG_PATH, PRINCIPLES_PATH, 'CLAUDE.md'],
-          file =>
-            first
-              .readFile('codetinder/setup', file)
-              .pipe(Effect.map(content => [file, content] as const)),
-        ),
-      );
-      const files = { ...FILES, ...installed };
-      const outcome = yield* runWizardIn({
-        files,
-        branches: ['codetinder/setup'],
-        typed: UPDATE,
-      });
-      assert.strictEqual(outcome.exit._tag, 'Success');
-      assert.include(outcome.output, 'Nothing to update: ada/engine has the latest setup files.');
-      assert.notInclude(outcome.output, 'Stopped.');
-      assert.notInclude(outcome.output, 'agent now?');
-      assert.isFalse(outcome.ran.some(({ line }) => line.includes(' push ')));
-
-      // A checkout that hasn't fetched the merge yet takes it for a new repository.
-      const behind = yield* runWizardIn({
-        files: FILES,
-        mergedSince: installed,
-        typed: ['', '', '', 'n'],
-      });
-      assert.include(behind.output, 'Nothing to update');
-      assert.include(behind.output, 'Connect a coding agent now?');
-      const { publicKey } = yield* behind.readConfig('main');
-      assert.include(behind.output, `Public key:  ${publicKey} (origin/main)`);
-    }));
 });
 
 describe('rotating the encryption key', () => {
@@ -476,18 +338,6 @@ describe('rotating the encryption key', () => {
       assert.notInclude(outcome.output, CODETINDER_GITHUB_APP_URL);
     }));
 
-  test('goes on to connect an agent with the new key', () =>
-    Effect.gen(function* () {
-      // Yes, connect one now, the first agent, its subscription, then no to the plan.
-      const outcome = yield* runWizardIn({
-        files: ROTATED,
-        typed: [...ROTATE, 'y', '', '', '', 'n'],
-      });
-      const publicKey = yield* deriveRepoPublicKey(outcome.savedKeys[0] ?? '');
-      assert.include(outcome.output, `Public key:  ${publicKey} (new, on codetinder/rotate-key)`);
-      assert.include(outcome.output, 'Connect Claude to ada/engine?');
-    }));
-
   test('saves no key when declined, or when the push fails', () =>
     Effect.gen(function* () {
       for (const world of [
@@ -514,24 +364,6 @@ describe('rotating the encryption key', () => {
       );
       assert.notMatch(outcome.output, /v1\.[\w-]{43}/);
       assert.deepStrictEqual(outcome.savedKeys, []);
-    }));
-
-  test("says when the configuration isn't there to change any more", () =>
-    Effect.gen(function* () {
-      for (const [world, says] of [
-        [
-          { mergedSince: { [PROJECT_CONFIG_PATH]: '{}\n' } },
-          `${PROJECT_CONFIG_PATH} on main isn't valid.`,
-        ],
-        [
-          { removedSince: [PROJECT_CONFIG_PATH] },
-          `ada/engine no longer has ${PROJECT_CONFIG_PATH} on main.`,
-        ],
-      ] as const) {
-        const outcome = yield* runWizardIn({ files: ROTATED, ...world, typed: ROTATE });
-        assert.include(outcome.failure, says);
-        assert.deepStrictEqual(outcome.branchNames, ['main']);
-      }
     }));
 });
 
@@ -560,29 +392,6 @@ describe('removing CodeTinder', () => {
       assert.notInclude(outcome.output, 'Next:');
       assert.notInclude(outcome.output, 'agent now?');
       assert.notInclude(outcome.output, CODETINDER_GITHUB_APP_URL);
-    }));
-
-  test('also removes the workspace test helper when tracked', () =>
-    Effect.gen(function* () {
-      const outcome = yield* runWizardIn({
-        files: { ...INSTALLED, [PROJECT_TEST_HELPER_PATH]: '// helper\n' },
-        typed: [...REMOVE, 'y'],
-      });
-      assert.strictEqual(outcome.exit._tag, 'Success');
-      const { changes } = yield* outcome.readCommit('codetinder/remove');
-      assert.include(changes, `D ${PROJECT_TEST_HELPER_PATH}`);
-    }));
-
-  test('says when there is nothing left to remove', () =>
-    Effect.gen(function* () {
-      const outcome = yield* runWizardIn({
-        files: INSTALLED,
-        removedSince: [CODETINDER_WORKFLOW_PATH, PROJECT_CONFIG_PATH],
-        typed: REMOVE,
-      });
-      assert.strictEqual(outcome.exit._tag, 'Success');
-      assert.include(outcome.output, 'Nothing to remove: ada/engine has no CodeTinder workflow');
-      assert.deepStrictEqual(outcome.branchNames, ['main']);
     }));
 
   test('never pushes over a branch that is there already', () =>

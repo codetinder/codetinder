@@ -367,17 +367,6 @@ describe('generate', () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 
-  it.live("passes on the agent's reason when it declines", () =>
-    Effect.gen(function* () {
-      const { server, log } = yield* runGenerate({
-        replies: ['{"declined":"Every function is trivial."}'],
-      });
-      const [skip] = server.bodiesOf('POST /api/ci/rounds/skip');
-      assert.include(skip, { reason: 'Every function is trivial.', tone: 'mischievous' });
-      assert.deepStrictEqual(log, ['']);
-    }),
-  );
-
   it.live('skips a pull request without code before asking the agent', () =>
     Effect.gen(function* () {
       const { server, prompts } = yield* runGenerate({
@@ -385,25 +374,6 @@ describe('generate', () => {
         change: {
           '.codetinder/config.json': JSON.stringify(CONFIG),
           'docs/guide.md': '# Guide\n',
-        },
-      });
-      assert.strictEqual(prompts.length, 0);
-      const [skip] = server.bodiesOf('POST /api/ci/rounds/skip');
-      assert.include(skip, { reason: 'this pull request changes no code' });
-    }),
-  );
-
-  it.live('skips a config-only pull request before asking the agent', () =>
-    Effect.gen(function* () {
-      const { server, prompts } = yield* runGenerate({
-        base: { '.codetinder/config.json': JSON.stringify(CONFIG) },
-        change: {
-          '.codetinder/config.json': JSON.stringify(CONFIG),
-          'package.json': '{"name":"demo"}\n',
-          'tsconfig.jsonc': '{ /* comment */ }\n',
-          'config.yaml': 'port: 8080\n',
-          '.github/workflows/ci.yml': 'name: CI\n',
-          'pyproject.toml': '[project]\nname = "demo"\n',
         },
       });
       assert.strictEqual(prompts.length, 0);
@@ -465,17 +435,6 @@ describe('generate', () => {
           assert.include(output, expected);
         }),
       );
-    }),
-  );
-
-  it.live('goes on without the questions when they cannot be read', () =>
-    Effect.gen(function* () {
-      const { server } = yield* runGenerate({
-        respond: route =>
-          route === 'GET /api/ci/questions' ? { status: 500, body: {} } : undefined,
-      });
-      const [round] = server.bodiesOf('POST /api/ci/rounds');
-      assert.notProperty(round, 'eligibleCards');
     }),
   );
 

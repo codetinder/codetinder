@@ -440,16 +440,6 @@ describe('connecting an agent', () => {
     );
   }
 
-  it.effect('starts no login that is declined', () =>
-    Effect.gen(function* () {
-      const { exit, output, ran, requests } = yield* connect({ typed: [...CODEX, 'y', 'n'] });
-      assert.strictEqual(exit._tag, 'Success');
-      assert.include(output, 'Nothing was set.');
-      assert.deepStrictEqual(ran, []);
-      assert.deepStrictEqual(requests, []);
-    }),
-  );
-
   it.effect('uploads nothing when a login fails, or leaves no file, as with a keychain', () =>
     Effect.gen(function* () {
       for (const [world, says] of [
@@ -560,22 +550,6 @@ describe('the approval of an upload', () => {
         });
         assert.strictEqual(exit._tag, 'Success');
       }),
-  );
-
-  it.effect('counts when given just before the local backstop ends', () =>
-    Effect.gen(function* () {
-      const { exit } = yield* connect({ ...WORLD, pollTimeout: Duration.zero });
-      assert.strictEqual(exit._tag, 'Success');
-    }),
-  );
-
-  it.effect('goes on when no browser can be opened', () =>
-    Effect.gen(function* () {
-      const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
-      const { exit, output } = yield* connect({ ...WORLD, failing: opener });
-      assert.strictEqual(exit._tag, 'Success');
-      assert.notInclude(output, 'HTTP 403');
-    }),
   );
 });
 

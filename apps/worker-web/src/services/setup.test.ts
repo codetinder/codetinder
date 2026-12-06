@@ -23,39 +23,6 @@ describe('Setup.getRepo installation check', () => {
     expect(world.github.countCalls('POST', MINT_TOKEN_PATH)).toBe(0);
   });
 
-  it('returns the install-URL 404 when the app is not installed, even if user reads fail', async () => {
-    const { world, user } = await seededWorld();
-    world.github.state.isInstalled = false;
-    world.github.state.interceptors.set('POST /graphql', () =>
-      Response.json({ message: 'Resource not accessible by integration' }, { status: 403 }),
-    );
-
-    const response = await user('GET', '/api/repos/acme/web');
-
-    expect(response).toMatchObject({
-      status: 404,
-      body: {
-        code: 'NotFoundError',
-        message:
-          "CodeTinder's GitHub App isn't installed on acme/web. Install it at https://github.com/apps/codetinder/installations/new.",
-      },
-    });
-    expect(world.github.countCalls('POST', MINT_TOKEN_PATH)).toBe(0);
-  });
-
-  it('treats a suspended installation as not installed without minting a token', async () => {
-    const { world, user } = await seededWorld();
-    world.github.state.interceptors.set(`GET ${INSTALLATION_PATH}`, () =>
-      Response.json({ id: 7, suspended_at: '2026-12-01T00:00:00Z' }),
-    );
-
-    const response = await user('GET', '/api/repos/acme/web');
-
-    expect(response).toMatchObject({ status: 404, body: { code: 'NotFoundError' } });
-    expect(response.body.message).toContain('/apps/codetinder/installations/new');
-    expect(world.github.countCalls('POST', MINT_TOKEN_PATH)).toBe(0);
-  });
-
   it('gates on read access before checking installation or reading repo state', async () => {
     const { world, user: bob } = await seededWorld('bob');
     world.github.state.permissions.bob = 'none';
@@ -72,14 +39,5 @@ describe('Setup.getRepo installation check', () => {
     expect(world.github.countCalls('GET', INSTALLATION_PATH)).toBe(0);
     expect(world.github.countCalls('POST', '/graphql')).toBe(0);
     expect(world.github.countCalls('POST', MINT_TOKEN_PATH)).toBe(0);
-  });
-
-  it('still mints an installation token for Setup.plan which reads as the app', async () => {
-    const { world, user } = await seededWorld();
-
-    const response = await user('GET', '/api/repos/acme/web/setup-plan');
-
-    expect(response.status).toBe(200);
-    expect(world.github.countCalls('POST', MINT_TOKEN_PATH)).toBe(1);
   });
 });

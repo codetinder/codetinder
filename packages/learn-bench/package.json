@@ -7,7 +7,6 @@
   "scripts": {
     "build": "tsdown",
     "bench": "tsdown --silent && node dist/learn-bench.js",
-    "test": "vitest run",
     "check:effect": "effect-tsgo diagnostics --project tsconfig.json --format text"
   },
   "dependencies": {

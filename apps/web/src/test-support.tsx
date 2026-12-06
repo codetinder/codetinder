@@ -3,29 +3,11 @@ import {
   type RepoSummary,
   RepoSummarySchema,
 } from '@codetinder/api/github';
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  RouterProvider,
-} from '@tanstack/react-router';
 import * as Schema from 'effect/Schema';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 
-export const SHA = Schema.decodeUnknownSync(BrowserRoundDetailSchema.fields.headSha)(
+const SHA = Schema.decodeUnknownSync(BrowserRoundDetailSchema.fields.headSha)(
   '0123456789abcdef0123456789abcdef01234567',
 );
-
-/** A page's markup, its links resolved by a router as the app's are. */
-export const renderMarkup = async (page: ReactNode): Promise<string> => {
-  const router = createRouter({
-    routeTree: createRootRoute({ component: () => page }),
-    history: createMemoryHistory({ initialEntries: ['/'] }),
-  });
-  await router.load();
-  return renderToStaticMarkup(<RouterProvider router={router as never} />);
-};
 
 /** `octo/shop` as the API describes it, set up and the visitor's to manage unless told otherwise. */
 export const makeRepo = (fields: Partial<RepoSummary> = {}): RepoSummary =>
@@ -53,7 +35,7 @@ const makeCard = (id: string) => ({
 });
 
 /** A round of three cards on `octo/shop#42`, as the API answers it on the wire. */
-export const wireRound = {
+const wireRound = {
   id: 'AAAAbbbb1234',
   projectId: 'gh:1',
   repoFullName: 'octo/shop',

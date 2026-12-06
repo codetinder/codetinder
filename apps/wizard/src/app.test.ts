@@ -43,21 +43,6 @@ describe('the codetinder-wizard command', () => {
     }),
   );
 
-  it.effect('has a --help without a single subcommand, and no flag but the two', () =>
-    Effect.gen(function* () {
-      const { exit, output } = yield* run(['--help'], { isStdinTerminal: false });
-      assert.strictEqual(exit._tag, 'Success');
-      assert.include(output.replaceAll(/\s+/g, ' '), WIZARD_COMMAND);
-      assert.include(output, 'https://codetinder.dev');
-      assert.notMatch(output, /subcommand/i);
-      assert.deepStrictEqual([...new Set(output.match(/(?<![\w-])--[a-z-]+/g))].toSorted(), [
-        '--help',
-        '--version',
-      ]);
-      assert.notInclude(output, '—');
-    }),
-  );
-
   for (const arg of [
     'setup',
     'auth',

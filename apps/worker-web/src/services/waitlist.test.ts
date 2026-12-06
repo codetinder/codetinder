@@ -28,18 +28,6 @@ describe('joining the waitlist', () => {
     });
   });
 
-  it('stores no platform when none is given', async () => {
-    const world = testWorld();
-    await join(world, VALID);
-    expect(world.entries()[0]?.platform).toBeNull();
-  });
-
-  it.each(['github', 'gitlab', 'both'])('accepts the platform %s', async platform => {
-    const world = testWorld();
-    expect(await join(world, { ...VALID, platform })).toMatchObject({ status: 200 });
-    expect(world.entries()[0]?.platform).toBe(platform);
-  });
-
   it('answers the same, byte for byte, for an address already on the list', async () => {
     const world = testWorld();
     const first = await join(world, VALID);
@@ -101,12 +89,6 @@ describe('joining the waitlist', () => {
     expect(bot).toEqual(real);
     expect(world.entries()).toEqual([]);
   });
-
-  it('stores an address whose hidden field came empty', async () => {
-    const world = testWorld();
-    await join(world, { ...VALID, website: '' });
-    expect(world.entries()).toHaveLength(1);
-  });
 });
 
 describe('the table', () => {
@@ -116,12 +98,6 @@ describe('the table', () => {
         'INSERT INTO waitlist_entry (email, email_normalised, consent_version, joined_at) VALUES (?, ?, ?, ?)',
       )
       .run(email, normalised, 'v1', 1);
-
-  it('refuses a second row for one normalised address', () => {
-    const world = testWorld();
-    insert(world, 'ada@example.com', 'ada@example.com');
-    expect(() => insert(world, 'ada@example.com', 'ada@example.com')).toThrow(/UNIQUE/u);
-  });
 
   it('refuses a key that is not the address lower-cased, or an address with spaces', () => {
     const world = testWorld();

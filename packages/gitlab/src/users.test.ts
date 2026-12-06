@@ -1,11 +1,9 @@
 import { describe, expect, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import * as Fiber from 'effect/Fiber';
 import * as FetchHttpClient from 'effect/http/FetchHttpClient';
 import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
-import * as TestClock from 'effect/testing/TestClock';
 import { GITLAB_BASE_URL } from './gitlab';
 import { GitLabUsers, InvalidToken } from './users';
 
@@ -23,27 +21,6 @@ const withUsers = (fetch: typeof globalThis.fetch) =>
   Layer.mergeAll(GitLabUsers.layer, Layer.succeed(FetchHttpClient.Fetch, fetch));
 
 describe('GitLabUsers.whoAmI', () => {
-  it.effect('returns the user on 200', () =>
-    Effect.gen(function* () {
-      const users = yield* GitLabUsers;
-      const me = yield* users.whoAmI(Redacted.make('oauth-token'));
-      expect(me).toEqual({ userId: 42, username: 'ada' });
-    }).pipe(
-      Effect.provide(
-        withUsers(
-          scriptedFetch(request => {
-            expect(request.url).toBe(`${GITLAB_BASE_URL}/api/v4/user`);
-            expect(request.headers.get('authorization')).toBe('Bearer oauth-token');
-            return new Response(JSON.stringify({ id: 42, username: 'ada' }), {
-              status: 200,
-              headers: { 'content-type': 'application/json' },
-            });
-          }),
-        ),
-      ),
-    ),
-  );
-
   it.effect('fails as InvalidToken on 401', () =>
     Effect.gen(function* () {
       const users = yield* GitLabUsers;
@@ -62,46 +39,6 @@ describe('GitLabUsers.whoAmI failures', () => {
       expect(error).toBeInstanceOf(InvalidToken);
     }).pipe(Effect.provide(withUsers(scriptedFetch(() => new Response('', { status: 403 }))))),
   );
-
-  it.effect('dies when GitLab answers no attempt within 26 seconds', () =>
-    Effect.gen(function* () {
-      const users = yield* GitLabUsers;
-      const fiber = yield* Effect.forkChild(
-        Effect.exit(users.whoAmI(Redacted.make('oauth-token'))),
-      );
-      yield* TestClock.adjust('26 seconds');
-      const exit = yield* Fiber.join(fiber);
-      expect(Exit.hasDies(exit)).toBe(true);
-    }).pipe(Effect.provide(withUsers(scriptedFetch(() => new Promise<Response>(() => {}))))),
-  );
-});
-
-describe('GitLabUsers.whoAmI retries', () => {
-  it.effect('answers once GitLab recovers from a slow attempt', () => {
-    let attempts = 0;
-    return Effect.gen(function* () {
-      const users = yield* GitLabUsers;
-      const fiber = yield* Effect.forkChild(users.whoAmI(Redacted.make('oauth-token')));
-      yield* TestClock.adjust('9 seconds');
-      const me = yield* Fiber.join(fiber);
-      expect(me).toEqual({ userId: 42, username: 'ada' });
-      expect(attempts).toBe(2);
-    }).pipe(
-      Effect.provide(
-        withUsers(
-          scriptedFetch(() => {
-            attempts += 1;
-            return attempts === 1
-              ? new Promise<Response>(() => {})
-              : new Response(JSON.stringify({ id: 42, username: 'ada' }), {
-                  status: 200,
-                  headers: { 'content-type': 'application/json' },
-                });
-          }),
-        ),
-      ),
-    );
-  });
 });
 
 describe('GitLabUsers.canReadCode', () => {

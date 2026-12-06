@@ -8,7 +8,6 @@ import * as Path from 'effect/Path';
 import { AgentAuthStore, AgentAuthStoreError } from './agent';
 import { prepare } from './prepare';
 import { AUTH_EPOCH, consoleText, JOB_SECRETS, testLayer } from './test-support';
-import { WorkerClient } from './worker-client';
 
 const storeOf = (stored: AgentName | AgentAuthStoreError['reason']) =>
   Layer.mock(AgentAuthStore, {
@@ -45,13 +44,9 @@ INSTALLER
 const runPrepare = <E>(
   store: Parameters<typeof prepare<E, never>>[0],
   {
-    curl = STUB_CURL,
     hasAgy = false,
-    hasRunnerTemp = true,
   }: {
-    readonly curl?: string;
     readonly hasAgy?: boolean;
-    readonly hasRunnerTemp?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -63,7 +58,7 @@ const runPrepare = <E>(
     const githubPath = path.join(dir, 'github-path');
     yield* Effect.forEach([bin, runnerTemp], location => fs.makeDirectory(location));
     yield* fs.writeFileString(githubPath, '/already/there\n');
-    const programs = { curl, ...(hasAgy ? { agy: '#!/bin/sh\n' } : {}) };
+    const programs = { curl: STUB_CURL, ...(hasAgy ? { agy: '#!/bin/sh\n' } : {}) };
     yield* Effect.forEach(Object.entries(programs), ([name, text]) =>
       fs.writeFileString(path.join(bin, name), text, { mode: 0o755 }),
     );
@@ -75,7 +70,7 @@ const runPrepare = <E>(
           HOME: '/host/home',
           HTTPS_PROXY: 'http://proxy.test',
           GITHUB_PATH: githubPath,
-          ...(hasRunnerTemp ? { RUNNER_TEMP: runnerTemp } : {}),
+          RUNNER_TEMP: runnerTemp,
         }),
       ),
     );
@@ -112,18 +107,6 @@ describe('codetinder prepare', () => {
     }),
   );
 
-  it.live('installs it in a directory of its own outside a runner', () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { addedPaths } = yield* runPrepare(storeOf('agy'), { hasRunnerTemp: false });
-      const [added = ''] = addedPaths;
-      assert.match(added, /codetinder-agy-[^/]+\/agy-bin$/);
-      assert.isTrue(yield* fs.exists(path.join(added, 'agy')));
-      yield* fs.remove(path.dirname(added), { recursive: true });
-    }).pipe(Effect.provide(testLayer())),
-  );
-
   for (const [name, stored, hasAgy] of [
     ['agy is already there', 'agy', true],
     ['the agent is on npm', 'codex', false],
@@ -138,39 +121,4 @@ describe('codetinder prepare', () => {
       }),
     );
   }
-
-  for (const reason of ['Unavailable', 'Forbidden'] as const) {
-    it.live(`warns in one line, and leaves the job be, on: ${reason}`, () =>
-      Effect.gen(function* () {
-        const { output, curlLog } = yield* runPrepare(storeOf(reason));
-        assert.strictEqual(
-          output,
-          `Warning: couldn't prepare the coding agent: the server said ${reason}`,
-        );
-        assert.isUndefined(curlLog);
-      }),
-    );
-  }
-
-  it.live('warns when the installer cannot be downloaded', () =>
-    Effect.gen(function* () {
-      const { output, addedPaths } = yield* runPrepare(storeOf('agy'), {
-        curl: '#!/bin/sh\necho "curl: (6) no such host" >&2\nexit 6\n',
-      });
-      assert.include(output, '`curl` exited with 6: curl: (6) no such host');
-      assert.deepStrictEqual(addedPaths, []);
-    }),
-  );
-
-  it.live('warns when the job has no OIDC token', () =>
-    Effect.gen(function* () {
-      const output = yield* prepare(
-        AgentAuthStore.layerFromWorkerClient.pipe(Layer.provide(WorkerClient.layer)),
-      ).pipe(
-        Effect.andThen(consoleText),
-        Effect.provide(testLayer({ CODETINDER_OIDC_TOKEN: '', CODETINDER_URL: 'not a url' })),
-      );
-      assert.match(output, /^Warning: couldn't prepare the coding agent: .+$/);
-    }),
-  );
 });

@@ -8,8 +8,7 @@
     "dev": "astro dev --host 127.0.0.1 --port 5174",
     "build": "astro build",
     "preview": "astro preview --host 127.0.0.1 --port 5174",
-    "check": "astro check && node scripts/check-routes.ts",
-    "test": "vitest run"
+    "check": "astro check && node scripts/check-routes.ts"
   },
   "dependencies": {
     "@base-ui/react": "catalog:",

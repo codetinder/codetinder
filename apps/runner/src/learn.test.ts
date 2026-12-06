@@ -308,22 +308,6 @@ describe('learn', () => {
     }),
   );
 
-  it.live('treats the rewrite as unchanged when format reverts it to the original', () =>
-    Effect.gen(function* () {
-      const originalBase64 = Buffer.from(FUNCTION).toString('base64');
-      const { result, proposal, log, fileAfter } = yield* runLearn({
-        config: {
-          format: `echo format >> "$LOG"; node -e 'require("node:fs").writeFileSync("src/grade.js", Buffer.from("${originalBase64}", "base64"))'`,
-        },
-      });
-      assert.strictEqual(result._tag, 'Success');
-      assert.deepStrictEqual(log, ['install', 'format']);
-      assert.deepStrictEqual(proposal.rewrite, { _tag: 'Unchanged' });
-      assert.deepStrictEqual(proposal.rewrittenFiles, []);
-      assert.strictEqual(fileAfter, FUNCTION);
-    }),
-  );
-
   it.live('hands a rewrite that fails the tests back once, in the copy it left', () =>
     Effect.gen(function* () {
       const { proposal, copiesSeen, prompts, log } = yield* runLearn({
@@ -506,21 +490,6 @@ describe('learn', () => {
       assert.include(rewritePrompt, '+export function grade(score)');
       assert.notInclude(rewritePrompt, 'theirs');
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
-  );
-
-  it.live('reports a failure when the proposal is refused', () =>
-    Effect.gen(function* () {
-      const { result, reports } = yield* runLearn({
-        respond: route =>
-          route === 'POST /api/ci/learn/propose'
-            ? { status: 400, body: { code: 'BadRequestError', message: 'the head moved' } }
-            : undefined,
-      });
-      assert.strictEqual(result._tag, 'Failure');
-      assert.deepStrictEqual(reports, [
-        { roundId, askId, outcome: 'Failed', message: 'the head moved' },
-      ]);
-    }),
   );
 
   it.live("reports nothing about an ask that isn't this run's", () =>

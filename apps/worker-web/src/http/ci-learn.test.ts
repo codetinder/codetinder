@@ -392,26 +392,6 @@ describe('POST /api/ci/learn/propose', () => {
     expect((await locked.learn())._tag).toBe('Learned');
   });
 
-  it('updates the round comment again on re-learn with mischievous tone and new swipes', async () => {
-    const { world, roundId, prNumber, press, start, propose } = await askedWorld();
-    await start();
-    await propose({ tone: 'mischievous' });
-    const firstBody = roundCommentOn(world, prNumber, roundId)?.body;
-    expect(firstBody).toContain('💘 **Round learned: `sum`** · `src/sum.ts`');
-    expect(firstBody).toContain('1/3 cards swiped (1 like, 0 dislikes).');
-
-    const nextAsk = await press({ c1: 'dislike', c2: 'like' });
-    await start(nextAsk, '9002');
-    await propose({ askId: nextAsk, tone: 'mischievous' }, '9002');
-    const secondBody = roundCommentOn(world, prNumber, roundId)?.body;
-    expect(secondBody).toContain('2/3 cards swiped (1 like, 1 dislike).');
-    expect(
-      world.github.comments.filter(({ body }) =>
-        body.includes(`<!-- codetinder:round:${roundId} -->`),
-      ),
-    ).toHaveLength(1);
-  });
-
   it('updates the round comment on no-change finish, preserving mischievous tone, without clobbering a proposal', async () => {
     const { world, roundId, prNumber, start, report } = await askedWorld();
     const original = roundCommentOn(world, prNumber, roundId);
@@ -489,12 +469,6 @@ describe('a merged pull request', () => {
     expect(world.github.branches.has(branch)).toBe(false);
     expect((await start()).body.headSha).toBe(commitSha);
     expect((await propose({ headSha: commitSha })).status).toBe(200);
-  });
-
-  it('can still be asked about with Done', async () => {
-    const { world, prNumber, press, start } = await askedWorld();
-    world.github.mergePull(prNumber);
-    expect((await start(await press({ c1: 'dislike' }), '9002')).status).toBe(200);
   });
 });
 

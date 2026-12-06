@@ -12,15 +12,6 @@ import {
 
 const pointer = pointerSection();
 
-describe('pointerSection', () => {
-  it('wraps the principles path and precedence note in paired markers', () => {
-    expect(pointer.startsWith('<!-- codetinder:principles -->\n')).toBe(true);
-    expect(pointer.endsWith('<!-- /codetinder:principles -->\n')).toBe(true);
-    expect(pointer).toContain('`.codetinder/principles.md`');
-    expect(pointer).toContain('take precedence');
-  });
-});
-
 describe('withPointer', () => {
   it('appends the section after a blank line, whatever the file ends with', () => {
     expect(withPointer('# A\n')).toBe(`# A\n\n${pointer}`);

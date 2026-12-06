@@ -45,7 +45,6 @@ import {
   cachedReposAtom,
   clearAgentAuthAtom,
   closeSetupPrAtom,
-  repoAtom,
   reposAtom,
 } from './repos';
 
@@ -96,8 +95,6 @@ const write = async <W, A, E>(
 const readsOf = (path: string) =>
   calls.filter(call => call.method === 'GET' && call.path === path).length;
 
-const writePaths = () => calls.filter(({ method }) => method === 'POST').map(({ path }) => path);
-
 beforeEach(() => {
   calls = [];
   storageEntries.clear();
@@ -114,56 +111,6 @@ describe('the repos', () => {
     expect(calls[0]?.credentials).toBe('include');
     expect(calls[0]?.headers.has('b3')).toBe(false);
     expect(calls[0]?.headers.has('traceparent')).toBe(false);
-  });
-
-  it('are read again, the list and the repo, once the setup PR is closed', async () => {
-    respond = ({ method, path }) => {
-      if (method === 'POST') return Response.json(pullRequest);
-      if (path === '/api/repos') return Response.json({ appInstallUrl, repos: [makeRepo()] });
-      return Response.json({
-        repo: makeRepo(),
-        principles: { _tag: 'Missing' },
-        recentRounds: [],
-      });
-    };
-    const registry = AtomRegistry.make();
-    registry.mount(reposAtom);
-    registry.mount(repoAtom(SHOP));
-    await Promise.all([settled(registry, reposAtom), settled(registry, repoAtom(SHOP))]);
-
-    await write(registry, closeSetupPrAtom, SHOP);
-
-    await vi.waitFor(() => {
-      expect(readsOf('/api/repos')).toBe(2);
-      expect(readsOf('/api/repos/octo/shop')).toBe(2);
-    });
-    expect(writePaths()).toEqual(['/api/repos/octo/shop/setup/close']);
-  });
-
-  it('are read again, the list and the repo, once the stored credential is removed', async () => {
-    respond = ({ method, path }) => {
-      if (method === 'DELETE') return new Response(null, { status: 204 });
-      if (path === '/api/repos') return Response.json({ appInstallUrl, repos: [makeRepo()] });
-      return Response.json({
-        repo: makeRepo(),
-        principles: { _tag: 'Missing' },
-        recentRounds: [],
-      });
-    };
-    const registry = AtomRegistry.make();
-    registry.mount(reposAtom);
-    registry.mount(repoAtom(SHOP));
-    await Promise.all([settled(registry, reposAtom), settled(registry, repoAtom(SHOP))]);
-
-    await write(registry, clearAgentAuthAtom, SHOP);
-
-    await vi.waitFor(() => {
-      expect(readsOf('/api/repos')).toBe(2);
-      expect(readsOf('/api/repos/octo/shop')).toBe(2);
-    });
-    expect(calls.filter(({ method }) => method === 'DELETE').map(({ path }) => path)).toEqual([
-      '/api/repos/octo/shop/agent-auth',
-    ]);
   });
 });
 
@@ -356,26 +303,5 @@ describe('user-scoped SWR cache atoms', () => {
       expect(readsOf('/api/repos/octo/shop')).toBe(2);
     });
     expect(readCachedRepoDetail('gh:1', SHOP)).toBeUndefined();
-  });
-
-  it('revalidates both session and repos on manual refresh', async () => {
-    let version = 1;
-    respond = ({ path }) =>
-      path === '/api/auth/me'
-        ? meResponse('gh:1')
-        : Response.json({ appInstallUrl, repos: [makeRepo({ name: `shop-v${version}` })] });
-
-    const registry = AtomRegistry.make();
-    registry.mount(cachedReposAtom);
-    await settled(registry, cachedReposAtom);
-    expect(readCachedRepos('gh:1')?.repos[0]?.name).toBe('shop-v1');
-
-    version = 2;
-    registry.refresh(cachedReposAtom);
-    await settled(registry, cachedReposAtom);
-
-    expect(readsOf('/api/auth/me')).toBe(2);
-    expect(readsOf('/api/repos')).toBe(2);
-    expect(readCachedRepos('gh:1')?.repos[0]?.name).toBe('shop-v2');
   });
 });

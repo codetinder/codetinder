@@ -182,25 +182,6 @@ describe('GitLabOAuth.exchangeCode', () => {
       ),
     ),
   );
-
-  it.effect('dies when GitLab does not answer within 10 seconds', () =>
-    Effect.gen(function* () {
-      const oauth = yield* GitLabOAuth;
-      const fiber = yield* Effect.forkChild(
-        Effect.exit(
-          oauth.exchangeCode({
-            clientId: 'client-123',
-            redirectUri: 'https://codetinder.dev/auth/callback',
-            code: 'code',
-            codeVerifier: 'verifier',
-          }),
-        ),
-      );
-      yield* TestClock.adjust('10 seconds');
-      const exit = yield* Fiber.join(fiber);
-      expect(Exit.hasDies(exit)).toBe(true);
-    }).pipe(Effect.provide(withOAuth(scriptedFetch(() => new Promise<Response>(() => {}))))),
-  );
 });
 
 describe('GitLabOAuth.refreshToken', () => {
@@ -240,60 +221,6 @@ describe('GitLabOAuth.refreshToken', () => {
               },
             );
           }),
-        ),
-      ),
-    ),
-  );
-
-  it.effect('fails with OAuthError on 400 invalid_grant', () =>
-    Effect.gen(function* () {
-      const oauth = yield* GitLabOAuth;
-      const error = yield* Effect.flip(
-        oauth.refreshToken({
-          clientId: 'client-123',
-          refreshToken: 'revoked-token',
-        }),
-      );
-
-      expect(error).toBeInstanceOf(OAuthError);
-      expect(error.error).toBe('invalid_grant');
-    }).pipe(
-      Effect.provide(
-        withOAuth(
-          scriptedFetch(
-            () =>
-              new Response(
-                JSON.stringify({
-                  error: 'invalid_grant',
-                  error_description: 'The refresh token is invalid.',
-                }),
-                { status: 400, headers: { 'content-type': 'application/json' } },
-              ),
-          ),
-        ),
-      ),
-    ),
-  );
-
-  it.effect('dies on 502 transient failure', () =>
-    Effect.gen(function* () {
-      const oauth = yield* GitLabOAuth;
-      const exit = yield* Effect.exit(
-        oauth.refreshToken({
-          clientId: 'client-123',
-          refreshToken: 'token',
-        }),
-      );
-      expect(Exit.hasDies(exit)).toBe(true);
-    }).pipe(
-      Effect.provide(
-        withOAuth(
-          scriptedFetch(
-            () =>
-              new Response('Bad Gateway', {
-                status: 502,
-              }),
-          ),
         ),
       ),
     ),

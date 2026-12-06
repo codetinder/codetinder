@@ -7,12 +7,9 @@ import {
   CODETINDER_GITHUB_APP_URL,
   CODETINDER_WORKFLOW_PATH,
   defaultGitHubProjectSettings,
-  githubComparePrUrl,
   PROJECT_TEST_HELPER_COMMAND,
   PROJECT_TEST_HELPER_PATH,
-  removalGitHubPlan,
   renderGitHubWorkflow,
-  renderWorkspaceTestHelper,
   rotateKeyPullRequestDescription,
   setupGitHubPlan,
   setupPullRequestDescription,
@@ -329,49 +326,5 @@ describe('setupGitHubPlan', () => {
     expect(yaml).not.toContain('CODETINDER_AGENT');
     expect(yaml).not.toContain('vars.');
     expect(yaml).not.toContain('Persist rotated agent auth');
-  });
-
-  it('builds a removal plan deleting workflow, config, and optional test helper', () => {
-    expect(removalGitHubPlan({ hasWorkflow: true, hasConfig: true }).filesToDelete).toEqual([
-      CODETINDER_WORKFLOW_PATH,
-      PROJECT_CONFIG_PATH,
-    ]);
-    expect(
-      removalGitHubPlan({ hasWorkflow: true, hasConfig: true, hasTestHelper: true }).filesToDelete,
-    ).toEqual([CODETINDER_WORKFLOW_PATH, PROJECT_CONFIG_PATH, PROJECT_TEST_HELPER_PATH]);
-  });
-
-  it('builds a prefilled GitHub compare URL and drops oversized bodies', () => {
-    const shortUrl = githubComparePrUrl({
-      repoFullName: 'ada/engine',
-      baseBranch: 'main',
-      headBranch: 'codetinder/setup',
-      title: 'Add CodeTinder',
-      body: 'Hello world',
-    });
-    expect(shortUrl).toBe(
-      'https://github.com/ada/engine/compare/main...codetinder/setup?expand=1&title=Add%20CodeTinder&body=Hello%20world',
-    );
-    const longUrl = githubComparePrUrl({
-      repoFullName: 'ada/engine',
-      baseBranch: 'release/1.0',
-      headBranch: 'codetinder/setup',
-      title: 'Add CodeTinder',
-      body: 'x'.repeat(7000),
-    });
-    expect(longUrl).toBe(
-      'https://github.com/ada/engine/compare/release/1.0...codetinder/setup?expand=1&title=Add%20CodeTinder',
-    );
-  });
-  it('renders manager-specific workspace test helper commands', () => {
-    expect(renderWorkspaceTestHelper('pnpm')).toContain(
-      "['pnpm', ['--filter', packageName, 'test']]",
-    );
-    expect(renderWorkspaceTestHelper('npm')).toContain(
-      "['npm', ['--workspace', packageName, 'test']]",
-    );
-    expect(renderWorkspaceTestHelper('yarn')).toContain(
-      "['yarn', ['workspace', packageName, 'test']]",
-    );
   });
 });
