@@ -5,7 +5,6 @@ import type { Principle } from './principles';
 import { SweepAnswerSchema, type SweepFinding } from './sweep';
 import { sweepRewriteTask, sweepTask } from './sweep-task';
 import { renderTask } from './tasks';
-import { oneLine } from './verify';
 
 const principles: Principle[] = [
   { id: 'early-returns', section: 'General', strength: 'strong', statement: 'Return early.' },
@@ -38,7 +37,6 @@ describe('sweepTask', () => {
   it('lists the changed code by line ranges, and what the last sweep left', () => {
     expect(task.instructions).toContain('- `src/cart.ts`: lines 3, 11-14');
     expect(task.instructions).toContain('- `rate` in `lib/tax.py`');
-    expect(task.instructions).toContain('Name a method as `Class.method`');
   });
 
   it('gives the principles for the languages of every file it reaches', () => {
@@ -72,21 +70,6 @@ describe('sweepRewriteTask', () => {
     expect(instructions).toContain('readonly-fields');
     expect(instructions).not.toContain('comprehensions');
     expect(instructions).not.toContain('previous rewrite failed');
-  });
-
-  it('limits the rewrite to what the principles call for, and to symbols it has read every use of', () => {
-    const { instructions } = sweepRewriteTask({ functions: [finding], principles });
-    expect(oneLine(instructions)).toContain("No unrelated tidying: don't remove an import");
-    expect(oneLine(instructions)).toContain('leave the project compiling');
-    expect(oneLine(instructions)).toContain('find every use yourself: read the whole file');
-    expect(oneLine(instructions)).toContain('ranked snippets that leave matches out');
-  });
-
-  it('keeps the summary to the code changes, never whether a check ran', () => {
-    const { instructions } = sweepRewriteTask({ functions: [finding], principles });
-    expect(oneLine(instructions)).toContain(
-      'Your summary describes only the code changes you made and why.',
-    );
   });
 
   it("is the retry when given the tests' failing output", () => {

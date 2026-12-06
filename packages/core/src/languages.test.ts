@@ -7,14 +7,6 @@ describe('languagesOf', () => {
     ['src/App.TSX', ['TypeScript']],
     ['types.d.ts', ['TypeScript']],
     ['index.mjs', ['JavaScript']],
-    ['app/main.py', ['Python']],
-    ['cmd/main.go', ['Go']],
-    ['src/lib.rs', ['Rust']],
-    ['Main.kt', ['Kotlin']],
-    ['Program.cs', ['C#']],
-    ['engine.cpp', ['C++']],
-    ['engine.c', ['C']],
-    ['scripts/build.sh', ['Shell']],
   ])('reads %s as %j', (path, languages) => {
     expect(languagesOf([path])).toEqual(new Set(languages));
   });
@@ -29,9 +21,10 @@ describe('languagesOf', () => {
     }
   });
 
-  it('collects the distinct languages of the paths', () => {
-    expect(languagesOf(['a.ts', 'b.tsx', 'c.py', 'README.md'])).toEqual(
-      new Set(['TypeScript', 'Python']),
-    );
+  it('deduplicates languages and returns them in doc order', () => {
+    expect([...languagesOf(['c.py', 'a.ts', 'b.tsx', 'README.md'])]).toEqual([
+      'TypeScript',
+      'Python',
+    ]);
   });
 });

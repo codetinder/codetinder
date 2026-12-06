@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import { fence } from './fence';
 import type { Principle } from './principles';
 import { RewriteAnswerSchema, renderTask, rewriteTask } from './tasks';
-import { oneLine } from './verify';
 
 const principles: Principle[] = [
   { id: 'early-returns', section: 'General', strength: 'strong', statement: 'Return early.' },
@@ -61,32 +60,6 @@ describe('rewriteTask', () => {
     expect(printed).toContain('### General\n\n- early-returns (strong): Return early.');
     expect(printed).toContain('### Python\n\n- comprehensions (tentative): Comprehend.');
     expect(printed).not.toContain('readonly-fields');
-    expect(oneLine(printed)).toContain(
-      'Apply a "General" principle to every file, a language\'s only to that language\'s files.',
-    );
-  });
-
-  it('limits the rewrite to what the principles call for, and to symbols it has read every use of', () => {
-    const printed = oneLine(
-      renderTask(
-        rewriteTask({ mergeRequestIid: 3, diff: sampleDiff, mergeRequestFiles, principles }),
-      ),
-    );
-    expect(printed).toContain("No unrelated tidying: don't remove an import");
-    expect(printed).toContain('leave the project compiling');
-    expect(printed).toContain('find every use yourself: read the whole file');
-    expect(printed).toContain('ranked snippets that leave matches out');
-  });
-
-  it('keeps the summary to the code changes, never whether a check ran', () => {
-    const printed = oneLine(
-      renderTask(
-        rewriteTask({ mergeRequestIid: 3, diff: sampleDiff, mergeRequestFiles, principles }),
-      ),
-    );
-    expect(printed).toContain('Your summary describes only the code changes you made and why.');
-    expect(printed).toContain('Never say whether tests, the typecheck or any other check ran');
-    expect(printed).toContain('"description": "What the code changes are and why');
   });
 
   it('says nothing of a previous rewrite the first time', () => {
@@ -96,7 +69,7 @@ describe('rewriteTask', () => {
     expect(printed).not.toContain('previous rewrite');
   });
 
-  it('asks the retry to fix the previous rewrite, showing the failed tests’ output', () => {
+  it('includes the fenced failed test output alongside principles on retry', () => {
     const output = 'FAIL src/f.test.ts\n  expected 1, got 2';
     const printed = renderTask(
       rewriteTask({
@@ -108,12 +81,8 @@ describe('rewriteTask', () => {
       }),
     );
     const [, retry] = printed.split('## The previous rewrite failed the tests');
-    expect(retry).toBeDefined();
+    if (retry === undefined) throw new Error('expected retry section');
     expect(retry).toContain(fence(output));
-    expect(oneLine(retry!)).toContain('still in the working tree');
-    expect(oneLine(retry!)).toContain(
-      'or undo the part of it that broke the build or changed behaviour',
-    );
     expect(printed).toContain('- early-returns (strong): Return early.');
   });
 

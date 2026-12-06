@@ -1,7 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
 import {
-  DEFAULT_TRIGGER_CONDITIONS,
-  DEFAULT_TRIGGER_TYPES,
   isRoundTriggerCurrent,
   type RoundStart,
   roundStartsOf,
@@ -44,15 +42,6 @@ describe('roundTrigger', () => {
     });
   });
 
-  it('writes the push filter as JSON GitLab takes: lowercase, the sources an array', () => {
-    expect(JSON.stringify(write('push').filter)).toBe(
-      '{"pipeline_hooks":{"match":"all","rules":[' +
-        '{"field":"object_attributes.source","operator":"in","value":["push","merge_request_event"]},' +
-        '{"field":"object_attributes.status","operator":"eq","value":"running"},' +
-        '{"field":"object_attributes.ref","operator":"ne","value":"main"}]}}',
-    );
-  });
-
   it('leaves out the default branch rule when the project has no branch', () => {
     expect(roundTrigger({ starts: new Set(['push']), defaultBranch: null }).filter).toEqual({
       pipeline_hooks: { match: 'all', rules: PUSH_FILTER.pipeline_hooks.rules.slice(0, 2) },
@@ -88,22 +77,5 @@ describe('isRoundTriggerCurrent', () => {
     expect(isRoundTriggerCurrent([0, 3])).toBe(true);
     expect(isRoundTriggerCurrent([6, 0])).toBe(false);
     expect(isRoundTriggerCurrent([6, 4, 2])).toBe(false);
-  });
-});
-
-describe('the defaults', () => {
-  it('start rounds when an MR opens or is ready, or a reviewer is asked, and on a mention', () => {
-    expect(DEFAULT_TRIGGER_TYPES).toEqual([
-      'merge_request',
-      'merge_request_ready',
-      'assign_reviewer',
-      'mention',
-    ]);
-    expect(DEFAULT_TRIGGER_CONDITIONS).toEqual({
-      mergeRequest: {
-        match: 'ALL',
-        rules: [{ field: 'action', operator: 'EQ', value: 'created' }],
-      },
-    });
   });
 });

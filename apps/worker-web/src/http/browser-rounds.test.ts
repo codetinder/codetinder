@@ -213,9 +213,7 @@ describe('POST /api/rounds/:id/done', () => {
     expect(done.body).not.toHaveProperty('workflowRunUrl');
     expect(world.github.countCalls('POST', DISPATCH.slice('POST '.length))).toBe(1);
     expect(await learn()).toEqual({ _tag: 'Learning', askId: done.body.askId });
-    world.sqlite.exec(
-      `UPDATE rounds SET learn_ask_json = json_set(learn_ask_json, '$.askedAt', ${Date.now() - 6 * 60_000})`,
-    );
+    await world.advance('5 minutes');
     expect(await learn()).toMatchObject({ _tag: 'Unfinished', reason: 'NotStarted' });
     world.github.state.interceptors.clear();
     const again = await ada('POST', `${path}/done`, {});

@@ -133,15 +133,12 @@ describe('codetinder.yml', () => {
 
   it('matches flow-steps route outputs in the route router keys', () => {
     const { parsed } = loadDefinition();
-    const routeRouter = parsed.routers.find(r => r.from === 'route');
-    expect(routeRouter).toBeDefined();
-
-    const routes = routeRouter?.condition?.routes ?? {};
-    const routeKeys = Object.keys(routes);
+    const routes = parsed.routers.find(router => router.from === 'route')?.condition?.routes;
+    const routeKeys = Object.keys(routes ?? {});
 
     expect(routeKeys).toContain('default_route');
 
-    const exitCodeKeys = routeKeys.filter(k => k !== 'default_route');
+    const exitCodeKeys = routeKeys.filter(key => key !== 'default_route');
     expect(exitCodeKeys).toEqual([
       'Exit code: 0\ngenerate\n',
       'Exit code: 0\nlearn\n',
@@ -151,10 +148,8 @@ describe('codetinder.yml', () => {
 
   it('routes generate_task to generate only on exact success output, otherwise round', () => {
     const { parsed } = loadDefinition();
-    const taskRouter = parsed.routers.find(r => r.from === 'generate_task');
-    expect(taskRouter).toBeDefined();
-
-    const routes = taskRouter?.condition?.routes ?? {};
+    const routes = parsed.routers.find(router => router.from === 'generate_task')?.condition
+      ?.routes;
     expect(routes).toEqual({
       'Exit code: 0\nwrote .codetinder/task.md\n': 'generate',
       default_route: 'round',

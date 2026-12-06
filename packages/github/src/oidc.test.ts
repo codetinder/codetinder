@@ -90,6 +90,7 @@ describe('GitHubOidcVerifier', () => {
     ['an expiry over a minute ago', { exp: NOW_SECONDS - 61 }, 'expired'],
     ['a start over a minute ahead', { nbf: NOW_SECONDS + 61 }, 'not yet valid'],
     ['no expiry', { exp: undefined }, 'no expiry'],
+    ['no not-before', { nbf: undefined }, 'no not-before'],
     ['an event we never run on', { event_name: 'push' }, 'run claims'],
     ['a repository id that is no id', { repository_id: '../42' }, 'run claims'],
     [
@@ -157,21 +158,26 @@ describe('GitHubOidcVerifier', () => {
     },
   );
 
-  it.effect('refuses a forged signature, another algorithm and a token that is no JWT', () => {
-    const { layer } = withVerifier();
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(NOW_SECONDS * 1000);
-      const forged = yield* Effect.promise(() => signToken({ key: stranger.privateKey }));
-      const unsigned = yield* Effect.promise(() =>
-        signToken({ header: { alg: 'none', kid: 'key-1' } }),
-      );
-      expect((yield* Effect.flip(verify(forged))).reason).toBe('bad signature');
-      expect((yield* Effect.flip(verify(unsigned))).reason).toBe('algorithm is not RS256');
-      for (const token of ['', 'a.b', 'a.b.c', 'a.b.c.d', '%.%.%']) {
-        expect((yield* Effect.flip(verify(token))).reason).toBe('malformed token');
-      }
-    }).pipe(Effect.provide(layer));
-  });
+  it.effect(
+    'refuses a forged signature, another algorithm, missing kid and a token that is no JWT',
+    () => {
+      const { layer } = withVerifier();
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_SECONDS * 1000);
+        const forged = yield* Effect.promise(() => signToken({ key: stranger.privateKey }));
+        const unsigned = yield* Effect.promise(() =>
+          signToken({ header: { alg: 'none', kid: 'key-1' } }),
+        );
+        const withoutKid = yield* Effect.promise(() => signToken({ header: { alg: 'RS256' } }));
+        expect((yield* Effect.flip(verify(forged))).reason).toBe('bad signature');
+        expect((yield* Effect.flip(verify(unsigned))).reason).toBe('algorithm is not RS256');
+        expect((yield* Effect.flip(verify(withoutKid))).reason).toBe('no key ID');
+        for (const token of ['', 'a.b', 'a.b.c', 'a.b.c.d', '%.%.%']) {
+          expect((yield* Effect.flip(verify(token))).reason).toBe('malformed token');
+        }
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect('fetches the keys once, and not again for an unknown key within a minute', () => {
     const { github, layer } = withVerifier();
@@ -191,14 +197,44 @@ describe('GitHubOidcVerifier', () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("doesn't blame the token when GitHub's keys can't be fetched, and tries again", () => {
-    const { layer } = withVerifier([{ status: 503 }, { json: { keys: [jwk] } }]);
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(NOW_SECONDS * 1000);
-      const token = yield* Effect.promise(() => signToken());
-      expect((yield* Effect.flip(verify(token)))._tag).toBe('SigningKeysUnavailableError');
-      yield* TestClock.adjust('6 seconds');
-      expect((yield* verify(token)).repositoryId).toBe(42);
-    }).pipe(Effect.provide(layer));
-  });
+  it.effect('accepts a token signed with a rotated key once the cooldown passes', () =>
+    Effect.gen(function* () {
+      const rotatedJwk = {
+        ...(yield* Effect.promise(() => crypto.subtle.exportKey('jwk', stranger.publicKey))),
+        kid: 'key-2',
+      };
+      const { github, layer } = withVerifier([
+        { json: { keys: [jwk] } },
+        { json: { keys: [rotatedJwk] } },
+      ]);
+      yield* Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_SECONDS * 1000);
+        yield* verify(yield* Effect.promise(() => signToken()));
+        const rotatedToken = yield* Effect.promise(() =>
+          signToken({ header: { alg: 'RS256', kid: 'key-2' }, key: stranger.privateKey }),
+        );
+        expect((yield* Effect.flip(verify(rotatedToken))).reason).toBe('unknown key ID');
+        yield* TestClock.adjust('61 seconds');
+        expect((yield* verify(rotatedToken)).repositoryId).toBe(42);
+        expect(github.sent).toHaveLength(2);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect(
+    "doesn't blame the token when GitHub's keys can't be fetched, and waits out the retry cooldown",
+    () => {
+      const { github, layer } = withVerifier([{ status: 503 }, { json: { keys: [jwk] } }]);
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_SECONDS * 1000);
+        const token = yield* Effect.promise(() => signToken());
+        expect((yield* Effect.flip(verify(token)))._tag).toBe('SigningKeysUnavailableError');
+        expect((yield* Effect.flip(verify(token)))._tag).toBe('SigningKeysUnavailableError');
+        expect(github.sent).toHaveLength(1);
+        yield* TestClock.adjust('6 seconds');
+        expect((yield* verify(token)).repositoryId).toBe(42);
+        expect(github.sent).toHaveLength(2);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

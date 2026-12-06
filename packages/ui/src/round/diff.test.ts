@@ -76,13 +76,22 @@ describe('changedWords', () => {
     expect(words && marked(after, words.after)).toEqual(['idArgument']);
   });
 
-  it('joins changed words with the space between them', () => {
+  it('marks each changed spot separately when unchanged words stand between them', () => {
     const before = 'export function summarize(todos: Todo[]) {';
     const after = 'export const summarize = (todos: Todo[]) => {';
     const words = changedWords(before, after);
 
     expect(words && marked(before, words.before)).toEqual(['function']);
     expect(words && marked(after, words.after)).toEqual(['const', '=', '=>']);
+  });
+
+  it('joins adjacent changed words with the space between them', () => {
+    const before = 'export const summary = oldFirst oldSecond(todos, options);';
+    const after = 'export const summary = newFirst newSecond(todos, options);';
+    const words = changedWords(before, after);
+
+    expect(words && marked(before, words.before)).toEqual(['oldFirst oldSecond']);
+    expect(words && marked(after, words.after)).toEqual(['newFirst newSecond']);
   });
 
   it("doesn't mark a line indented anew", () => {

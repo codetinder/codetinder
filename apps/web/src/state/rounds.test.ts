@@ -126,15 +126,17 @@ describe('a refused Done', () => {
 
 describe('followLearnAtom', () => {
   it('reads every 4 seconds while mounted, through a read that fails, and stops when unmounted', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: 1_781_524_800_000 });
     respond = () => Response.json({ _tag: 'Learning', askId });
     const registry = AtomRegistry.make();
     registry.mount(learnAtom(id));
     const unfollow = registry.mount(followLearnAtom(id));
-    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(0);
     expect(learnReads()).toBe(1);
 
-    await vi.advanceTimersByTimeAsync(4000);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(learnReads()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(learnReads()).toBe(2);
 
     respond = () => new Response('down', { status: 503 });
@@ -142,7 +144,7 @@ describe('followLearnAtom', () => {
     expect(AsyncResult.isFailure(registry.get(learnAtom(id)))).toBe(true);
 
     respond = () => Response.json({ _tag: 'Learned' });
-    await vi.advanceTimersByTimeAsync(4100);
+    await vi.advanceTimersByTimeAsync(4000);
     expect(registry.get(learnAtom(id))).toMatchObject({ value: { _tag: 'Learned' } });
 
     const readsSoFar = learnReads();

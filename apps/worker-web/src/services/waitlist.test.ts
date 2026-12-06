@@ -1,22 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { jsonRequest, testWorld, VALID } from '../test-support';
-import { normaliseEmail } from './waitlist';
+import { INITIAL_NOW_MS, jsonRequest, testWorld, VALID } from '../test-support';
 
 const join = async (world: ReturnType<typeof testWorld>, body: unknown) => {
   const response = await world.api(jsonRequest(body));
   return { status: response.status, text: await response.text() };
 };
 
-describe('normaliseEmail', () => {
-  it('trims and lower-cases, and keeps dots and +tags', () => {
-    expect(normaliseEmail('  Ada.Lovelace+Tag@Example.COM ')).toBe('ada.lovelace+tag@example.com');
-  });
-});
-
 describe('joining the waitlist', () => {
   it('stores a new address with every column', async () => {
     const world = testWorld();
-    const before = Date.now();
 
     const response = await join(world, {
       email: '  Ada@Example.COM ',
@@ -32,9 +24,8 @@ describe('joining the waitlist', () => {
       email_normalised: 'ada@example.com',
       platform: 'gitlab',
       consent_version: 'v1',
+      joined_at: INITIAL_NOW_MS,
     });
-    expect(row?.joined_at).toBeGreaterThanOrEqual(before);
-    expect(row?.joined_at).toBeLessThanOrEqual(Date.now());
   });
 
   it('stores no platform when none is given', async () => {

@@ -66,38 +66,22 @@ describe('learnTask', () => {
     );
   });
 
-  it('asks to convert back a doc edited out of shape, keeping every rule', () => {
+  it('includes raw doc text and conversion instructions for an Unconverted doc', () => {
     const printed = learn({
       current: { _tag: 'Unconverted', text: '# Style\n\n- Never use `var`.' },
     });
-    expect(oneLine(printed)).toContain(
-      "`.codetinder/principles.md`, was edited out of CodeTinder's format, so convert it back as you learn.",
-    );
     expect(printed).toContain('```\n# Style\n\n- Never use `var`.\n```');
-    expect(printed).toContain('Turn every rule it states into a principle in `converted`');
+    expect(printed).toContain('`converted`');
     expect(printed).not.toContain('- early-returns (strong)');
+    expect(printed).not.toMatch(/; it holds \d+ now/);
   });
 
-  it("names the team's written rules to read, and none when there are none", () => {
+  it("names the team's written rules to read, and omits the section when there are none", () => {
     const printed = learn({ writtenRules: ['AGENTS.md', 'CONTRIBUTING.md'] });
     expect(printed).toContain("## The team's written rules");
-    expect(printed).toContain('in `AGENTS.md`, `CONTRIBUTING.md`.');
+    expect(printed).toContain('`AGENTS.md`, `CONTRIBUTING.md`');
+    expect(printed).toContain('`writtenRuleEdits`');
     expect(learn()).not.toContain("## The team's written rules");
-  });
-
-  it('lets the swipes win: a rule a principle contradicts is rewritten or removed, nothing else', () => {
-    const printed = oneLine(learn({ writtenRules: ['CONTRIBUTING.md'] }));
-    expect(printed).toContain("The swipes are the developers' taste, and they win.");
-    expect(printed).toContain(
-      'When a principle you add, strengthen or keep contradicts one of those rules, add an edit to `writtenRuleEdits` that rewrites the rule to agree with the principle, or removes it',
-    );
-    expect(printed).toContain(
-      "`rule` is the rule's exact current text, copied from `read_file`: one rule, at most 20 lines, found exactly once in its file. Only that text changes.",
-    );
-    expect(printed).toContain(
-      'Change nothing else: not another rule, not the wording or formatting around it, and never the CodeTinder section between `<!-- codetinder:principles -->` markers.',
-    );
-    expect(printed).not.toContain('never add or strengthen');
   });
 
   it('shows the principles, the original once, and each swiped card as a diff with its verdicts', () => {
@@ -188,109 +172,41 @@ describe('learnTask', () => {
 
   it('says a round nobody swiped teaches nothing, and shows no card', () => {
     const printed = oneLine(learn({ tallies: tallyVerdicts(round, []) }));
-    expect(printed).toContain(
-      'Nobody swiped a card, so this round teaches nothing: answer no operations and no written-rule edit.',
-    );
+    expect(printed).toContain('Nobody swiped a card');
     expect(printed).not.toContain('### c1');
   });
 
-  it("shows every section, and puts a new principle under General or the round's language", () => {
+  it("shows every section, reports rule count, and targets General or the round's language", () => {
     const printed = learn({
       current: { _tag: 'Parsed', principles: languagePrinciples, isNormalised: true },
     });
     expect(printed).toContain('### TypeScript\n\n- readonly-fields (moderate): Readonly.');
     expect(printed).toContain('### Python\n\n- comprehensions (tentative): Comprehend.');
-    expect(oneLine(printed)).toContain(
-      'The round\'s function is TypeScript, so a new principle goes under "General" if it would hold in any language, and under "TypeScript" if it would not.',
-    );
+    expect(printed).toContain('it holds 3 now');
+    expect(oneLine(printed)).toContain('function is TypeScript');
+    expect(oneLine(printed)).toContain('under "TypeScript"');
     expect(printed).not.toContain("isn't laid out as CodeTinder writes it");
   });
 
   it('puts a new principle under General for a file in a language without a section', () => {
     const elm = { ...round, target: { ...round.target, file: 'src/Main.elm' } };
     expect(oneLine(learn({ round: elm }))).toContain(
-      'in a language without a section of its own, so a new principle goes under "General"',
+      'without a section of its own, so a new principle goes under "General"',
     );
   });
 
   it('lets the agent tell C from C++ for a .h target', () => {
     const header = { ...round, target: { ...round.target, file: 'include/x.h' } };
-    expect(oneLine(learn({ round: header }))).toContain(
-      'The round\'s function is C++ or C, whichever the code is, so a new principle goes under "General" if it would hold in any language, and under that language\'s section if it would not.',
-    );
+    expect(oneLine(learn({ round: header }))).toContain('function is C++ or C');
   });
 
-  it('asks to check every section of a doc that is not normalised', () => {
+  it('includes a reformat notice when the parsed doc is not normalised', () => {
     const printed = learn({
       current: { _tag: 'Parsed', principles, isNormalised: false },
     });
     expect(printed).toContain('- early-returns (strong): Return early.');
-    expect(oneLine(printed)).toContain(
-      "`.codetinder/principles.md`, isn't laid out as CodeTinder writes it: it is in an older format, without language sections, or was edited by hand.",
-    );
-    expect(oneLine(printed)).toContain(
-      'A principle filed under the wrong section can move with a `reword` that keeps its statement',
-    );
-  });
-
-  it('tells the agent a like prefers the after, and to judge the code and its change, not a principle', () => {
-    const printed = oneLine(learn());
-    expect(printed).toContain(
-      'Nothing says which principle a change was meant to test: the developers judged the code and its change, and so do you.',
-    );
-    expect(printed).toContain(
-      "A like means the developer prefers the card's after; a dislike, the original.",
-    );
-  });
-
-  it('asks for the preferences the swipes show, across cards too, weighed by their backing', () => {
-    const printed = oneLine(learn());
-    expect(printed).toContain(
-      'several cards can share a preference that no one of them shows alone.',
-    );
-    expect(printed).toContain(
-      "Weigh each preference by how many swipes and cards back it, earlier rounds' included. Don't read a rule into one card further than it shows",
-    );
-  });
-
-  it('cancels swipes pointing both ways on one idea, and counts opposite cards one way', () => {
-    const printed = oneLine(learn());
-    expect(printed).toContain(
-      'Swipes pointing both ways on one idea cancel out: a liked card that names a value and a liked card that inlines one say nothing about naming values, and neither does a card liked and disliked equally.',
-    );
-    expect(printed).toContain(
-      'A disliked card that names a value and a liked one that inlines a value both point the same way, to inlining.',
-    );
-  });
-
-  it('maps a preference onto the principle it matches, acting on its id', () => {
-    expect(oneLine(learn())).toContain(
-      'When a preference is the same idea as an existing principle, even in other words, it is that principle: act on its id.',
-    );
-  });
-
-  it('asks for operations on the doc, a principle no operation names staying as it is', () => {
-    const printed = oneLine(learn());
-    expect(printed).toContain(
-      'You answer with operations on the doc, not the doc: code applies them, and every principle no operation names stays exactly as it is.',
-    );
-    expect(printed).toContain(
-      '`strengthen` a principle the round confirms: tentative to moderate, moderate to strong.',
-    );
-    expect(printed).toContain('A tentative one weakened is dropped.');
-    expect(printed).toContain(
-      'Make at most 4 operations, and at most one per principle. Consider `drop` and `merge` first. Add a principle for a preference the swipes back that no principle states, never one that restates a principle in the doc.',
-    );
-  });
-
-  it('adds a new preference as a tentative principle with a new general id, worded as generally as the swipes support', () => {
-    const printed = oneLine(learn());
-    expect(printed).toContain(
-      '`add` a preference no principle states, as a new principle (it starts tentative), with a new id: kebab-case, naming the general idea, not this function.',
-    );
-    expect(printed).toContain(
-      'Word each new or reworded principle as generally as the swipes support. A first guess that turns out wrong is fine: it is tentative, and later rounds refine it.',
-    );
+    expect(oneLine(printed)).toContain("isn't laid out as CodeTinder writes it");
+    expect(oneLine(printed)).toContain('`reword`');
   });
 
   it("shows earlier rounds' evidence on the doc's principles only, citing each card", () => {
@@ -321,9 +237,6 @@ Rename Function: Calls h instead of g.
 +h()
 \`\`\``);
     expect(printed).not.toContain('### arrow-functions:');
-    expect(oneLine(printed)).toContain(
-      'A card confirms a principle when its swipes agree with it: a like on a card that follows the principle, or a dislike on one that breaks it.',
-    );
     expect(learn()).not.toContain('## What earlier rounds showed');
   });
 

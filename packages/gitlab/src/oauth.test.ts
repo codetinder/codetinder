@@ -28,19 +28,13 @@ const withOAuth = (fetch: typeof globalThis.fetch) =>
   Layer.mergeAll(GitLabOAuth.layer, Layer.succeed(FetchHttpClient.Fetch, fetch));
 
 describe('PKCE helpers', () => {
-  it.effect('generates 43-character base64url verifier', () =>
-    Effect.sync(() => {
-      const verifier = generateCodeVerifier();
-      expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    }),
-  );
+  it('generates 43-character base64url verifier', () => {
+    expect(generateCodeVerifier()).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
 
-  it.effect('generates base64url state', () =>
-    Effect.sync(() => {
-      const state = generateState();
-      expect(state).toMatch(/^[A-Za-z0-9_-]{22}$/);
-    }),
-  );
+  it('generates base64url state', () => {
+    expect(generateState()).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  });
 
   it.effect('derives S256 code challenge correctly', () =>
     Effect.gen(function* () {
@@ -174,7 +168,6 @@ describe('GitLabOAuth.exchangeCode', () => {
           codeVerifier: 'verifier',
         }),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
       expect(Exit.hasDies(exit)).toBe(true);
     }).pipe(
       Effect.provide(
@@ -282,7 +275,7 @@ describe('GitLabOAuth.refreshToken', () => {
     ),
   );
 
-  it.effect('dies on 500 transient failure', () =>
+  it.effect('dies on 502 transient failure', () =>
     Effect.gen(function* () {
       const oauth = yield* GitLabOAuth;
       const exit = yield* Effect.exit(
@@ -291,7 +284,6 @@ describe('GitLabOAuth.refreshToken', () => {
           refreshToken: 'token',
         }),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
       expect(Exit.hasDies(exit)).toBe(true);
     }).pipe(
       Effect.provide(

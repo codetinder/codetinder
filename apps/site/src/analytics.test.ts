@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   trackDemoFinished,
   trackDemoSwiped,
@@ -13,7 +13,11 @@ const posthog = { capture: vi.fn() };
 
 beforeEach(() => {
   vi.resetAllMocks();
-  globalThis.window = { posthog } as unknown as Window & typeof globalThis;
+  vi.stubGlobal('window', { posthog });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('the waitlist events', () => {

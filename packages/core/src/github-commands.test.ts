@@ -29,15 +29,24 @@ describe('parseGitHubCommentCommand', () => {
 });
 
 describe('AGENT_PROVIDERS', () => {
-  it('marks claude as static and codex/grok/agy as rotating file-based subscriptions', () => {
-    expect(AGENT_PROVIDERS.claude.isRotating).toBe(false);
-    expect(AGENT_PROVIDERS.codex.isRotating).toBe(true);
-    expect(AGENT_PROVIDERS.grok.isRotating).toBe(true);
-    expect(AGENT_PROVIDERS.agy.isRotating).toBe(true);
-    expect(AGENT_PROVIDERS.agy.secretName).toBe('CODETINDER_AGY_AUTH_JSON');
-    expect(AGENT_PROVIDERS.agy.localAuthRelativePath).toBe(
-      '.gemini/antigravity-cli/antigravity-oauth-token',
-    );
+  it('pairs rotating providers with local auth files and static providers with env vars', () => {
+    const entries = Object.entries(AGENT_PROVIDERS);
+    for (const [key, provider] of entries) {
+      expect(provider.id).toBe(key);
+      if (provider.isRotating) {
+        expect(provider.localAuthRelativePath).not.toBeUndefined();
+        expect(provider.secretEnvName).toBeUndefined();
+      } else {
+        expect(provider.secretEnvName).not.toBeUndefined();
+        expect(provider.localAuthRelativePath).toBeUndefined();
+      }
+    }
+    const envNames = entries.flatMap(([_key, { secretName, apiKeySecretName, apiKeyEnvName }]) => [
+      secretName,
+      apiKeySecretName,
+      apiKeyEnvName,
+    ]);
+    expect(new Set(envNames).size).toBe(envNames.length);
   });
 });
 

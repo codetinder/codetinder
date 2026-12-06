@@ -94,13 +94,10 @@ describe('generateQrSvg', () => {
     expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
   });
 
-  it('includes a path element for modules', () => {
-    const svg = generateQrSvg('test');
-    expect(svg).toContain('<path');
-  });
-
   it('respects a custom size', () => {
-    expect(generateQrSvg('test', { size: 128 })).toContain('width="128"');
+    const svg = generateQrSvg('test', { size: 128 });
+    expect(svg).toContain('width="128"');
+    expect(svg).toContain('height="128"');
   });
 
   it('draws black modules on a white tile by default', () => {
@@ -156,8 +153,9 @@ describe('generateQrSvg', () => {
     const rounded = generateQrSvg('https://you.dynm.link/shop', {
       mark: { kind: 'image', href: TINY_PNG_DATA_URI, radius: 0.25 },
     });
-    expect(rounded).toMatch(/<clipPath id="qr-mark-[a-z0-9]+">/);
-    expect(rounded).toMatch(/clip-path="url\(#qr-mark-[a-z0-9]+\)"/);
+    const clipIdMatch = /<clipPath id="(qr-mark-[a-z0-9]+)">/.exec(rounded);
+    expect(clipIdMatch).not.toBeNull();
+    expect(rounded).toContain(`clip-path="url(#${clipIdMatch![1]})"`);
   });
 
   it('rejects non-data-URI or SVG data URIs on image marks', () => {

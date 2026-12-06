@@ -10,7 +10,7 @@ describe('the waitlist form', () => {
   const html = renderToString(<WaitlistForm />);
 
   it('keeps PostHog autocapture off the form', () => {
-    expect(openingTag(html, 'form', 'ph-no-capture')).toBeDefined();
+    expect(openingTag(html, 'form', 'action="/api/waitlist"')).toContain('ph-no-capture');
   });
 
   it("keeps PostHog autocapture off the address's field", () => {

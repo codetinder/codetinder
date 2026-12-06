@@ -8,6 +8,7 @@ import {
 import {
   type Answered,
   AUTH_REQUEST_ALLOWANCE,
+  INITIAL_NOW_MS,
   ORIGIN,
   testWorld,
   type World,
@@ -64,8 +65,7 @@ const requestRows = (world: World) =>
   world.sqlite.prepare('SELECT * FROM agent_auth_requests ORDER BY created_at').all();
 const authRows = (world: World) => world.sqlite.prepare('SELECT * FROM agent_auth').all();
 
-const expireRequests = (world: World) =>
-  world.sqlite.exec(`UPDATE agent_auth_requests SET expires_at = ${Date.now() - 1}`);
+const expireRequests = (world: World) => world.advance(AGENT_AUTH_REQUEST_TTL_MS);
 
 /** Pending requests of other repositories, as other people's CLIs would have made them. */
 const fillWithRequests = (world: World, count: number, expiresAt: number) => {
@@ -85,7 +85,6 @@ const expectRefused = (response: Answered, status: number, body: Record<string, 
 describe('POST /api/cli/agent-auth/requests', () => {
   it('holds the ciphertext for ten minutes, and answers with what the CLI shows and polls with', async () => {
     const world = testWorld();
-    const before = Date.now();
     const created = await upload(world);
     expect(created.status).toBe(200);
     expect(created.headers.get('cache-control')).toBe('no-store');
@@ -94,7 +93,7 @@ describe('POST /api/cli/agent-auth/requests', () => {
     expect(pollToken).toMatch(/^[\w-]{43}$/u);
     expect(userCode).toMatch(/^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/u);
     expect(approveUrl).toBe(`${ORIGIN}/cli/auth/${id}`);
-    expect(expiresAt).toMatch(ISO_TIME);
+    expect(expiresAt).toBe('2026-06-15T12:10:00.000Z');
 
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pollToken));
     const [row] = requestRows(world);
@@ -110,9 +109,9 @@ describe('POST /api/cli/agent-auth/requests', () => {
       user_code: userCode,
       poll_token_hash: Buffer.from(digest).toString('hex'),
       status: 'pending',
+      created_at: INITIAL_NOW_MS,
+      expires_at: INITIAL_NOW_MS + AGENT_AUTH_REQUEST_TTL_MS,
     });
-    expect(Number(row?.created_at)).toBeGreaterThanOrEqual(before);
-    expect(Number(row?.expires_at)).toBe(Number(row?.created_at) + AGENT_AUTH_REQUEST_TTL_MS);
     expect(JSON.stringify(row)).not.toContain(pollToken);
     expect(authRows(world)).toEqual([]);
   });
@@ -176,16 +175,16 @@ describe('POST /api/cli/agent-auth/requests', () => {
     expect((await upload(world, {}, '198.51.100.1')).status).toBe(200);
     expect((await upload(world, {}, '198.51.100.1')).status).toBe(429);
 
-    expireRequests(world);
+    await expireRequests(world);
     expect((await upload(world, {}, '198.51.100.1')).status).toBe(200);
   });
 
   it('lets only so many wait in all, and drops the expired ones on the way', async () => {
     const world = testWorld();
-    fillWithRequests(world, MAX_PENDING_GLOBAL, Date.now() + 60_000);
+    fillWithRequests(world, MAX_PENDING_GLOBAL, world.nowMs() + 60_000);
     expectRefused(await upload(world), 429, { code: 'RateLimitedError' });
     expect(world.count('agent_auth_requests')).toBe(MAX_PENDING_GLOBAL);
-    expireRequests(world);
+    await expireRequests(world);
     expect((await upload(world)).status).toBe(200);
     expect(world.count('agent_auth_requests')).toBe(1);
   });
@@ -195,14 +194,12 @@ describe('POST /api/cli/agent-auth/requests', () => {
     const { ada } = await signedIn(world);
     const created = await uploaded(world);
     await ada('POST', `${REQUESTS}/${created.id}/approve`);
-    world.sqlite.exec(`UPDATE agent_auth_requests SET expires_at = ${Date.now() - 1_000}`);
+    await world.advance(AGENT_AUTH_REQUEST_TTL_MS + 1_000);
     expect((await upload(world, { repoFullName: 'acme/api' })).status).toBe(200);
     expect((await poll(world, created.id, `Bearer ${created.pollToken}`)).body).toEqual({
       status: 'approved',
     });
-    world.sqlite.exec(
-      `UPDATE agent_auth_requests SET expires_at = ${Date.now() - SETTLED_REQUEST_GRACE_MS - 1_000} WHERE id = '${created.id}'`,
-    );
+    await world.advance(SETTLED_REQUEST_GRACE_MS);
     // Cutoff applies immediately on read, without waiting for another upload to prune the row.
     expect((await poll(world, created.id, `Bearer ${created.pollToken}`)).status).toBe(404);
     expect((await ada('GET', `${REQUESTS}/${created.id}`)).status).toBe(404);
@@ -245,7 +242,7 @@ describe('GET /api/cli/agent-auth/requests/:id/status', () => {
     const decided = await uploaded(world);
     const undecided = await uploaded(world);
     await ada('POST', `${REQUESTS}/${decided.id}/approve`);
-    expireRequests(world);
+    await expireRequests(world);
     expect((await poll(world, decided.id, `Bearer ${decided.pollToken}`)).body.status).toBe(
       'approved',
     );
@@ -325,7 +322,7 @@ describe('GET /api/cli/agent-auth/requests/:id', () => {
     const world = testWorld();
     const { ada } = await signedIn(world);
     const { id } = await uploaded(world);
-    expireRequests(world);
+    await expireRequests(world);
     expect((await ada('GET', `${REQUESTS}/${id}`)).body.status).toBe('expired');
   });
 });
@@ -498,7 +495,7 @@ describe('POST /api/cli/agent-auth/requests/:id/approve', () => {
     const world = testWorld();
     const { ada } = await signedIn(world);
     const { id } = await uploaded(world);
-    expireRequests(world);
+    await expireRequests(world);
     expectRefused(await ada('POST', `${REQUESTS}/${id}/${action}`), 409, {
       code: 'ConflictError',
       reason: 'RequestExpired',

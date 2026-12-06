@@ -1,3 +1,4 @@
+import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as HttpRouter from 'effect/http/HttpRouter';
 import * as HttpServer from 'effect/http/HttpServer';
@@ -18,11 +19,21 @@ export const TestApp = ApiRoutes.pipe(
 export const withHandler = <A, E>(
   use: (handler: (request: Request) => Promise<Response>) => Effect.Effect<A, E>,
 ): Effect.Effect<A, E> =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => HttpRouter.toWebHandler(TestApp, { disableLogger: true })),
-    ({ handler }) => use(handler),
-    ({ dispose }) => Effect.promise(dispose),
-  );
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          TestApp.pipe(Layer.provideMerge(Layer.succeed(Clock.Clock, clock))),
+          {
+            disableLogger: true,
+          },
+        ),
+      ),
+      ({ handler }) => use(handler),
+      ({ dispose }) => Effect.promise(dispose),
+    );
+  });
 
 export type JsonBody = { readonly status: number; readonly body: unknown };
 

@@ -205,10 +205,34 @@ describe('a session', () => {
     expect((await world.asUser(cookie)('GET', '/api/auth/me')).status).toBe(401);
   });
 
+  it('ends the session when stored token ciphertext is swapped across columns or sessions', async () => {
+    const world = testWorld();
+    const adaCookie = await world.signIn('ada', {
+      access_token: 'ghu_ada',
+      expires_in: 28_800,
+      refresh_token: 'ghr_ada',
+    });
+    world.sqlite.exec('UPDATE sessions SET access_token_enc = refresh_token_enc');
+    expect((await world.asUser(adaCookie)('GET', '/api/auth/me')).status).toBe(401);
+    expect(world.count('sessions')).toBe(0);
+
+    const firstCookie = await world.signIn('ada');
+    const secondCookie = await world.signIn('bob');
+    const rows = world.sqlite
+      .prepare('SELECT id, access_token_enc FROM sessions ORDER BY user_id')
+      .all() as { id: string; access_token_enc: string }[];
+    world.sqlite
+      .prepare('UPDATE sessions SET access_token_enc = ? WHERE id = ?')
+      .run(rows[1]!.access_token_enc, rows[0]!.id);
+    expect((await world.asUser(firstCookie)('GET', '/api/auth/me')).status).toBe(401);
+    expect((await world.asUser(secondCookie)('GET', '/api/auth/me')).status).toBe(200);
+    expect(world.count('sessions')).toBe(1);
+  });
+
   it('still clears the cookie at POST /api/auth/logout when the session has expired', async () => {
     const world = testWorld();
     const cookie = await world.signIn('ada');
-    world.sqlite.exec(`UPDATE sessions SET session_expires_at = ${Date.now() - 1}`);
+    await world.advance('30 days');
     const response = await world.send('POST', '/api/auth/logout', {
       headers: { cookie, origin: ORIGIN },
     });
@@ -220,7 +244,7 @@ describe('a session', () => {
   it('ends after thirty days, and its row goes when the next person signs in', async () => {
     const world = testWorld();
     const ada = world.asUser(await world.signIn('ada'));
-    world.sqlite.exec(`UPDATE sessions SET session_expires_at = ${Date.now() - 1}`);
+    await world.advance('30 days');
     expect((await ada('GET', '/api/auth/me')).status).toBe(401);
     const bob = world.asUser(await world.signIn('bob'));
     expect((await bob('GET', '/api/auth/me')).status).toBe(200);
@@ -236,7 +260,7 @@ describe('an expired GitHub token', () => {
     const world = testWorld();
     world.github.state.userTokens.set('ghu_old', { id: 1, login: 'ada' });
     const ada = world.asUser(await world.signIn('ada', EXPIRING));
-    world.sqlite.exec(`UPDATE sessions SET token_expires_at = ${Date.now()}`);
+    await world.advance('28800 seconds');
     world.github.state.userTokens.delete('ghu_old');
     const refreshes = () =>
       world.github.requests.filter(({ body }) => body.includes('grant_type=refresh_token'));
@@ -246,32 +270,100 @@ describe('an expired GitHub token', () => {
   it('is refreshed once for all the requests that find it expired together', async () => {
     const { world, ada, refreshes } = await expiredWorld();
     const refreshing = Promise.withResolvers<void>();
+    const releaseRefresh = Promise.withResolvers<void>();
     world.github.state.interceptors.set('POST /login/oauth/access_token', async () => {
       refreshing.resolve();
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await releaseRefresh.promise;
       return undefined;
     });
     world.github.state.oauthAnswers.push(RENEWED);
-    const together = Array.from({ length: 3 }, () => ada('GET', '/api/repos'));
-    // These come while GitHub is still answering the refresh.
-    await refreshing.promise;
-    const late = Array.from({ length: 2 }, () => ada('GET', '/api/repos'));
-    const responses = await Promise.all([...together, ...late]);
-    expect(responses.map(({ status }) => status)).toEqual([200, 200, 200, 200, 200]);
-    expect(refreshes()).toHaveLength(1);
-    expect(new URLSearchParams(refreshes()[0]?.body).get('refresh_token')).toBe('ghr_1');
+    let together: ReadonlyArray<ReturnType<typeof ada>> = [];
+    let late: ReadonlyArray<ReturnType<typeof ada>> = [];
+    try {
+      together = Array.from({ length: 3 }, () => ada('GET', '/api/repos'));
+      // These arrive while GitHub is still answering the single in-flight refresh.
+      await refreshing.promise;
+      late = Array.from({ length: 2 }, () => ada('GET', '/api/repos'));
+      let waitingForSleeps = true;
+      const earlyResponse = Promise.withResolvers<never>();
+      void earlyResponse.promise.catch(() => undefined);
+      for (const request of [...together, ...late]) {
+        void request.then(
+          response => {
+            if (!waitingForSleeps) return;
+            earlyResponse.reject(
+              new Error(
+                `request settled before waiters parked on the refresh lease (status=${String(response.status)})`,
+              ),
+            );
+          },
+          error => {
+            if (!waitingForSleeps) return;
+            earlyResponse.reject(error);
+          },
+        );
+      }
+      try {
+        await Promise.race([world.waitForSleeps(4, '250 millis'), earlyResponse.promise]);
+      } finally {
+        waitingForSleeps = false;
+      }
+      expect(refreshes()).toHaveLength(1);
+
+      releaseRefresh.resolve();
+      expect((await Promise.race(together)).status).toBe(200);
+      await world.advance('250 millis');
+      const responses = await Promise.all([...together, ...late]);
+      expect(responses.map(({ status }) => status)).toEqual([200, 200, 200, 200, 200]);
+      expect(refreshes()).toHaveLength(1);
+      expect(new URLSearchParams(refreshes()[0]?.body).get('refresh_token')).toBe('ghr_1');
+    } finally {
+      releaseRefresh.resolve();
+    }
+
     // The new refresh token was stored: it is what the next refresh spends.
-    world.sqlite.exec(`UPDATE sessions SET token_expires_at = ${Date.now()}`);
+    world.github.state.interceptors.clear();
+    await world.advance('28800 seconds');
     world.github.state.oauthAnswers.push({ ...RENEWED, refresh_token: 'ghr_3' });
-    await ada('GET', '/api/repos');
+    expect((await ada('GET', '/api/repos')).status).toBe(200);
+    expect(refreshes()).toHaveLength(2);
     expect(new URLSearchParams(refreshes()[1]?.body).get('refresh_token')).toBe('ghr_2');
   });
 
-  it('is taken over from a request that died holding the lease', async () => {
+  it('stays ended when the user signs out while a refresh is in flight', async () => {
     const { world, ada } = await expiredWorld();
-    world.sqlite.exec(`UPDATE sessions SET refresh_lease_until = ${Date.now() + 400}`);
+    const refreshing = Promise.withResolvers<void>();
+    const releaseRefresh = Promise.withResolvers<void>();
+    world.github.state.interceptors.set('POST /login/oauth/access_token', async () => {
+      refreshing.resolve();
+      await releaseRefresh.promise;
+      return undefined;
+    });
     world.github.state.oauthAnswers.push(RENEWED);
-    expect((await ada('GET', '/api/repos')).status).toBe(200);
+    try {
+      const pending = ada('GET', '/api/repos');
+      await refreshing.promise;
+      expect((await ada('POST', '/api/auth/logout')).status).toBe(204);
+      releaseRefresh.resolve();
+      expect((await pending).status).toBe(401);
+      expect(world.count('sessions')).toBe(0);
+    } finally {
+      releaseRefresh.resolve();
+    }
+  });
+
+  it('is taken over from a request that died holding the lease', async () => {
+    const { world, ada, refreshes } = await expiredWorld();
+    world.sqlite.exec(`UPDATE sessions SET refresh_lease_until = ${world.nowMs() + 400}`);
+    world.github.state.oauthAnswers.push(RENEWED);
+    const pending = ada('GET', '/api/repos');
+    await world.waitForSleeps(1, '250 millis');
+    await world.advance('250 millis');
+    await world.waitForSleeps(2, '250 millis');
+    expect(refreshes()).toEqual([]);
+    await world.advance('250 millis');
+    expect((await pending).status).toBe(200);
+    expect(refreshes()).toHaveLength(1);
   });
 
   it("ends the session when GitHub won't renew it, and not when GitHub is down", async () => {

@@ -165,7 +165,7 @@ describe('GitLabProjects.listWritable', () => {
     Effect.gen(function* () {
       const projects = yield* GitLabProjects;
       const exit = yield* Effect.exit(projects.listWritable(Redacted.make('oauth-token')));
-      expect(Exit.isFailure(exit)).toBe(true);
+      expect(Exit.hasDies(exit)).toBe(true);
     }).pipe(
       Effect.provide(
         withProjects(

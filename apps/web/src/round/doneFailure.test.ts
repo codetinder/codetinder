@@ -1,4 +1,5 @@
 import { ConflictError, ForbiddenError, UpstreamError } from '@codetinder/api/github';
+import { CODETINDER_WORKFLOW_PATH } from '@codetinder/core';
 import { describe, expect, it } from 'vitest';
 import { makeRepo } from '../test-support';
 import { doneFailure } from './doneFailure';
@@ -19,28 +20,36 @@ describe('doneFailure', () => {
     const setupPrUrl = 'https://github.com/octo/shop/pull/1';
     const repo = makeRepo({ setupState: 'SetupOpen', setupPrUrl, defaultBranch: 'trunk' });
     const missing = new ConflictError({ reason: 'WorkflowMissing', message: 'not found' });
-    expect(doneFailure({ ...given, repo, error: missing })).toEqual({
-      text: "Merge the setup PR first. The learn workflow isn't on trunk yet. Your swipes are saved.",
-      link: { label: 'Review setup PR', href: setupPrUrl },
-    });
+    const outcome = doneFailure({ ...given, repo, error: missing });
+    expect(outcome.link).toEqual({ label: 'Review setup PR', href: setupPrUrl });
+    expect(outcome.text).toContain('trunk');
+    expect(outcome.text).toMatch(/swipes are saved/i);
+  });
+
+  it('names the workflow file without a setup PR link when no setup PR is open', () => {
+    const missing = new ConflictError({ reason: 'WorkflowMissing', message: 'not found' });
+    const outcome = doneFailure({ ...given, error: missing });
+    expect(outcome.link).toBeUndefined();
+    expect(outcome.text).toContain('octo/shop');
+    expect(outcome.text).toContain(CODETINDER_WORKFLOW_PATH);
   });
 
   it('sends the developer to Actions settings when Actions is disabled or blocked', () => {
     const blocked = new ConflictError({ reason: 'ActionsUnavailable', message: '403' });
-    expect(doneFailure({ ...given, error: blocked })).toEqual({
-      text: 'GitHub Actions is disabled or CodeTinder lacks permission to run workflows on octo/shop.',
-      link: {
-        label: 'Open Actions settings',
-        href: 'https://github.com/octo/shop/settings/actions',
-      },
+    const outcome = doneFailure({ ...given, error: blocked });
+    expect(outcome.link).toEqual({
+      label: 'Open Actions settings',
+      href: 'https://github.com/octo/shop/settings/actions',
     });
+    expect(outcome.text).toContain('octo/shop');
+    expect(outcome.text).toMatch(/Actions/i);
   });
 
   it('explains when the pull request was closed without merging', () => {
     const closed = new ConflictError({ reason: 'PullRequestClosed', message: 'closed' });
-    expect(doneFailure({ ...given, error: closed })).toEqual({
-      text: "This pull request was closed without merging, so Done can't run learn on it.",
-    });
+    const outcome = doneFailure({ ...given, error: closed });
+    expect(outcome.link).toBeUndefined();
+    expect(outcome.text).toMatch(/closed without merging/i);
   });
 
   it('says when push access is gone, whatever else stands in the way', () => {

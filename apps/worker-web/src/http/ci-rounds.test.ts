@@ -55,7 +55,12 @@ describe('who may call /api/ci', () => {
     world.github.state.interceptors.set('GET /repositories/42/installation', () =>
       Response.json({}, { status: 500 }),
     );
-    expect(await world.asRun()('GET', '/api/ci/questions')).toMatchObject({
+    const pending = world.asRun()('GET', '/api/ci/questions');
+    await world.waitForSleeps(1, '200 millis');
+    await world.advance('200 millis');
+    await world.waitForSleeps(1, '400 millis');
+    await world.advance('400 millis');
+    expect(await pending).toMatchObject({
       status: 502,
       body: { code: 'UpstreamError' },
     });
@@ -113,11 +118,9 @@ describe('POST /api/ci/claims', () => {
     const claim = (runId: string, run_id: string) =>
       world.asRun({ run_id })('POST', '/api/ci/claims', { prNumber, runId, event: 'pull_request' });
     await claim(RUN_A, '1');
-    const heldFor = (minutes: number) =>
-      world.sqlite.exec(`UPDATE claims SET claimed_at = ${Date.now() - minutes * 60_000}`);
-    heldFor(80);
+    await world.advance('80 minutes');
     expect((await claim(RUN_B, '2')).body._tag).toBe('Busy');
-    heldFor(82);
+    await world.advance('1 minute');
     expect((await claim(RUN_B, '2')).body._tag).toBe('Claimed');
     expect(claimsTable(world)).toMatchObject([{ run_id: RUN_B, workflow_run_id: '2', version: 2 }]);
   });
@@ -153,7 +156,7 @@ describe('POST /api/ci/claims', () => {
     world.github.push('feature/x', { 'src/sum.ts': 'const sum = () => 9;\n' });
     expect((await claim()).body).toMatchObject({ _tag: 'QuotaExceeded' });
     expect(world.count('claims')).toBe(1);
-    world.sqlite.exec(`UPDATE claims SET claimed_at = claimed_at - ${24 * 60 * 60 * 1000}`);
+    await world.advance('1 day');
     expect((await claim()).body._tag).toBe('Claimed');
   });
 

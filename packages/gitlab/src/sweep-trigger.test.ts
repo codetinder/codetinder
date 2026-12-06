@@ -17,23 +17,19 @@ describe('sweepTrigger', () => {
   });
 
   it('hears only the API’s pipeline, Sweep now’s, when it is off', () => {
-    expect(sweepTrigger({ isAutomatic: false, defaultBranch: 'main' })).toEqual({
+    expect(sweepTrigger({ isAutomatic: false, defaultBranch: 'trunk' })).toEqual({
       eventTypes: [3],
       filter: {
-        pipeline_hooks: { match: 'all', rules: [...DEFAULT_BRANCH_SUCCESS, SWEEP_NOW_ONLY] },
+        pipeline_hooks: {
+          match: 'all',
+          rules: [
+            { field: 'object_attributes.ref', operator: 'eq', value: 'trunk' },
+            { field: 'object_attributes.status', operator: 'eq', value: 'success' },
+            SWEEP_NOW_ONLY,
+          ],
+        },
       },
     });
-  });
-
-  it('writes JSON GitLab takes: lowercase, keyed by the event', () => {
-    expect(
-      JSON.stringify(sweepTrigger({ isAutomatic: false, defaultBranch: 'trunk' }).filter),
-    ).toBe(
-      '{"pipeline_hooks":{"match":"all","rules":[' +
-        '{"field":"object_attributes.ref","operator":"eq","value":"trunk"},' +
-        '{"field":"object_attributes.status","operator":"eq","value":"success"},' +
-        '{"field":"object_attributes.source","operator":"eq","value":"api"}]}}',
-    );
   });
 });
 

@@ -195,7 +195,9 @@ describe('GetSwipesSuccessSchema', () => {
     const decoded = decode(sample);
     expect(Result.isSuccess(decoded)).toBe(true);
     if (!Result.isSuccess(decoded)) return;
-    expect(decoded.success.swipes[0]?.username).toBe('ada');
+    const first = decoded.success.swipes[0];
+    expect(first?.username).toBe('ada');
+    expect(first && DateTime.formatIso(first.updatedAt)).toBe('2026-01-02T00:00:00.000Z');
   });
 
   it('rejects a non-integer userId', () => {
@@ -206,7 +208,7 @@ describe('GetSwipesSuccessSchema', () => {
             {
               userId: '42',
               username: 'ada',
-              verdicts: [],
+              verdicts: { c1: 'like' },
               updatedAt: '2026-01-02T00:00:00.000Z',
             },
           ],

@@ -211,6 +211,48 @@ describe('what a user may see', () => {
       expect(github.sent).toHaveLength(8);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    'treats a 403 rate limit as unavailable and a plain 403 as refused, stripping query strings',
+    () => {
+      const { github, layer } = withClient({
+        'GET /repos/acme/forbidden': { status: 403, json: { message: 'Forbidden' } },
+        'GET /repos/acme/exhausted': {
+          status: 403,
+          headers: { 'x-ratelimit-remaining': '0' },
+          json: { message: 'API rate limit exceeded' },
+        },
+        'GET /repos/acme/secondary': {
+          status: 403,
+          headers: { 'retry-after': '60' },
+          json: { message: 'Secondary rate limit' },
+        },
+        'GET /repos/acme/web/pulls/5/files': { status: 403, json: { message: 'No access' } },
+      });
+      return Effect.gen(function* () {
+        const client = yield* GitHubClient;
+        const failure = (repo: string) =>
+          Effect.flip(client.getRepoForUser({ token, owner: 'acme', repo }));
+        expect(yield* failure('forbidden')).toMatchObject({
+          _tag: 'GitHubRefusedError',
+          status: 403,
+        });
+        const filesError = yield* Effect.flip(
+          client.listPullRequestFiles({ ...repository, prNumber: 5 }),
+        );
+        expect(filesError.message).not.toContain('?');
+        expect(filesError.message).not.toContain('per_page=');
+        expect(github.sent).toHaveLength(2);
+
+        const exhausted = yield* Effect.forkChild(failure('exhausted'));
+        const secondary = yield* Effect.forkChild(failure('secondary'));
+        yield* TestClock.adjust('5 seconds');
+        expect((yield* Fiber.join(exhausted))._tag).toBe('GitHubUnavailableError');
+        expect((yield* Fiber.join(secondary))._tag).toBe('GitHubUnavailableError');
+        expect(github.sent).toHaveLength(8);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });
 
 describe('reading files', () => {
@@ -500,7 +542,6 @@ describe('pushCommit', () => {
   const refused = { status: 422, json: { message: 'Update is not a fast forward' } };
   const branchAt = (head: { tree: string; parent: string }) => ({
     ...commitRoutes,
-    'PATCH /repos/acme/web/git/refs/heads/feature/x': refused,
     'GET /repos/acme/web/git/ref/heads/feature/x': { json: { object: { sha: 'head' } } },
     'GET /repos/acme/web/git/commits/head': {
       json: { sha: 'head', tree: { sha: head.tree }, parents: [{ sha: head.parent }] },
@@ -514,6 +555,42 @@ describe('pushCommit', () => {
       expect(yield* client.pushCommit(push)).toEqual({ sha: 'head' });
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    'recovers our commit and rejects another push when the branch moves before PATCH',
+    () => {
+      const racedWith = (treeSha: string) =>
+        withClient({
+          ...commitRoutes,
+          'GET /repos/acme/web/git/ref/heads/feature/x': [
+            { json: { object: { sha: BASE } } },
+            { json: { object: { sha: 'raced-head' } } },
+          ],
+          'PATCH /repos/acme/web/git/refs/heads/feature/x': refused,
+          'GET /repos/acme/web/git/commits/raced-head': {
+            json: { sha: 'raced-head', tree: { sha: treeSha }, parents: [{ sha: BASE }] },
+          },
+        });
+      const ownRetry = racedWith('new-tree');
+      const otherPush = racedWith('their-tree');
+      const runPush = Effect.gen(function* () {
+        const client = yield* GitHubClient;
+        return yield* client.pushCommit(push);
+      });
+      return Effect.gen(function* () {
+        expect(yield* Effect.provide(runPush, ownRetry.layer)).toEqual({ sha: 'raced-head' });
+        expect(ownRetry.github.bodies('PATCH /repos/acme/web/git/refs/heads/feature/x')).toEqual([
+          { sha: 'new-commit', force: false },
+        ]);
+        expect((yield* Effect.provide(Effect.flip(runPush), otherPush.layer))._tag).toBe(
+          'BranchMovedError',
+        );
+        expect(otherPush.github.bodies('PATCH /repos/acme/web/git/refs/heads/feature/x')).toEqual([
+          { sha: 'new-commit', force: false },
+        ]);
+      });
+    },
+  );
 
   it.effect('refuses to push when the branch was reset to an earlier commit', () => {
     const { github, layer } = withClient({
@@ -678,17 +755,25 @@ describe('dispatchLearnWorkflow', () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("can't tell after an outage or a lost connection, and never sends it twice", () => {
-    const { github, layer } = withClient({
-      [route]: ({ url }) =>
-        github.sent.filter(request => request.url === url).length === 1
-          ? { status: 500 }
-          : Promise.reject(new TypeError('fetch failed')),
-    });
-    return Effect.gen(function* () {
-      expect((yield* Effect.flip(dispatch))._tag).toBe('DispatchUncertainError');
-      expect((yield* Effect.flip(dispatch))._tag).toBe('DispatchUncertainError');
-      expect(github.sent).toHaveLength(2);
-    }).pipe(Effect.provide(layer));
-  });
+  it.effect(
+    "can't tell after an outage, lost connection or timeout, and never sends it twice",
+    () => {
+      const { github, layer } = withClient({
+        [route]: ({ url }) => {
+          const attempt = github.sent.filter(request => request.url === url).length;
+          if (attempt === 1) return { status: 500 };
+          if (attempt === 2) return Promise.reject(new TypeError('fetch failed'));
+          return new Promise(() => {});
+        },
+      });
+      return Effect.gen(function* () {
+        expect((yield* Effect.flip(dispatch))._tag).toBe('DispatchUncertainError');
+        expect((yield* Effect.flip(dispatch))._tag).toBe('DispatchUncertainError');
+        const timedOut = yield* Effect.forkChild(Effect.flip(dispatch));
+        yield* TestClock.adjust('10 seconds');
+        expect((yield* Fiber.join(timedOut))._tag).toBe('DispatchUncertainError');
+        expect(github.sent).toHaveLength(3);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

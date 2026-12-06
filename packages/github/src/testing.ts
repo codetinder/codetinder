@@ -9,7 +9,11 @@ export type SentRequest = {
   readonly body: string;
 };
 
-export type Answer = { readonly status?: number; readonly json?: unknown };
+export type Answer = {
+  readonly status?: number;
+  readonly json?: unknown;
+  readonly headers?: Readonly<Record<string, string>>;
+};
 
 /**
  * A GitHub that answers from `routes`, keyed `METHOD path` (the path as sent, without its query).
@@ -46,7 +50,10 @@ export const scriptedGitHub = (
     })();
     if (answer === undefined) return Response.json({ message: 'Not Found' }, { status: 404 });
     if (answer.status === 204) return new Response(null, { status: 204 });
-    return Response.json(answer.json ?? {}, { status: answer.status ?? 200 });
+    return Response.json(answer.json ?? {}, {
+      status: answer.status ?? 200,
+      ...(answer.headers !== undefined && { headers: answer.headers }),
+    });
   };
   return {
     sent,

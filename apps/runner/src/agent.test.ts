@@ -542,15 +542,30 @@ describe('AcpxAgentDriver', () => {
     it.live('is saved when the prompt is cut off', () =>
       withDriver(
         {
-          script: `fs.writeFileSync(path.join(home, '.codex/auth.json'), '{"renewals":1}'); setInterval(() => {}, 1000);`,
+          script: `
+            fs.writeFileSync(path.join(home, '.codex/auth.json'), '{"renewals":1}');
+            fs.writeFileSync(path.join(home, '.codex/auth-ready'), '');
+            require('node:net').createServer().listen(0, '127.0.0.1');`,
         },
         ({ ask, lastRun, savedSecret }) =>
           Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
             const fiber = yield* Effect.forkChild(ask());
-            yield* lastRun.pipe(
+            const run = yield* lastRun.pipe(
               Effect.sandbox,
-              Effect.retry(Schedule.spaced('20 millis')),
-              Effect.andThen(Effect.sleep('200 millis')),
+              Effect.retry(Schedule.spaced('10 millis')),
+              Effect.timeoutOrElse({
+                duration: '5 seconds',
+                orElse: () => Effect.die('stub agent did not start'),
+              }),
+            );
+            yield* fs.readFileString(`${run.env.HOME ?? ''}/.codex/auth-ready`).pipe(
+              Effect.sandbox,
+              Effect.retry(Schedule.spaced('10 millis')),
+              Effect.timeoutOrElse({
+                duration: '5 seconds',
+                orElse: () => Effect.die('stub agent did not write renewed auth'),
+              }),
             );
             yield* Fiber.interrupt(fiber);
             assert.strictEqual(yield* savedSecret, '{"renewals":1}');

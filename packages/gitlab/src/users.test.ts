@@ -195,19 +195,15 @@ describe('GitLabUsers.canPush', () => {
       ),
     );
 
-  it.effect('is true for a Developer or above', () =>
-    Effect.gen(function* () {
-      expect(yield* check(() => member(30))).toBe(true);
-      expect(yield* check(() => member(40))).toBe(true);
-    }),
-  );
-
-  it.effect('is true for a Developer whose role is inherited from an ancestor group', () =>
-    // members/all lists inherited members with their effective level, so the same answer
-    // as a direct member; the project's own permissions would have said no access at all.
-    Effect.gen(function* () {
-      expect(yield* check(() => member(30))).toBe(true);
-    }),
+  it.effect(
+    'is true for a Developer or above, including roles inherited from an ancestor group',
+    () =>
+      // members/all lists inherited members with their effective level; the project's own
+      // permissions would leave inherited access out.
+      Effect.gen(function* () {
+        expect(yield* check(() => member(30))).toBe(true);
+        expect(yield* check(() => member(40))).toBe(true);
+      }),
   );
 
   it.effect('is false below Developer', () =>

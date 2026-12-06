@@ -104,18 +104,13 @@ describe('collectRewrite', () => {
       const { patches, rejected } = yield* collectRewrite({ root, workspace, changedFiles });
 
       assert.deepStrictEqual(patches, []);
-      assert.deepStrictEqual(
-        rejected
-          .map(({ file, reason }) => `${file}: ${reason}`)
-          .toSorted((left, right) => left.localeCompare(right)),
-        [
-          'etc: it is a symlink',
-          'package.json: a rewrite may not change it',
-          'src/add.ts: it is a symlink',
-          'src/other.ts: a rewrite may not change it',
-          'src/removed.ts: it is a new file',
-        ],
-      );
+      assert.deepStrictEqual(rejected.map(({ file, reason }) => `${file}: ${reason}`).toSorted(), [
+        'etc: it is a symlink',
+        'package.json: a rewrite may not change it',
+        'src/add.ts: it is a symlink',
+        'src/other.ts: a rewrite may not change it',
+        'src/removed.ts: it is a new file',
+      ]);
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 

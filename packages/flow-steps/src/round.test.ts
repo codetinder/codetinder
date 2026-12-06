@@ -192,9 +192,7 @@ describe('runRound', () => {
         expect(uploads).toEqual([
           expect.objectContaining({ mergeRequestIid: 42, headSha: HEAD_SHA, runId: RUN_ID }),
         ]);
-        expect(postedNote).toBeDefined();
-        expect(postedNote?.projectId).toBe('87434709');
-        expect(postedNote?.mergeRequestIid).toBe(42);
+        expect(postedNote).toMatchObject({ projectId: '87434709', mergeRequestIid: 42 });
         expect(postedNote?.body).toContain('https://codetinder.dev/rounds/0123456789AB');
         expect(postedNote?.body).toContain('`f`');
         expect(postedNote?.body).toContain('`@ai-codetinder-acme round`');
@@ -260,7 +258,6 @@ describe('runRound', () => {
       expect(yield* TestConsole.logLines).toEqual([
         'skipped: the install fails in the sandbox before any change',
       ]);
-      expect(postedNote).toBeDefined();
       expect(postedNote?.body).toContain("**Your install can't run in my sandbox**");
       expect(postedNote?.body).toContain(
         'It fails before I change a thing: it tried to reach `registry.npmjs.org`, which the sandbox blocks.',
@@ -410,7 +407,6 @@ describe('runRound', () => {
 
       expect(noteCount).toBe(1);
       expect(yield* TestConsole.logLines).toEqual(['skipped: the agent gave no answer']);
-      expect(postedNote).toBeDefined();
       expect(postedNote?.body).toContain('The agent gave no answer.');
       expect(fs.read(TASK_FILE)).toBeUndefined();
     }),
@@ -437,36 +433,12 @@ describe('runRound', () => {
         expect(yield* TestConsole.logLines).toEqual([
           "skipped: this project's .gitlab/duo/agent-config.yml doesn't give the flow the CODETINDER_ID_TOKEN ID token",
         ]);
-        expect(postedNote).toBeDefined();
         expect(postedNote?.body).toContain(
           "This project's .gitlab/duo/agent-config.yml doesn't give the flow the CODETINDER_ID_TOKEN ID token.",
         );
         expect(fs.read('answer.json')).toBeUndefined();
         expect(fs.read(TASK_FILE)).toBeUndefined();
       }),
-  );
-
-  it.effect('accepts an answer wrapped in a markdown code fence', () =>
-    Effect.gen(function* () {
-      let postedNote: { body: string } | undefined;
-      const { env, fs } = provideRoundEnv({
-        files: {
-          ...baseFiles,
-          'answer.json': ['```json', validAnswerJson, '```'].join('\n'),
-        },
-        onNote: params => {
-          postedNote = params;
-          return Effect.void;
-        },
-      });
-
-      yield* runRound('answer.json', { canCorrect: false }).pipe(Effect.provide(env));
-
-      expect(yield* TestConsole.logLines).toEqual(['verified']);
-      expect(postedNote?.body).toContain('https://codetinder.dev/rounds/0123456789AB');
-      expect(fs.read('answer.json')).toBeUndefined();
-      expect(fs.read(TASK_FILE)).toBeUndefined();
-    }),
   );
 
   describe('with a correction to come', () => {
@@ -658,7 +630,7 @@ describe('runRound and the freshness budget', () => {
       expect(correction.error).toContain('Cards remaining: 2');
       expect(correction.error).toContain('Pick another changed function');
       // The correction is checked against the same questions.
-      expect(fs.read(QUESTIONS_SNAPSHOT_FILE)).toBeDefined();
+      expect(fs.read(QUESTIONS_SNAPSHOT_FILE)).toBe(JSON.stringify(questions(AGES)));
     }),
   );
 

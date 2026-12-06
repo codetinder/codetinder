@@ -14,7 +14,8 @@ describe('clientKey', () => {
     expect(clientKey('2001:db8:0:43::1')).not.toBe(key);
   });
 
-  it('reads :: wherever it sits', () => {
+  it('reads :: wherever it sits, including unspecified and loopback', () => {
+    expect(clientKey('::')).toBe('0000:0000:0000:0000::/64');
     expect(clientKey('::1')).toBe('0000:0000:0000:0000::/64');
     expect(clientKey('fe80::')).toBe('fe80:0000:0000:0000::/64');
     expect(clientKey('2001:db8::1:2:3')).toBe('2001:0db8:0000:0000::/64');
@@ -25,19 +26,12 @@ describe('clientKey', () => {
     expect(clientKey('')).toBe('no-client-ip');
   });
 
-  it('reads the unspecified address and the loopback', () => {
-    expect(clientKey('::')).toBe('0000:0000:0000:0000::/64');
-    expect(clientKey('::1')).toBe('0000:0000:0000:0000::/64');
+  it.each([
+    [':'.repeat(5000), '0000:0000:0000:0000::/64'],
+    ['::'.repeat(2000), '0000:0000:0000:0000::/64'],
+    [`${'a:'.repeat(3000)}::`, '000a:000a:000a:000a::/64'],
+    ['x'.repeat(5000), 'x'.repeat(5000)],
+  ])('normalises oversized malformed input %# without throwing', (value, expected) => {
+    expect(clientKey(value)).toBe(expected);
   });
-
-  it('keys an uppercase address as its lower-case one', () => {
-    expect(clientKey('2001:DB8:ABCD:EF01::1')).toBe(clientKey('2001:db8:abcd:ef01::1'));
-  });
-
-  it.each([':'.repeat(5000), '::'.repeat(2000), `${'a:'.repeat(3000)}::`, 'x'.repeat(5000)])(
-    'does not throw on a malformed value of %#',
-    value => {
-      expect(() => clientKey(value)).not.toThrow();
-    },
-  );
 });

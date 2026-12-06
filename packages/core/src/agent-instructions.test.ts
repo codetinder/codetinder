@@ -13,16 +13,11 @@ import {
 const pointer = pointerSection();
 
 describe('pointerSection', () => {
-  it('points at the doc and puts its principles ahead of other style guides', () => {
-    expect(pointer).toBe(`<!-- codetinder:principles -->
-## Coding principles
-
-Follow the coding principles in \`.codetinder/principles.md\`,
-learned by CodeTinder from this team's swipes on https://codetinder.dev.
-Where they conflict with another style guide in this repo,
-the principles take precedence.
-<!-- /codetinder:principles -->
-`);
+  it('wraps the principles path and precedence note in paired markers', () => {
+    expect(pointer.startsWith('<!-- codetinder:principles -->\n')).toBe(true);
+    expect(pointer.endsWith('<!-- /codetinder:principles -->\n')).toBe(true);
+    expect(pointer).toContain('`.codetinder/principles.md`');
+    expect(pointer).toContain('take precedence');
   });
 });
 
@@ -38,9 +33,9 @@ describe('withPointer', () => {
     expect(withPointer('# A\r\n')).toBe(`# A\r\n\r\n${pointer.replaceAll('\n', '\r\n')}`);
   });
 
-  it('adds nothing to a file that already has it', () => {
+  it('adds nothing to a file that already has a section or either marker', () => {
     expect(withPointer(`# A\n\n${pointer}\nMore.\n`)).toBeUndefined();
-    expect(withPointer(`# A\n\n${pointerSection()}`)).toBeUndefined();
+    expect(withPointer('# A\n<!-- /codetinder:principles -->\n')).toBeUndefined();
   });
 });
 
@@ -157,10 +152,8 @@ describe('WrittenRuleEditSchema', () => {
 
   it('takes a rule from a written-rules file, never another file or a whole file', () => {
     expect(Result.isSuccess(decode(edit()))).toBe(true);
-    expect(Result.isFailure(decode(edit({ path: 'src/index.ts' as 'AGENTS.md' })))).toBe(true);
-    expect(
-      Result.isFailure(decode(edit({ path: '.codetinder/principles.md' as 'AGENTS.md' }))),
-    ).toBe(true);
+    expect(Result.isFailure(decode({ ...edit(), path: 'src/index.ts' }))).toBe(true);
+    expect(Result.isFailure(decode({ ...edit(), path: '.codetinder/principles.md' }))).toBe(true);
     expect(Result.isFailure(decode(edit({ rule: '' })))).toBe(true);
     expect(Result.isFailure(decode(edit({ rule: 'line\n'.repeat(21) })))).toBe(true);
   });

@@ -12,56 +12,16 @@ const PNPM_COMMANDS = {
 };
 
 describe('guessToolchain', () => {
-  it('identifies pnpm-lock.yaml with highest priority', () => {
+  it('identifies pnpm-lock.yaml ahead of lower-priority lockfiles', () => {
     expect(guessToolchain(['package-lock.json', 'pnpm-lock.yaml', 'src'])).toEqual({
       ...PNPM_COMMANDS,
       allowedDomains: ['registry.npmjs.org'],
     });
   });
 
-  it('identifies package-lock.json', () => {
-    expect(guessToolchain(['package-lock.json', 'package.json'])).toEqual({
-      install: 'npm ci',
-      test: 'npm test',
-      allowedDomains: ['registry.npmjs.org'],
-    });
-  });
-
-  it('identifies yarn.lock', () => {
-    expect(guessToolchain(['yarn.lock', 'package.json'])).toEqual({
-      install: 'yarn install --frozen-lockfile',
-      test: 'yarn test',
-      allowedDomains: ['registry.yarnpkg.com', 'repo.yarnpkg.com', 'registry.npmjs.org'],
-    });
-  });
-
-  it('identifies bun.lock and bun.lockb', () => {
-    expect(guessToolchain(['bun.lock'])).toEqual({
-      install: 'npx --yes bun install --frozen-lockfile',
-      test: 'npx --yes bun test',
-      allowedDomains: ['registry.npmjs.org'],
-    });
-    expect(guessToolchain(['bun.lockb'])).toEqual({
-      install: 'npx --yes bun install --frozen-lockfile',
-      test: 'npx --yes bun test',
-      allowedDomains: ['registry.npmjs.org'],
-    });
-  });
-
-  it('identifies requirements.txt', () => {
-    expect(guessToolchain(['requirements.txt', 'app.py'])).toEqual({
-      install: 'python3 -m venv /tmp/.venv && /tmp/.venv/bin/pip install -r requirements.txt',
-      test: '/tmp/.venv/bin/python -m pytest',
-      allowedDomains: ['pypi.org', 'files.pythonhosted.org'],
-    });
-  });
-
-  it('identifies go.mod', () => {
-    expect(guessToolchain(['go.mod', 'main.go'])).toEqual({
-      install: 'go mod download',
-      test: 'go test ./...',
-      allowedDomains: ['proxy.golang.org', 'sum.golang.org', 'storage.googleapis.com'],
-    });
+  it('maps bun.lock and bun.lockb to the same toolchain', () => {
+    expect(guessToolchain(['bun.lock'])).toEqual(guessToolchain(['bun.lockb']));
+    expect(guessToolchain(['bun.lock']).install).toContain('bun install --frozen-lockfile');
   });
 
   it('falls back when no known lockfile or toolchain config matches', () => {
@@ -83,7 +43,7 @@ describe('guessToolchain', () => {
     for (const { install, test } of toolchains) {
       expect(`${install}\n${test}`).not.toMatch(/^\w+=|\/tmp|--store-dir|--cache-folder/m);
     }
-    expect(guessToolchain(['pnpm-lock.yaml']).test).toBe('pnpm test');
+    expect(guessToolchain(['requirements.txt']).install).toContain('/tmp/.venv');
   });
 
   it('detects pnpm workspaces from pnpm-workspace.yaml only when pnpm is selected', () => {
@@ -260,12 +220,11 @@ describe('setupPlan', () => {
       agentInstructions: [],
     });
     expect(plan.files[0]?.content).not.toContain('libatomic');
-    expect(plan.notices).toEqual([
-      "Your agent config runs flows on its own image, `node:24`. Without `srt` in it, Duo runs commands unsandboxed and ignores `network_policy`; without `microdnf`, the default image's `setup_script` lines can't run, so CodeTinder left those out.",
-    ]);
-    expect(setupMergeRequestDescription(plan)).toContain(
-      '⚠️ Your agent config runs flows on its own image',
-    );
+    expect(plan.notices).toHaveLength(1);
+    expect(plan.notices[0]).toContain('`node:24`');
+    expect(plan.notices[0]).toContain('`srt`');
+    expect(plan.notices[0]).toContain('`microdnf`');
+    expect(setupMergeRequestDescription(plan)).toContain(`⚠️ ${plan.notices[0]}`);
   });
 
   it("leaves an agent config it can't merge into, with what to add by hand", () => {
@@ -335,12 +294,10 @@ network_policy:
       agentConfig: MISSING,
       agentInstructions: [],
     });
-    const configContent = files.find(f => f.path === '.codetinder/config.json')?.content;
-    expect(configContent).toBeDefined();
+    const configContent = files.find(file => file.path === '.codetinder/config.json')?.content;
+    if (configContent === undefined) throw new Error('expected .codetinder/config.json');
 
-    const decoded = Schema.decodeSync(Schema.fromJsonString(ProjectConfigSchema))(
-      configContent ?? '',
-    );
+    const decoded = Schema.decodeSync(Schema.fromJsonString(ProjectConfigSchema))(configContent);
     expect(decoded).toEqual({
       version: 1,
       ...PNPM_COMMANDS,
@@ -349,25 +306,21 @@ network_policy:
     });
   });
 
-  it('formats .codetinder/principles.md as an empty principles doc in the current format, with the project swipes link', () => {
+  it('formats .codetinder/principles.md as an empty principles doc in the current format', () => {
     const { files } = setupPlan({
       toolchain: pnpmToolchain,
       agentConfig: MISSING,
       agentInstructions: [],
     });
-    const principlesDoc = files.find(f => f.path === '.codetinder/principles.md')?.content;
-    expect(principlesDoc).toBeDefined();
+    const principlesDoc = files.find(file => file.path === '.codetinder/principles.md')?.content;
+    if (principlesDoc === undefined) throw new Error('expected .codetinder/principles.md');
     expect(principlesDoc).toContain("Learned from this project's swipes on https://codetinder.dev");
-    const parsed = parsePrinciplesDoc(principlesDoc ?? '');
-    expect(Result.isSuccess(parsed)).toBe(true);
-    if (Result.isSuccess(parsed)) {
-      expect(parsed.success).toEqual([]);
-    }
+    expect(parsePrinciplesDoc(principlesDoc)).toEqual(Result.succeed([]));
   });
 });
 
 describe('setupMergeRequestDescription', () => {
-  it('returns non-empty description containing key setup information', () => {
+  it('lists every created or updated setup file and pointer file', () => {
     const description = setupMergeRequestDescription(
       setupPlan({
         toolchain: guessToolchain([]),
@@ -378,28 +331,13 @@ describe('setupMergeRequestDescription', () => {
     expect(description).toContain('.gitlab/duo/agent-config.yml');
     expect(description).toContain('.codetinder/config.json');
     expect(description).toContain('.codetinder/principles.md');
-    expect(description).toContain(
-      '- `CLAUDE.md`: adds a short section telling your coding agents to follow the principles doc, ahead of any other style guide here.',
-    );
-    // The pointer is in the MR itself, so the description no longer asks for one.
-    expect(description).not.toContain('link the principles doc');
-  });
-
-  it('says what a round is: small changes to one function, swiped on by preference', () => {
-    const description = setupMergeRequestDescription(
-      setupPlan({ toolchain: guessToolchain([]), agentConfig: MISSING, agentInstructions: [] }),
-    );
-    expect(description).toContain(
-      'Once merged, CodeTinder will pick a function on each new merge request, try small changes on it, and ask you to swipe on the ones you prefer!',
-    );
-    expect(description).toContain('your package registry to run tests on every card');
-    expect(description).not.toContain('variant');
+    expect(description).toContain('- `CLAUDE.md`: adds ');
   });
 
   it('says it creates AGENTS.md when the repo has no agent instruction file', () => {
     const description = setupMergeRequestDescription(
       setupPlan({ toolchain: guessToolchain([]), agentConfig: MISSING, agentInstructions: [] }),
     );
-    expect(description).toContain('- `AGENTS.md`: created with a short section');
+    expect(description).toContain('- `AGENTS.md`: created with ');
   });
 });

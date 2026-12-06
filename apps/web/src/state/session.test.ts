@@ -3,7 +3,7 @@ import * as FetchHttpClient from 'effect/http/FetchHttpClient';
 import * as Layer from 'effect/Layer';
 import * as Atom from 'effect/reactivity/Atom';
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { location, storageEntries } = vi.hoisted(() => {
   const entries = new Map<string, string>();
@@ -26,6 +26,7 @@ const { location, storageEntries } = vi.hoisted(() => {
   return { location: stub, storageEntries: entries };
 });
 
+import { siteUrl } from '../config';
 import { makeRepo } from '../test-support';
 import { readCachedRepos, reconcileCacheUser, writeCachedRepos } from './repoCache';
 import { logoutAtom, signInUrl, startSignIn } from './session';
@@ -44,9 +45,12 @@ const logout = async () => {
 };
 
 beforeEach(() => {
-  vi.restoreAllMocks();
   location.assign.mockReset();
   storageEntries.clear();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 const seedCache = () => {
@@ -81,7 +85,7 @@ describe('logoutAtom', () => {
     respond = () => new Response(null, { status: 204 });
     await logout();
     expect(storageEntries.size).toBe(0);
-    expect(location.assign).toHaveBeenCalledOnce();
+    expect(location.assign).toHaveBeenCalledExactlyOnceWith(siteUrl('/'));
   });
 
   it('counts a session that already ended as signed out and clears cached repos', async () => {
@@ -89,7 +93,7 @@ describe('logoutAtom', () => {
     respond = () => Response.json({ code: 'UnauthorizedError', message: 'gone' }, { status: 401 });
     await logout();
     expect(storageEntries.size).toBe(0);
-    expect(location.assign).toHaveBeenCalledOnce();
+    expect(location.assign).toHaveBeenCalledExactlyOnceWith(siteUrl('/'));
   });
 
   it('stays, keeps the cache, and says so when the sign-out was not answered', async () => {

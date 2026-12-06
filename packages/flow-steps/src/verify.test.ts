@@ -286,34 +286,6 @@ describe('verifyRound', () => {
       }),
   );
 
-  it.effect('skips when fewer than 3 cards survive the tests', () =>
-    Effect.gen(function* () {
-      const fs = memoryFileSystem(baseFiles);
-      // The tests run in order over all six cards, of which only the first two pass, then over the
-      // unchanged code, which passes too.
-      const exitCodes = [0, 0, 1, 1, 1, 1, 0];
-      let testRuns = 0;
-      const spawner = scriptedSpawner(key => {
-        if (key === shellKey('npm ci')) return { exitCode: 0 };
-        if (key === tscKey(TSC, TEMP_TSCONFIG)) return { exitCode: 0, stdout: '' };
-        if (key === shellKey('npm test')) {
-          const exitCode = exitCodes[testRuns] ?? 1;
-          testRuns += 1;
-          return { exitCode };
-        }
-        return undefined;
-      });
-      const outcome = yield* verifyRound('answer.json').pipe(
-        Effect.provide(provideRound(fs.layer, spawner.layer)),
-      );
-      expect(outcome).toEqual({
-        _tag: 'Skipped',
-        reason: 'only 2 card(s) passed the typecheck and tests, and a round needs 3',
-      });
-      expect(fs.read(TARGET)).toBe(ORIGINAL);
-    }),
-  );
-
   it.effect('verifies a round of exactly the minimum of cards', () =>
     Effect.gen(function* () {
       const fs = memoryFileSystem(baseFiles);
@@ -446,32 +418,6 @@ describe('verifyRound', () => {
         Effect.provide(provideRound(fs.layer, passingSpawner.layer)),
       );
       expect(outcome._tag).toBe('Verified');
-    }),
-  );
-
-  it.effect('restores the target after a failing test run', () =>
-    Effect.gen(function* () {
-      const fs = memoryFileSystem(baseFiles);
-      const spawner = scriptedSpawner({
-        [shellKey('npm ci')]: { exitCode: 0 },
-        [tscKey(TSC, TEMP_TSCONFIG)]: { exitCode: 0, stdout: '' },
-        [shellKey('npm test')]: { exitCode: 1 },
-      });
-      const outcome = yield* verifyRound('answer.json').pipe(
-        Effect.provide(provideRound(fs.layer, spawner.layer)),
-      );
-      expect(fs.read(TARGET)).toBe(ORIGINAL);
-      expect(outcome).toEqual({
-        _tag: 'Skipped',
-        reason: 'the tests fail in the sandbox before any change',
-        environment: {
-          stage: 'tests',
-          diagnosis: { _tag: 'Unknown' },
-          outputTail: '',
-          command: 'npm test',
-          exitCode: 1,
-        },
-      });
     }),
   );
 

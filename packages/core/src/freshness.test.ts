@@ -55,17 +55,10 @@ describe('withinFreshnessBudget', () => {
   });
 
   it('removes the most recently judged first, and keeps the order of the rest', () => {
-    const cards = ['e1', 'old', 'newest', 'e2', 'mid', 'e3'].map(id => onQuestion(id));
-    const { kept, removed } = withinFreshnessBudget(
-      cards,
-      ages({ old: 2, newest: 0, mid: 1, e1: null, e2: null, e3: null }),
-    );
-    expect(removed).toEqual([]);
     const crowded = ['old', 'newest', 'e1', 'mid'].map(id => onQuestion(id));
-    const result = withinFreshnessBudget(crowded, ages({ old: 2, newest: 0, mid: 1 }));
-    expect(idsOf(result.removed)).toEqual(['newest', 'mid']);
-    expect(idsOf(result.kept)).toEqual(['old', 'e1']);
-    expect(kept).toHaveLength(6);
+    const { kept, removed } = withinFreshnessBudget(crowded, ages({ old: 2, newest: 0, mid: 1 }));
+    expect(idsOf(removed)).toEqual(['newest', 'mid']);
+    expect(idsOf(kept)).toEqual(['old', 'e1']);
   });
 
   it('removes all cards of a resting round when none is eligible', () => {
@@ -109,22 +102,18 @@ describe('freshnessShortfall', () => {
     ];
     const questions = ages({ rested: 4, 'just-judged': 0 });
     const { kept } = withinFreshnessBudget(cards, questions);
-    expect(
-      freshnessShortfall({ cards, kept, questions }),
-    ).toBe(`Only 2 of your cards remain after the freshness check, and a round needs 3.
-
-A question judged in one of the project's last 3 judged rounds (age 0 to 2) is resting. A round keeps at most as many cards on resting questions as on the rest, and drops the most recently judged first. Your cards:
-
-- Extract Variable: rested, age 4, eligible
-- Inline Variable: just-judged, age 0, resting
-- Split Variable: just-judged, age 0, resting, removed
-- Rename Variable: just-judged, age 0, resting, removed
-
-Removed ids: just-judged
-New ids: none
-Cards remaining: 2
-
-Pick another changed function whose changes can ask questions that are not resting, and answer for it. Don't relabel a resting idea under a new id: a card on the same idea counts as resting.`);
+    const message = freshnessShortfall({ cards, kept, questions });
+    expect(message).toContain('Only 2 of your cards remain');
+    expect(message).toContain('needs 3');
+    expect(message).toContain(
+      [
+        '- Extract Variable: rested, age 4, eligible',
+        '- Inline Variable: just-judged, age 0, resting',
+        '- Split Variable: just-judged, age 0, resting, removed',
+        '- Rename Variable: just-judged, age 0, resting, removed',
+      ].join('\n'),
+    );
+    expect(message).toContain('Removed ids: just-judged\nNew ids: none\nCards remaining: 2');
   });
 
   it('names the ids no earlier card used as new', () => {

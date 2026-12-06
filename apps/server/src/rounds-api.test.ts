@@ -1,10 +1,12 @@
 import { GitLabUsers, InvalidToken } from '@codetinder/gitlab';
 import { describe, expect, it } from '@effect/vitest';
+import * as DateTime from 'effect/DateTime';
 import * as Effect from 'effect/Effect';
 import * as HttpRouter from 'effect/http/HttpRouter';
 import * as HttpServer from 'effect/http/HttpServer';
 import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
+import * as TestClock from 'effect/testing/TestClock';
 import { ApiRoutes } from './app';
 import { REQUEST_MAX_BYTES } from './request-body-limit';
 import { RoundStore } from './round-store';
@@ -782,65 +784,69 @@ describe('GET /api/rounds/:id/evidence', () => {
   const evidenceOf = (handler: Handler, token: string, id: string) =>
     call(handler, token, 'GET', `/api/rounds/${id}/evidence`);
 
-  it.live("answers what the project's earlier rounds say about the principles a round tests", () =>
-    withHandler(handler =>
-      Effect.gen(function* () {
-        const earlier = yield* createRound(handler);
-        yield* swipe(handler, OAUTH_TOKEN, earlier, { c1: 'like', c2: 'like', c3: 'like' });
-        // The handler keeps the server's own clock: the next round must be made after this one.
-        yield* Effect.sleep('5 millis');
-        const later = yield* createRound(handler);
-        yield* swipe(handler, OAUTH_TOKEN, later, { c1: 'dislike' });
+  it.effect(
+    "answers what the project's earlier rounds say about the principles a round tests",
+    () =>
+      withHandler(handler =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(
+            DateTime.toEpochMillis(DateTime.makeUnsafe('2026-06-15T12:00:00Z')),
+          );
+          const earlier = yield* createRound(handler);
+          yield* swipe(handler, OAUTH_TOKEN, earlier, { c1: 'like', c2: 'like', c3: 'like' });
+          yield* TestClock.adjust('1 second');
+          const later = yield* createRound(handler);
+          yield* swipe(handler, OAUTH_TOKEN, later, { c1: 'dislike' });
 
-        const diffOf = (after: string) => `@@ -1,1 +1,1 @@\n-function f() {}\n+${after}`;
-        const card = (cardId: string, after: string, operation: string, change: string) => ({
-          ref: `${earlier}/${cardId}`,
-          file: 'src/f.ts',
-          operation,
-          change,
-          diff: diffOf(after),
-          likes: 1,
-          dislikes: 0,
-        });
-        const response = yield* evidenceOf(handler, FLOW_TOKEN, later);
-        expect(response.status).toBe(200);
-        expect(response.body).toEqual({
-          evidence: [
-            {
-              id: 'early-returns',
-              for: 1,
-              against: 0,
-              confirming: card(
-                'c1',
-                'function f(x: number) { if (x === 0) return 0; return 1; }',
-                'Replace Nested Conditional with Guard Clauses',
-                'Returns early on the empty case.',
-              ),
-              contradicting: null,
-            },
-            {
-              id: 'named-results',
-              for: 1,
-              against: 1,
-              confirming: card(
-                'c3',
-                'function f() { const result = 1; return result; }',
-                'Extract Variable',
-                'Pulls the returned value into a named constant.',
-              ),
-              contradicting: card(
-                'c2',
-                'function f() { const total = 1; return total; }',
-                'Rename Variable',
-                'Renames the local to `total`.',
-              ),
-            },
-          ],
-        });
-        // The later round's swipes say nothing about the earlier one.
-        expect((yield* evidenceOf(handler, FLOW_TOKEN, earlier)).body).toEqual({ evidence: [] });
-      }),
-    ),
+          const diffOf = (after: string) => `@@ -1,1 +1,1 @@\n-function f() {}\n+${after}`;
+          const card = (cardId: string, after: string, operation: string, change: string) => ({
+            ref: `${earlier}/${cardId}`,
+            file: 'src/f.ts',
+            operation,
+            change,
+            diff: diffOf(after),
+            likes: 1,
+            dislikes: 0,
+          });
+          const response = yield* evidenceOf(handler, FLOW_TOKEN, later);
+          expect(response.status).toBe(200);
+          expect(response.body).toEqual({
+            evidence: [
+              {
+                id: 'early-returns',
+                for: 1,
+                against: 0,
+                confirming: card(
+                  'c1',
+                  'function f(x: number) { if (x === 0) return 0; return 1; }',
+                  'Replace Nested Conditional with Guard Clauses',
+                  'Returns early on the empty case.',
+                ),
+                contradicting: null,
+              },
+              {
+                id: 'named-results',
+                for: 1,
+                against: 1,
+                confirming: card(
+                  'c3',
+                  'function f() { const result = 1; return result; }',
+                  'Extract Variable',
+                  'Pulls the returned value into a named constant.',
+                ),
+                contradicting: card(
+                  'c2',
+                  'function f() { const total = 1; return total; }',
+                  'Rename Variable',
+                  'Renames the local to `total`.',
+                ),
+              },
+            ],
+          });
+          // The later round's swipes say nothing about the earlier one.
+          expect((yield* evidenceOf(handler, FLOW_TOKEN, earlier)).body).toEqual({ evidence: [] });
+        }),
+      ),
   );
 
   it.effect('forbids a flow of another project', () =>

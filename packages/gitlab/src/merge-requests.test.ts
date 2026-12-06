@@ -155,6 +155,56 @@ describe('GitLabMergeRequests.get', () => {
       Effect.provide(withMergeRequests(scriptedFetch(() => new Response('', { status: 404 })))),
     ),
   );
+
+  it.effect('retries an attempt GitLab is slow to answer', () => {
+    let attempts = 0;
+    return Effect.gen(function* () {
+      const mr = yield* GitLabMergeRequests;
+      const fiber = yield* Effect.forkChild(mr.get({ projectId: '123', mergeRequestIid: 1 }));
+      yield* TestClock.adjust('25 seconds');
+      yield* TestClock.adjust('1 second');
+      const got = yield* Fiber.join(fiber);
+      expect(got.targetBranch).toBe('main');
+      expect(attempts).toBe(2);
+    }).pipe(
+      Effect.provide(
+        withMergeRequests(
+          scriptedFetch(() => {
+            attempts += 1;
+            return attempts === 1
+              ? new Promise<Response>(() => {})
+              : json({
+                  source_branch: 'feat/x',
+                  target_branch: 'main',
+                  web_url: 'https://gitlab.com/group/demo/-/merge_requests/1',
+                  draft: false,
+                  state: 'merged',
+                  source_project_id: 123,
+                  target_project_id: 123,
+                });
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect('dies when GitLab answers no attempt within 25 seconds', () =>
+    Effect.gen(function* () {
+      const mr = yield* GitLabMergeRequests;
+      const fiber = yield* Effect.forkChild(
+        Effect.exit(mr.get({ projectId: '123', mergeRequestIid: 1 })),
+      );
+      yield* Effect.forEach(
+        Array.from({ length: 4 }),
+        () => TestClock.adjust('30 seconds').pipe(Effect.andThen(Effect.yieldNow)),
+        { discard: true },
+      );
+      const exit = yield* Fiber.join(fiber);
+      expect(Exit.hasDies(exit)).toBe(true);
+    }).pipe(
+      Effect.provide(withMergeRequests(scriptedFetch(() => new Promise<Response>(() => {})))),
+    ),
+  );
 });
 
 const CREATED_NOTE = { id: 101, author: { username: 'ai-codetinder-acme' } };
@@ -223,56 +273,6 @@ describe('GitLabMergeRequests.createNote', () => {
       ),
     );
   });
-
-  it.effect('retries an attempt GitLab is slow to answer', () => {
-    let attempts = 0;
-    return Effect.gen(function* () {
-      const mr = yield* GitLabMergeRequests;
-      const fiber = yield* Effect.forkChild(mr.get({ projectId: '123', mergeRequestIid: 1 }));
-      yield* TestClock.adjust('25 seconds');
-      yield* TestClock.adjust('1 second');
-      const got = yield* Fiber.join(fiber);
-      expect(got.targetBranch).toBe('main');
-      expect(attempts).toBe(2);
-    }).pipe(
-      Effect.provide(
-        withMergeRequests(
-          scriptedFetch(() => {
-            attempts += 1;
-            return attempts === 1
-              ? new Promise<Response>(() => {})
-              : json({
-                  source_branch: 'feat/x',
-                  target_branch: 'main',
-                  web_url: 'https://gitlab.com/group/demo/-/merge_requests/1',
-                  draft: false,
-                  state: 'merged',
-                  source_project_id: 123,
-                  target_project_id: 123,
-                });
-          }),
-        ),
-      ),
-    );
-  });
-
-  it.effect('dies when GitLab answers no attempt within 25 seconds', () =>
-    Effect.gen(function* () {
-      const mr = yield* GitLabMergeRequests;
-      const fiber = yield* Effect.forkChild(
-        Effect.exit(mr.get({ projectId: '123', mergeRequestIid: 1 })),
-      );
-      yield* Effect.forEach(
-        Array.from({ length: 4 }),
-        () => TestClock.adjust('30 seconds').pipe(Effect.andThen(Effect.yieldNow)),
-        { discard: true },
-      );
-      const exit = yield* Fiber.join(fiber);
-      expect(Exit.hasDies(exit)).toBe(true);
-    }).pipe(
-      Effect.provide(withMergeRequests(scriptedFetch(() => new Promise<Response>(() => {})))),
-    ),
-  );
 });
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>

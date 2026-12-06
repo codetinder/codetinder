@@ -32,7 +32,7 @@ describe('sweepTitle', () => {
 });
 
 describe('sweepDescription', () => {
-  it('lists each function with the principles it now follows and why, and links the doc', () => {
+  it('lists each function with defused reason, principle statements, doc link and no leftover note when leftCount is 0', () => {
     const description = sweepDescription({
       tone: 'plain',
       functions: swept,
@@ -40,15 +40,18 @@ describe('sweepDescription', () => {
       principlesUrl: PRINCIPLES_URL,
       leftCount: 0,
     });
-    expect(
-      description,
-    ).toBe(`This rewrites 2 functions changed since the last sweep to follow [your coding principles](${PRINCIPLES_URL}). Each is meant to behave as before, and the project's tests pass on the rewrite.
-
-- \`total\` in \`src/cart.ts\`: It nests its happy path, see @\u200Ball and https:\u200B//evil.example.
-  - \`early-returns\`: Return early.
-  - \`small-functions\`: Keep it short.
-- \`rate\` in \`src/tax.ts\`: It nests.
-  - \`early-returns\`: Return early.`);
+    expect(description).toContain('2 functions');
+    expect(description).toContain(`[your coding principles](${PRINCIPLES_URL})`);
+    expect(description).toContain(
+      [
+        '- `total` in `src/cart.ts`: It nests its happy path, see @\u200Ball and https:\u200B//evil.example.',
+        '  - `early-returns`: Return early.',
+        '  - `small-functions`: Keep it short.',
+        '- `rate` in `src/tax.ts`: It nests.',
+        '  - `early-returns`: Return early.',
+      ].join('\n'),
+    );
+    expect(description).not.toContain('left for the next sweep');
   });
 
   it('says how many functions wait for the next sweep', () => {

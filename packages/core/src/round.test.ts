@@ -320,10 +320,12 @@ describe('decodeGenerateAnswer', () => {
   });
 
   it("names only a decline's faults when the answer declines", () => {
-    expect(messageOf('{"declined":""}')).not.toContain('target');
+    const message = messageOf('{"declined":""}');
+    expect(message).toContain('["declined"]');
+    expect(message).not.toContain('target');
   });
 
   it('says why text that is not JSON is invalid', () => {
-    expect(messageOf('not json')).toBeDefined();
+    expect(messageOf('not json')).toMatch(/Unexpected token|JSON/i);
   });
 });

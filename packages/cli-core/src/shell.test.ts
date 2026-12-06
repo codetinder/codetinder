@@ -1,9 +1,19 @@
 import { assert, describe, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
+import * as ChildProcess from 'effect/process/ChildProcess';
+import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
 import * as Schema from 'effect/Schema';
-import { makeProjectSandbox, OUTPUT_TAIL, projectCommands, runProjectCommand } from './shell';
-import { JOB_SECRETS, testLayer } from './testing';
+import {
+  CREDENTIAL_ENV_NAMES,
+  cleanToolEnv,
+  developerGit,
+  makeProjectSandbox,
+  OUTPUT_TAIL,
+  projectCommands,
+  runProjectCommand,
+} from './shell';
+import { endedProcess, JOB_SECRETS, testLayer } from './testing';
 
 const EnvSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 
@@ -86,6 +96,60 @@ describe('runProjectCommand', () => {
       assert.isTrue(lines.every(line => /^(?:line \d+|last)$/.test(line)));
       assert.include(lines, 'line 19999');
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+});
+
+describe('cleanToolEnv', () => {
+  it.effect('drops every credential env var and strips project node_modules/.bin from PATH', () =>
+    Effect.gen(function* () {
+      const env = yield* cleanToolEnv({ CUSTOM_FLAG: '1' });
+      for (const name of CREDENTIAL_ENV_NAMES) {
+        assert.isTrue(Object.hasOwn(env, name));
+        assert.isUndefined(env[name]);
+      }
+      assert.strictEqual(env.PATH, hostPath.split(':').filter(isSystemDir).join(':'));
+      assert.strictEqual(env.CUSTOM_FLAG, '1');
+    }).pipe(
+      Effect.provide(
+        testLayer({ PATH: `/checkout/node_modules/.bin:node_modules/.bin:.:${hostPath}` }),
+      ),
+    ),
+  );
+});
+
+describe('developerGit', () => {
+  it.effect(
+    'drops credential and repository-override env vars and redacts URL credentials in stderr',
+    () =>
+      Effect.gen(function* () {
+        const seenEnv: (Readonly<Record<string, string | undefined>> | undefined)[] = [];
+        const spawner = ChildProcessSpawner.make(command => {
+          if (ChildProcess.isStandardCommand(command)) seenEnv.push(command.options.env);
+          return Effect.succeed(
+            endedProcess({
+              exitCode: 128,
+              stderr: `fatal: repository '${['https://', 'x-access-token', ':tok@github.com/acme/app.git/'].join('')}' not found\n`,
+            }),
+          );
+        });
+        const error = yield* developerGit('/tmp', ['fetch', 'origin']).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.flip,
+        );
+        assert.strictEqual(error._tag, 'GitFailedError');
+        assert.strictEqual(
+          error.message,
+          "fatal: repository 'https://github.com/acme/app.git/' not found",
+        );
+        const childEnv = seenEnv[0];
+        assert.isDefined(childEnv);
+        for (const name of [...CREDENTIAL_ENV_NAMES, 'GIT_DIR', 'GIT_WORK_TREE']) {
+          assert.isTrue(Object.hasOwn(childEnv, name));
+          assert.isUndefined(childEnv[name]);
+        }
+        assert.strictEqual(childEnv.GIT_LFS_SKIP_SMUDGE, '1');
+        assert.strictEqual(childEnv.GIT_TERMINAL_PROMPT, '0');
+      }).pipe(Effect.provide(testLayer())),
   );
 });
 

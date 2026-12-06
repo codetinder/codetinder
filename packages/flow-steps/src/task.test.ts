@@ -289,7 +289,6 @@ describe('runTask', () => {
       );
       expect(yield* TestConsole.logLines).toEqual(['wrote .codetinder/task.md']);
       const written = fs.read(TASK_FILE);
-      expect(written).toBeDefined();
       expect(written).toContain('merge request !42');
       expect(written).toContain('## The diff');
       expect(written).toContain(sampleDiff);
@@ -481,7 +480,6 @@ describe('runTask', () => {
       );
       expect(yield* TestConsole.logLines).toEqual(['wrote .codetinder/task.md']);
       const written = fs.read(TASK_FILE);
-      expect(written).toBeDefined();
       expect(written).toContain('merge request !9');
       expect(written).toContain('## The diff');
       expect(written).toContain(sampleDiff);
@@ -659,7 +657,6 @@ describe('runTask', () => {
       );
       expect(yield* TestConsole.logLines).toEqual(['wrote .codetinder/task.md']);
       const written = fs.read(TASK_FILE);
-      expect(written).toBeDefined();
       expect(written).toContain('- early-returns (strong): Return early on a failed check.');
       // Learn rewrites the whole doc, so it sees every section.
       expect(written).toContain('- comprehensions (moderate): Build lists with a comprehension.');

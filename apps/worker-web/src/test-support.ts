@@ -6,9 +6,16 @@ import { fileURLToPath } from 'node:url';
 import type { Round } from '@codetinder/core';
 import { generateRsaKey, privateKeyForms } from '@codetinder/github/testing';
 import { captureLogs, createTestD1 } from '@internal/effect-worker/testing';
+import * as Clock from 'effect/Clock';
+import * as DateTime from 'effect/DateTime';
+import * as Duration from 'effect/Duration';
+import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as FetchHttpClient from 'effect/http/FetchHttpClient';
 import * as HttpRouter from 'effect/http/HttpRouter';
 import * as Layer from 'effect/Layer';
+import * as Scope from 'effect/Scope';
+import * as TestClock from 'effect/testing/TestClock';
 import { onTestFinished } from 'vitest';
 import { HttpApp } from './http/app';
 import { makeWorkerLayer } from './layer';
@@ -18,6 +25,8 @@ export const migrationsDir = fileURLToPath(new URL('../migrations', import.meta.
 
 export const ORIGIN = 'https://codetinder.dev';
 export const APP_SHELL = '<!doctype html><title>The app</title>';
+export const INITIAL_NOW_ISO = '2026-06-15T12:00:00.000Z';
+export const INITIAL_NOW_MS = DateTime.toEpochMillis(DateTime.makeUnsafe(INITIAL_NOW_ISO));
 
 const appKey = (await privateKeyForms((await generateRsaKey()).privateKey)).base64Pem;
 const actionsKey = await generateRsaKey();
@@ -57,8 +66,8 @@ export type RunClaims = {
 };
 
 /** The OIDC token of a workflow run in acme/web. */
-export const runToken = async (claims: RunClaims = {}) => {
-  const nowSeconds = Math.floor(Date.now() / 1000);
+export const runToken = async (claims: RunClaims = {}, nowMs = INITIAL_NOW_MS) => {
+  const nowSeconds = Math.floor(nowMs / 1000);
   const signed = `${encodePart({ alg: 'RS256', kid: 'actions-1' })}.${encodePart({
     iss: 'https://token.actions.githubusercontent.com',
     aud: ORIGIN,
@@ -114,6 +123,46 @@ export const testWorld = ({
   const signupLimit = fakeRateLimit(SIGNUP_ALLOWANCE);
   const authRequestLimit = fakeRateLimit(AUTH_REQUEST_ALLOWANCE);
   const logging = captureLogs();
+  const clockScope = Scope.makeUnsafe();
+  const testClock = Effect.runSync(
+    TestClock.make({ warningDelay: '30 seconds' }).pipe(Scope.provide(clockScope)),
+  );
+  const initialNowNanos = BigInt(INITIAL_NOW_MS) * 1_000_000n;
+  const sleepsStartedByMs = new Map<number, number>();
+  const sleepWaiters: {
+    readonly durationMs: number;
+    readonly count: number;
+    readonly resolve: () => void;
+  }[] = [];
+  const controlledClock: Clock.Clock = {
+    currentTimeMillisUnsafe: () => INITIAL_NOW_MS + testClock.currentTimeMillisUnsafe(),
+    currentTimeMillis: Effect.sync(() => INITIAL_NOW_MS + testClock.currentTimeMillisUnsafe()),
+    currentTimeNanosUnsafe: () => initialNowNanos + testClock.currentTimeNanosUnsafe(),
+    currentTimeNanos: Effect.sync(() => initialNowNanos + testClock.currentTimeNanosUnsafe()),
+    monotonicTimeNanosUnsafe: () => testClock.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: testClock.monotonicTimeNanos,
+    sleep: duration =>
+      Effect.suspend(() => {
+        const durationMs = Duration.toMillis(duration);
+        const started = (sleepsStartedByMs.get(durationMs) ?? 0) + 1;
+        sleepsStartedByMs.set(durationMs, started);
+        for (let index = sleepWaiters.length - 1; index >= 0; index -= 1) {
+          const waiter = sleepWaiters[index];
+          if (waiter !== undefined && waiter.durationMs === durationMs && started >= waiter.count) {
+            sleepWaiters.splice(index, 1);
+            waiter.resolve();
+          }
+        }
+        return testClock.sleep(duration);
+      }),
+  };
+  const waitForSleeps = (count: number, duration: Duration.Input): Promise<void> => {
+    const durationMs = Duration.toMillis(Duration.fromInputUnsafe(duration));
+    if ((sleepsStartedByMs.get(durationMs) ?? 0) >= count) return Promise.resolve();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    sleepWaiters.push({ durationMs, count, resolve });
+    return promise;
+  };
   const env = {
     DB: d1.d1,
     ASSETS: fakeAssets,
@@ -137,10 +186,14 @@ export const testWorld = ({
       Layer.provideMerge(makeWorkerLayer(env)),
       Layer.provideMerge(logging.layer),
       Layer.provideMerge(Layer.succeed(FetchHttpClient.Fetch, github.fetch)),
+      Layer.provideMerge(Layer.succeed(Clock.Clock, controlledClock)),
     ),
     { disableLogger: true },
   );
-  onTestFinished(dispose);
+  onTestFinished(async () => {
+    await dispose();
+    await Effect.runPromise(Scope.close(clockScope, Exit.void));
+  });
 
   const send = (
     method: string,
@@ -206,7 +259,9 @@ export const testWorld = ({
     async (method: string, path: string, body?: unknown) =>
       sendJson(method, path, {
         body,
-        headers: { authorization: `Bearer ${await runToken(claims)}` },
+        headers: {
+          authorization: `Bearer ${await runToken(claims, controlledClock.currentTimeMillisUnsafe())}`,
+        },
       });
 
   return {
@@ -216,6 +271,9 @@ export const testWorld = ({
     signupLimit,
     authRequestLimit,
     logs: logging.logs,
+    nowMs: () => controlledClock.currentTimeMillisUnsafe(),
+    advance: (duration: Duration.Input) => Effect.runPromise(testClock.adjust(duration)),
+    waitForSleeps,
     api: (request: Request) => handler(request),
     entries: () =>
       d1.sqlite.prepare('SELECT * FROM waitlist_entry ORDER BY id').all() as unknown as EntryRow[],

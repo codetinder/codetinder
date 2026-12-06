@@ -322,7 +322,7 @@ describe('GitLabRemoval.openRemovalMergeRequest', () => {
     Effect.gen(function* () {
       const removal = yield* GitLabRemoval;
       const exit = yield* Effect.exit(removal.openRemovalMergeRequest(open));
-      expect(Exit.isFailure(exit)).toBe(true);
+      expect(Exit.hasDies(exit)).toBe(true);
     }).pipe(
       Effect.provide(
         withRemoval(

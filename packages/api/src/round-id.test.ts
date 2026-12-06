@@ -25,9 +25,9 @@ describe('makeRoundId', () => {
     expect(makeRoundId(bytes)).toBe('0123456789AB');
   });
 
-  it('uses only the first 12 bytes', () => {
-    const bytes = Uint8Array.from({ length: 20 }, (_, i) => (i + 10) % 62);
-    expect(makeRoundId(bytes)).toHaveLength(ROUND_ID_LENGTH);
+  it('uses only the first 12 bytes and wraps values modulo 62', () => {
+    const bytes = Uint8Array.from({ length: 20 }, (_unused, index) => index + 10 + 62);
+    expect(makeRoundId(bytes)).toBe('ABCDEFGHIJKL');
   });
 
   it('throws when given too few bytes', () => {

@@ -3,7 +3,7 @@ import * as Effect from 'effect/Effect';
 import * as FetchHttpClient from 'effect/http/FetchHttpClient';
 import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
-import { GitLabMergeRequestLinks, lineCode, oldLineAt } from './merge-request-links';
+import { GitLabMergeRequestLinks, oldLineAt } from './merge-request-links';
 import { InvalidToken } from './users';
 
 const scriptedFetch = (
@@ -156,12 +156,6 @@ describe('oldLineAt', () => {
 
   it('is undefined for an empty diff', () => {
     expect(oldLineAt('', 1)).toBeUndefined();
-  });
-});
-
-describe('lineCode', () => {
-  it('joins the path SHA-1 with the old and new line', () => {
-    expect(lineCode('abc123', 3, 4)).toBe('abc123_3_4');
   });
 });
 
