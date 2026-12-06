@@ -35,7 +35,7 @@ describe('github notes', () => {
       },
     });
     expect(body).toContain(roundCommentMarker('ABCDEF123456'));
-    expect(body).toContain('<img src="https://codetinder.dev/rounds/ABCDEF123456/qr.png"');
+    expect(body).toContain('<img src="https://codetinder.dev/rounds/ABCDEF123456/qr.svg"');
     expect(body).toContain('`@codetinder round`');
     expect(body).not.toContain('{width=140');
   });

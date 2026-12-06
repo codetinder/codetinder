@@ -323,7 +323,7 @@ describe('POST /api/ci/rounds', () => {
     expect(world.totalBytes()).toBe(byte_size);
     expect(world.github.comments).toMatchObject([{ issue: prNumber, username: 'codetinder[bot]' }]);
     expect(commentUrl).toContain(`issuecomment-${world.github.comments[0]?.id}`);
-    expect(world.github.comments[0]?.body).toContain(`${url}/qr.png`);
+    expect(world.github.comments[0]?.body).toContain(`${url}/qr.svg`);
 
     // The run asking again, its first answer lost, stores, counts and posts nothing more.
     expect((await create()).body).toEqual(created.body);

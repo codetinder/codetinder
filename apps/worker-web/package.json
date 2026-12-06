@@ -17,8 +17,10 @@
     "@codetinder/api": "workspace:*",
     "@codetinder/core": "workspace:*",
     "@codetinder/github": "workspace:*",
+    "@codetinder/ui": "workspace:*",
     "@effect/sql-d1": "catalog:",
     "@internal/effect-worker": "workspace:*",
+    "@internal/qr": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
@@ -27,6 +29,7 @@
     "@internal/cf-deploy": "workspace:*",
     "@internal/effect-api": "workspace:*",
     "@types/node": "catalog:",
+    "jsqr": "catalog:",
     "varlock": "catalog:",
     "vitest": "catalog:",
     "wrangler": "catalog:"

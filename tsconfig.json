@@ -20,6 +20,7 @@
     { "path": "./internal/cookie-consent" },
     { "path": "./internal/effect-api" },
     { "path": "./internal/effect-worker" },
-    { "path": "./internal/marketing" }
+    { "path": "./internal/marketing" },
+    { "path": "./internal/qr" }
   ]
 }

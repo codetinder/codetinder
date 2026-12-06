@@ -10,6 +10,7 @@ packages:
   - internal/effect-api
   - internal/effect-worker
   - internal/marketing
+  - internal/qr
   - packages/api
   - packages/cli-core
   - packages/core
@@ -65,6 +66,7 @@ catalog:
   clsx: 2.1.1
   core-js: ^3.50.0
   effect: 4.0.0
+  jsqr: ^1.4.0
   node-html-parser: ^9.0.4
   posthog-js: ^1.433.4
   qrcode: 1.5.4

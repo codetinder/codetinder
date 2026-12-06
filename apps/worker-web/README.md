@@ -15,7 +15,7 @@ encrypted agent credential API over D1.
 | `/api/ci` | the API for `@codetinder/runner` in a run of `.github/workflows/codetinder.yml`, by its OIDC token; `/api/ci/agent-auth` reads and rotates its encrypted credential |
 | `/auth/github/start`, `/auth/github/callback`, `POST /auth/logout` | signing in and out |
 | `/projects`, `/projects/*`, `/rounds/*`, `/cli/*` | the app's one HTML file, `dist/_app/index.html` |
-| `/rounds/<id>/qr.png` | a QR code of the round's link |
+| `/rounds/<id>/qr.svg`, `/rounds/<id>/qr.png` | a branded SVG (and legacy PNG) QR code of the round's link |
 | anything else | a file of the site, or its 404 page |
 
 The API's contract is `@codetinder/api/github`, and the waitlist's `@codetinder/api/waitlist`; what

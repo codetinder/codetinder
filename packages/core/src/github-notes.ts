@@ -41,7 +41,7 @@ export const githubRoundNote = ({
   const file = code(round.target.file);
   const count = round.cards.length;
   const reason = formatSentence(plain(round.reason));
-  const qr = `<img src="${url}/qr.png" alt="QR code: scan to swipe on your phone" width="140" height="140" />`;
+  const qr = `<img src="${url}/qr.svg" alt="QR code: scan to swipe on your phone" width="140" height="140" />`;
   const command = code('@codetinder round');
   const freshness =
     eligibleCards === undefined
