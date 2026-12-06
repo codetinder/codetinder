@@ -25,9 +25,14 @@ export const PAST_DEADLINE: EnvironmentFailure = {
 /** Caps a single formatter invocation so a hung formatter drops the rewrite without eating the job. */
 export const FORMAT_TIMEOUT = Duration.minutes(5);
 
+/** Caps each agent-suggested test invocation to guard against watch mode or hanging runners. */
+export const AGENT_TEST_TIMEOUT = Duration.minutes(5);
+
+export type TestRunResult = CommandResult & { readonly timedOut: boolean };
+
 /**
- * The project's install, test, and optional format commands, as its config names them, over one
- * sandbox. `install` runs once however often it is asked for, and yields how it failed, if it did.
+ * The project's install, optional test, and optional format commands over one sandbox. `install`
+ * runs once however often it is asked for, and yields how it failed, if it did.
  */
 export const makeProjectChecks = Effect.fn('projectChecks.make')(function* (
   root: string,
@@ -35,23 +40,44 @@ export const makeProjectChecks = Effect.fn('projectChecks.make')(function* (
 ) {
   const sandbox = yield* makeProjectSandbox(root);
   const commands = yield* projectCommands(root, config);
+  const configuredTest = config.test;
+  const pinnedConfiguredTest = commands.test;
 
   const failureOf = (
     stage: EnvironmentFailure['stage'],
-    { exitCode, outputTail }: CommandResult,
-  ): EnvironmentFailure | undefined =>
-    exitCode === 0
-      ? undefined
-      : {
-          stage,
-          diagnosis: diagnoseFailure(outputTail),
-          outputTail,
-          command: config[stage === 'install' ? 'install' : 'test'],
-          exitCode,
-        };
+    command: string,
+    { exitCode, outputTail, timedOut }: TestRunResult,
+  ): EnvironmentFailure | undefined => {
+    if (!timedOut && exitCode === 0) return undefined;
+    return {
+      stage,
+      diagnosis: timedOut ? { _tag: 'TimedOut' } : diagnoseFailure(outputTail),
+      outputTail,
+      command,
+      ...(!timedOut && { exitCode }),
+    };
+  };
 
-  const runTests = (targetFiles: readonly string[]) =>
-    runProjectCommand({ sandbox, command: commands.test, targetFiles });
+  const runTests = (agentCommand?: string) => {
+    if (pinnedConfiguredTest !== undefined) {
+      return runProjectCommand({ sandbox, command: pinnedConfiguredTest }).pipe(
+        Effect.map((commandResult): TestRunResult => ({ ...commandResult, timedOut: false })),
+      );
+    }
+    if (agentCommand === undefined) {
+      return Effect.die(
+        new Error('runTests called without a configured or agent-suggested test command'),
+      );
+    }
+    return runProjectCommand({ sandbox, command: commands.pin(agentCommand) }).pipe(
+      Effect.map((commandResult): TestRunResult => ({ ...commandResult, timedOut: false })),
+      Effect.timeoutOrElse({
+        duration: AGENT_TEST_TIMEOUT,
+        orElse: (): Effect.Effect<TestRunResult> =>
+          Effect.succeed({ exitCode: 124, outputTail: '', timedOut: true }),
+      }),
+    );
+  };
 
   const formatCommand = commands.format;
   const runFormat =
@@ -66,21 +92,33 @@ export const makeProjectChecks = Effect.fn('projectChecks.make')(function* (
   const install = yield* Effect.cached(
     Console.log(`Installing: ${config.install}`).pipe(
       Effect.andThen(runProjectCommand({ sandbox, command: commands.install })),
-      Effect.map(result => failureOf('install', result)),
+      Effect.map(commandResult =>
+        failureOf('install', config.install, { ...commandResult, timedOut: false }),
+      ),
     ),
   );
 
+  const testBaseline = (agentCommand?: string) => {
+    const displayCommand = configuredTest ?? agentCommand;
+    if (displayCommand === undefined) {
+      return Effect.die(
+        new Error('testBaseline called without a configured or agent-suggested test command'),
+      );
+    }
+    return Console.log(`Testing the code as it is: ${displayCommand}`).pipe(
+      Effect.andThen(runTests(agentCommand)),
+      Effect.map(testResult => failureOf('tests', displayCommand, testResult)),
+    );
+  };
+
   return {
     sandbox,
+    hasConfiguredTest: configuredTest !== undefined,
     install,
     runTests,
     runFormat,
     /** The tests on the code as it is now, no change made: how they failed, if they did. */
-    testBaseline: (targetFiles: readonly string[]) =>
-      Console.log(`Testing the code as it is: ${config.test}`).pipe(
-        Effect.andThen(runTests(targetFiles)),
-        Effect.map(result => failureOf('tests', result)),
-      ),
+    testBaseline,
   };
 });
 

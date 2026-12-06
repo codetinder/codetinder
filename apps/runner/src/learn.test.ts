@@ -82,7 +82,7 @@ const CONFIG = {
   version: 1,
   // `$LOG` becomes the path of the test's log.
   install: 'echo install >> "$LOG"',
-  test: 'echo "test $CODETINDER_TARGET_FILES" >> "$LOG"; if grep -q BROKEN src/grade.js; then echo "grade is broken"; exit 1; fi',
+  test: `printf "test %s %s\\n" "\${CODETINDER_TARGET_FILE-unset}" "\${CODETINDER_TARGET_FILES-unset}" >> "$LOG"; if grep -q BROKEN src/grade.js; then echo "grade is broken"; exit 1; fi`,
   proposal: 'pull-request',
   tone: 'plain',
 };
@@ -91,8 +91,12 @@ type Scenario = {
   readonly base?: RepoFiles;
   readonly config?: object;
   readonly learned?: string;
+  /** Extra read-only agent replies after `learnPrinciples` (e.g. baseline test-command retry). */
+  readonly readOnlyReplies?: readonly string[];
   /** What the agent does to its copy in each try at the rewrite, by path. */
   readonly rewrites?: readonly RepoFiles[];
+  /** Optional reply JSON per rewrite attempt (`$LOG` is expanded to the log file path). */
+  readonly rewriteReplies?: readonly string[];
   readonly start?: (headSha: string) => object;
   readonly respond?: (route: string) => ScriptedAnswer | undefined;
 };
@@ -102,7 +106,9 @@ const runLearn = ({
   base = {},
   config = {},
   learned = JSON.stringify(LEARNED),
+  readOnlyReplies = [],
   rewrites = [{ 'src/grade.js': REWRITTEN }],
+  rewriteReplies,
   start = () => ({}),
   respond = () => undefined,
 }: Scenario) =>
@@ -149,15 +155,23 @@ const runLearn = ({
       return {};
     });
     const copiesSeen: string[] = [];
+    let readOnlyTurn = 0;
     const agent = fakeAgent((prompt: AgentPrompt) =>
       Effect.gen(function* () {
-        if (prompt.mode === 'read-only') return learned;
+        if (prompt.mode === 'read-only') {
+          const reply =
+            readOnlyTurn === 0 ? learned : (readOnlyReplies[readOnlyTurn - 1] ?? learned);
+          readOnlyTurn += 1;
+          return reply.replaceAll('$LOG', log);
+        }
         const agentFs = yield* FileSystem.FileSystem;
         const turn = copiesSeen.length;
         copiesSeen.push(yield* agentFs.readFileString(path.join(prompt.cwd, 'src/grade.js')));
         yield* Effect.forEach(Object.entries(rewrites[turn] ?? {}), ([file, text]) =>
           agentFs.writeFileString(path.join(prompt.cwd, file), text),
         );
+        const customReply = rewriteReplies?.[turn];
+        if (customReply !== undefined) return customReply.replaceAll('$LOG', log);
         return `Done.\n{"summary":"Try ${turn + 1}","appliedPrincipleIds":["guard-clauses"]}`;
       }).pipe(Effect.orDie),
     );
@@ -170,6 +184,7 @@ const runLearn = ({
     return {
       result,
       headSha,
+      logPath: log,
       server,
       copiesSeen,
       proposal: Object(proposal),
@@ -239,7 +254,7 @@ describe('learn', () => {
         },
         rewrittenFiles: [{ path: 'src/grade.js', content: REWRITTEN }],
       });
-      assert.deepStrictEqual(log, ['install', 'test ["src/grade.js"]']);
+      assert.deepStrictEqual(log, ['install', 'test unset unset']);
       assert.strictEqual(fileAfter, FUNCTION);
       assert.deepStrictEqual(reports, []);
 
@@ -263,14 +278,14 @@ describe('learn', () => {
         config: {
           format:
             'printf "format %s %s\\n" "$CODETINDER_TARGET_FILE" "$CODETINDER_TARGET_FILES" >> "$LOG"; printf "// formatted\\n" >> src/grade.js',
-          test: 'printf "test %s\\n" "$CODETINDER_TARGET_FILES" >> "$LOG"; grep -q "// formatted" src/grade.js',
+          test: `printf "test %s\\n" "\${CODETINDER_TARGET_FILES-unset}" >> "$LOG"; grep -q "// formatted" src/grade.js`,
         },
       });
       assert.strictEqual(result._tag, 'Success');
       assert.deepStrictEqual(log, [
         'install',
         'format src/grade.js ["src/grade.js"]',
-        'test ["src/grade.js"]',
+        'test unset',
       ]);
       assert.deepStrictEqual(proposal.rewrittenFiles, [
         { path: 'src/grade.js', content: `${REWRITTEN}// formatted\n` },
@@ -368,7 +383,7 @@ describe('learn', () => {
       ]);
       assert.include(output, 'Left out src/grade.test.js: a rewrite may not change it');
       assert.include(output, 'Left out src/new.js: it is a new file');
-      assert.deepStrictEqual(log, ['install', 'test ["src/grade.js"]']);
+      assert.deepStrictEqual(log, ['install', 'test unset unset']);
     }),
   );
 
@@ -503,6 +518,275 @@ describe('learn', () => {
       assert.strictEqual(result._tag, 'Failure');
       assert.deepStrictEqual(reports, []);
       assert.strictEqual(prompts.length, 0);
+    }),
+  );
+
+  it.live(
+    'runs agent-suggested testCommand on rewrite when config.test is omitted and skips target-file env vars',
+    () =>
+      Effect.gen(function* () {
+        const command = `printf "agent %s %s\\n" "\${CODETINDER_TARGET_FILE-unset}" "\${CODETINDER_TARGET_FILES-unset}" >> "$LOG"; ! grep -q BROKEN src/grade.js`;
+        const { result, proposal, log, logPath, prompts } = yield* runLearn({
+          config: { test: undefined },
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Returns early',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: command,
+            }),
+          ],
+        });
+        assert.strictEqual(result._tag, 'Success');
+        assert.include(prompts[1]?.prompt ?? '', 'Targeted test command');
+        assert.deepStrictEqual(log, ['install', 'agent unset unset', 'agent unset unset']);
+        assert.deepStrictEqual(proposal.rewrite, {
+          _tag: 'Applied',
+          summary: 'Returns early',
+          files: ['src/grade.js'],
+          testCommand: command.replaceAll('$LOG', logPath),
+        });
+      }),
+  );
+
+  it.live(
+    'skips install when config.test is omitted, no format is configured, and agent returns null',
+    () =>
+      Effect.gen(function* () {
+        const withoutFormat = yield* runLearn({
+          config: { test: undefined },
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Returns early',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: null,
+            }),
+          ],
+        });
+        assert.strictEqual(withoutFormat.result._tag, 'Success');
+        assert.deepStrictEqual(withoutFormat.log, ['']);
+        assert.deepStrictEqual(withoutFormat.proposal.rewrite, {
+          _tag: 'Applied',
+          summary: 'Returns early',
+          files: ['src/grade.js'],
+        });
+        assert.isFalse(Object.hasOwn(withoutFormat.proposal.rewrite, 'testCommand'));
+
+        const withFormat = yield* runLearn({
+          config: {
+            test: undefined,
+            format:
+              'printf "format %s\\n" "$CODETINDER_TARGET_FILE" >> "$LOG"; printf "// formatted\\n" >> src/grade.js',
+          },
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Returns early',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: null,
+            }),
+          ],
+        });
+        assert.strictEqual(withFormat.result._tag, 'Success');
+        assert.deepStrictEqual(withFormat.log, ['install', 'format src/grade.js']);
+        assert.isFalse(Object.hasOwn(withFormat.proposal.rewrite, 'testCommand'));
+        assert.deepStrictEqual(withFormat.proposal.rewrittenFiles, [
+          { path: 'src/grade.js', content: `${REWRITTEN}// formatted\n` },
+        ]);
+      }),
+  );
+
+  it.live(
+    'retries rewrite once when agent testCommand fails on rewrite but passes on baseline, carrying the command forward',
+    () =>
+      Effect.gen(function* () {
+        const command =
+          'echo "check" >> "$LOG"; if grep -q BROKEN src/grade.js; then echo "broke grade"; exit 1; fi';
+        const fixed = yield* runLearn({
+          config: { test: undefined },
+          rewrites: [{ 'src/grade.js': '// BROKEN\n' }, { 'src/grade.js': REWRITTEN }],
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Try 1',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: command,
+            }),
+            // Omitting/nulling testCommand on retry must still verify against the working command.
+            JSON.stringify({
+              summary: 'Try 2',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: null,
+            }),
+          ],
+        });
+        assert.strictEqual(fixed.result._tag, 'Success');
+        assert.deepStrictEqual(fixed.proposal.rewrite, {
+          _tag: 'Applied',
+          summary: 'Try 2',
+          files: ['src/grade.js'],
+          testCommand: command.replaceAll('$LOG', fixed.logPath),
+        });
+        assert.include(fixed.prompts[2]?.prompt ?? '', 'broke grade');
+
+        const stillBroken = yield* runLearn({
+          config: { test: undefined },
+          rewrites: [{ 'src/grade.js': '// BROKEN\n' }, { 'src/grade.js': '// BROKEN 2\n' }],
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Try 1',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: command,
+            }),
+            JSON.stringify({
+              summary: 'Try 2',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: null,
+            }),
+          ],
+        });
+        assert.strictEqual(stillBroken.result._tag, 'Success');
+        assert.deepStrictEqual(stillBroken.proposal.rewrite, {
+          _tag: 'Dropped',
+          reason: 'the tests failed on it, twice',
+        });
+        assert.deepStrictEqual(stillBroken.proposal.rewrittenFiles, []);
+        assert.strictEqual(stillBroken.fileAfter, FUNCTION);
+      }),
+  );
+
+  it.live(
+    'retries a broken baseline testCommand once on rewrite, validating with the fix or accepting without testCommand',
+    () =>
+      Effect.gen(function* () {
+        const badCommand = 'echo "bad" >> "$LOG"; echo "unknown flag"; exit 2';
+        const goodCommand = 'echo "good" >> "$LOG"; ! grep -q BROKEN src/grade.js';
+
+        const validated = yield* runLearn({
+          config: { test: undefined },
+          rewrites: [{ 'src/grade.js': REWRITTEN }],
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Returns early',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: badCommand,
+            }),
+          ],
+          readOnlyReplies: [JSON.stringify({ testCommand: goodCommand })],
+        });
+        assert.strictEqual(validated.result._tag, 'Success');
+        assert.deepStrictEqual(
+          validated.prompts.map(({ mode }) => mode),
+          ['read-only', 'edit', 'read-only'],
+        );
+        assert.deepStrictEqual(validated.log, ['install', 'bad', 'good', 'good']);
+        assert.deepStrictEqual(validated.proposal.rewrite, {
+          _tag: 'Applied',
+          summary: 'Returns early',
+          files: ['src/grade.js'],
+          testCommand: goodCommand.replaceAll('$LOG', validated.logPath),
+        });
+
+        const acceptedWithoutTests = yield* runLearn({
+          config: { test: undefined },
+          rewrites: [{ 'src/grade.js': REWRITTEN }],
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Returns early',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: badCommand,
+            }),
+          ],
+          readOnlyReplies: [JSON.stringify({ testCommand: null })],
+        });
+        assert.strictEqual(acceptedWithoutTests.result._tag, 'Success');
+        assert.deepStrictEqual(acceptedWithoutTests.proposal.rewrite, {
+          _tag: 'Applied',
+          summary: 'Returns early',
+          files: ['src/grade.js'],
+        });
+        assert.isFalse(Object.hasOwn(acceptedWithoutTests.proposal.rewrite, 'testCommand'));
+        assert.deepStrictEqual(acceptedWithoutTests.proposal.rewrittenFiles, [
+          { path: 'src/grade.js', content: REWRITTEN },
+        ]);
+
+        // Corrected command passes baseline but catches a real bug in the rewrite -> 1 rewrite retry.
+        const correctedCatchesBug = yield* runLearn({
+          config: { test: undefined },
+          rewrites: [{ 'src/grade.js': '// BROKEN\n' }, { 'src/grade.js': REWRITTEN }],
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Try 1',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: badCommand,
+            }),
+            JSON.stringify({
+              summary: 'Try 2',
+              appliedPrincipleIds: ['guard-clauses'],
+            }),
+          ],
+          readOnlyReplies: [JSON.stringify({ testCommand: goodCommand })],
+        });
+        assert.strictEqual(correctedCatchesBug.result._tag, 'Success');
+        assert.deepStrictEqual(correctedCatchesBug.proposal.rewrite, {
+          _tag: 'Applied',
+          summary: 'Try 2',
+          files: ['src/grade.js'],
+          testCommand: goodCommand.replaceAll('$LOG', correctedCatchesBug.logPath),
+        });
+      }),
+  );
+
+  it.live(
+    'keeps verifying the rewrite retry against the baseline-verified command even if the retry proposes another',
+    () =>
+      Effect.gen(function* () {
+        const workingCommand = 'echo "ok" >> "$LOG"; ! grep -q BROKEN src/grade.js';
+        const weakerRetryCommand = 'echo "bypass" >> "$LOG"; true';
+        const { result, proposal, log } = yield* runLearn({
+          config: { test: undefined },
+          rewrites: [{ 'src/grade.js': '// BROKEN\n' }, { 'src/grade.js': '// STILL BROKEN\n' }],
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Try 1',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: workingCommand,
+            }),
+            JSON.stringify({
+              summary: 'Try 2',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: weakerRetryCommand,
+            }),
+          ],
+        });
+        assert.strictEqual(result._tag, 'Success');
+        assert.deepStrictEqual(proposal.rewrite, {
+          _tag: 'Dropped',
+          reason: 'the tests failed on it, twice',
+        });
+        assert.notInclude(log, 'bypass');
+      }),
+  );
+
+  it.live('rejects a rewrite-only command that fails on the clean unmodified baseline', () =>
+    Effect.gen(function* () {
+      const rewriteOnlyCommand = 'grep -q "REWRITE_MARKER" src/grade.js';
+      const { result, proposal } = yield* runLearn({
+        config: { test: undefined },
+        rewrites: [{ 'src/grade.js': `${REWRITTEN}// REWRITE_MARKER\n` }],
+        rewriteReplies: [
+          JSON.stringify({
+            summary: 'Adds marker',
+            appliedPrincipleIds: ['guard-clauses'],
+            testCommand: rewriteOnlyCommand,
+          }),
+        ],
+        readOnlyReplies: [JSON.stringify({ testCommand: null })],
+      });
+      assert.strictEqual(result._tag, 'Success');
+      assert.deepStrictEqual(proposal.rewrite, {
+        _tag: 'Applied',
+        summary: 'Adds marker',
+        files: ['src/grade.js'],
+      });
+      assert.isFalse(Object.hasOwn(proposal.rewrite, 'testCommand'));
     }),
   );
 });

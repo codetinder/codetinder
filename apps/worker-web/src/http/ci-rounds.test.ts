@@ -1,4 +1,4 @@
-import { PR_COMMENT_MARKER } from '@codetinder/core';
+import { MAX_AGENT_TEST_COMMAND_LENGTH, PR_COMMENT_MARKER } from '@codetinder/core';
 import { describe, expect, it } from 'vitest';
 import { APP_ID, FORK_ID } from '../test-github';
 import {
@@ -458,6 +458,41 @@ describe('POST /api/ci/rounds', () => {
   it('says what is wrong with a round that isn’t one', async () => {
     const response = await testWorld().asRun()('POST', '/api/ci/rounds', { round: {} });
     expect(response).toMatchObject({ status: 400, body: { code: 'BadRequestError' } });
+  });
+
+  it('forwards optional testCommand into the round comment, omits cleanly when absent, and rejects oversized commands', async () => {
+    const withCommandWorld = testWorld();
+    const first = await claimed(withCommandWorld);
+    const createdWithCommand = await withCommandWorld.asRun()('POST', '/api/ci/rounds', {
+      prNumber: first.prNumber,
+      headSha: first.headSha,
+      runId: RUN_A,
+      tone: 'plain',
+      round: makeRound(),
+      testCommand: 'pnpm vitest run src/sum.test.ts',
+    });
+    expect(createdWithCommand.status).toBe(200);
+    expect(withCommandWorld.github.comments[0]?.body).toContain(
+      'sanity-checked with `pnpm vitest run src/sum.test.ts`',
+    );
+
+    const withoutCommandWorld = testWorld();
+    const second = await claimed(withoutCommandWorld);
+    const oversized = await withoutCommandWorld.asRun()('POST', '/api/ci/rounds', {
+      prNumber: second.prNumber,
+      headSha: second.headSha,
+      runId: RUN_A,
+      tone: 'plain',
+      round: makeRound(),
+      testCommand: 'x'.repeat(MAX_AGENT_TEST_COMMAND_LENGTH + 1),
+    });
+    expect(oversized).toMatchObject({ status: 400, body: { code: 'BadRequestError' } });
+
+    const createdWithoutCommand = await second.create();
+    expect(createdWithoutCommand.status).toBe(200);
+    expect(withoutCommandWorld.github.comments[0]?.body).toContain(
+      "no targeted tests ran; your repository's CI runs full checks on the proposal PR",
+    );
   });
 });
 

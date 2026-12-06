@@ -350,6 +350,7 @@ export const verifyRound = Effect.fn('verify.round')(
       ...(Option.isSome(history) ? { eligibleCards: countEligible(finalCards, questions) } : {}),
     };
   },
+  Effect.catchTag('UserError', error => Effect.succeed(skipped(error.message))),
   Effect.timeoutOrElse({
     duration: CHECK_DEADLINE,
     orElse: () => Effect.succeed(environmentSkip(PAST_DEADLINE)),
@@ -482,6 +483,11 @@ const verifyRewrite = Effect.fn('verify.verifyRewrite')(
       "outside the rewrite's scope",
     );
 
+    const configuredTest = config.config.test;
+    if (configuredTest === undefined) {
+      return failed(`${PROJECT_CONFIG_PATH} must set a "test" command`);
+    }
+
     // The rewrite can't change the install: its manifests and lockfiles are reverted above.
     const commands = yield* projectCommands(config.config);
     const installed = yield* runShell(commands.install);
@@ -491,7 +497,7 @@ const verifyRewrite = Effect.fn('verify.verifyRewrite')(
     const tested = yield* runShell(commands.test);
     if (tested.exitCode === 0) {
       yield* fs
-        .writeFileString(REWRITE_STATE_FILES.testCommand, `${config.config.test}\n`)
+        .writeFileString(REWRITE_STATE_FILES.testCommand, `${configuredTest}\n`)
         .pipe(Effect.orDie);
       return verified;
     }

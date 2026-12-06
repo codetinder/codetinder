@@ -1,4 +1,3 @@
-import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import {
   AGENT_CONFIG_PATH,
@@ -10,19 +9,15 @@ import { newAgentsFile, pointerSection, withPointer } from './agent-instructions
 import { PRINCIPLES_PATH, renderPrinciplesDoc } from './principles';
 import { PROJECT_CONFIG_PATH, type ProjectConfig, ProjectConfigSchema } from './project-config';
 
-export type WorkspacePackageManager = 'pnpm' | 'npm' | 'yarn';
-
 export type Toolchain = {
   readonly install: string;
   readonly test: string;
   readonly allowedDomains: readonly string[];
-  readonly workspaceManager?: WorkspacePackageManager;
 };
 
 type ToolchainCandidate = {
   readonly files: readonly string[];
   readonly toolchain: Toolchain;
-  readonly workspaceManager?: WorkspacePackageManager;
 };
 
 // The commands are plain: the versions the repo pins are read when they run (see toolchain-pins),
@@ -38,7 +33,6 @@ const TOOLCHAIN_CANDIDATES: readonly ToolchainCandidate[] = [
       test: 'pnpm test',
       allowedDomains: ['registry.npmjs.org'],
     },
-    workspaceManager: 'pnpm',
   },
   {
     files: ['package-lock.json'],
@@ -47,7 +41,6 @@ const TOOLCHAIN_CANDIDATES: readonly ToolchainCandidate[] = [
       test: 'npm test',
       allowedDomains: ['registry.npmjs.org'],
     },
-    workspaceManager: 'npm',
   },
   {
     files: ['yarn.lock'],
@@ -56,7 +49,6 @@ const TOOLCHAIN_CANDIDATES: readonly ToolchainCandidate[] = [
       test: 'yarn test',
       allowedDomains: ['registry.yarnpkg.com', 'repo.yarnpkg.com', 'registry.npmjs.org'],
     },
-    workspaceManager: 'yarn',
   },
   {
     files: ['bun.lock', 'bun.lockb'],
@@ -90,41 +82,11 @@ const FALLBACK_TOOLCHAIN: Toolchain = {
   allowedDomains: [],
 };
 
-const WorkspacesPackageJsonSchema = Schema.Struct({
-  workspaces: Schema.optionalKey(
-    Schema.Union([
-      Schema.Array(Schema.NonEmptyString),
-      Schema.Struct({ packages: Schema.Array(Schema.NonEmptyString) }),
-    ]),
-  ),
-});
-
-const hasPackageJsonWorkspaces = (packageJson: string | undefined): boolean => {
-  if (packageJson === undefined) return false;
-  const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(WorkspacesPackageJsonSchema))(
-    packageJson,
-  );
-  if (Option.isNone(decoded) || decoded.value.workspaces === undefined) return false;
-  const { workspaces } = decoded.value;
-  const patterns = 'packages' in workspaces ? workspaces.packages : workspaces;
-  return patterns.length > 0;
-};
-
 /** Guesses the project's toolchain from the root's file names: the first lockfile that matches wins. */
-export const guessToolchain = (
-  fileNames: ReadonlyArray<string>,
-  options?: { readonly packageJson?: string },
-): Toolchain => {
+export const guessToolchain = (fileNames: ReadonlyArray<string>): Toolchain => {
   const fileSet = new Set(fileNames);
   const candidate = TOOLCHAIN_CANDIDATES.find(({ files }) => files.some(file => fileSet.has(file)));
-  if (candidate === undefined) return FALLBACK_TOOLCHAIN;
-  const isWorkspace =
-    candidate.workspaceManager === 'pnpm'
-      ? fileSet.has('pnpm-workspace.yaml')
-      : candidate.workspaceManager !== undefined && hasPackageJsonWorkspaces(options?.packageJson);
-  return isWorkspace && candidate.workspaceManager !== undefined
-    ? { ...candidate.toolchain, workspaceManager: candidate.workspaceManager }
-    : candidate.toolchain;
+  return candidate === undefined ? FALLBACK_TOOLCHAIN : candidate.toolchain;
 };
 
 /** What CodeTinder needs in the project's agent config, for its `toolchain`. */

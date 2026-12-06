@@ -5,14 +5,18 @@ import {
   CODETINDER_WORKFLOW_PATH,
   PRINCIPLES_PATH,
   PROJECT_CONFIG_PATH,
-  PROJECT_TEST_HELPER_COMMAND,
-  PROJECT_TEST_HELPER_PATH,
   REPO_PRIVATE_KEY_SECRET_NAME,
   renderGitHubWorkflow,
   WIZARD_COMMAND,
 } from '@codetinder/core';
 import { assert, describe, it } from '@effect/vitest';
+import type * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
+import * as Layer from 'effect/Layer';
+import * as Option from 'effect/Option';
+import * as Queue from 'effect/Queue';
+import * as Terminal from 'effect/Terminal';
+import { editProjectSettings } from './setup';
 import {
   configWith,
   FILES,
@@ -79,7 +83,7 @@ describe('setting a repository up', () => {
         'update CLAUDE.md',
         `Settings (${PROJECT_CONFIG_PATH}, guessed):`,
         'install:   pnpm install --frozen-lockfile',
-        'test:      pnpm test',
+        'test:      (auto: agent picks minimal tests)',
         'proposal:  pull-request',
         'tone:      mischievous',
         PR_URL,
@@ -124,38 +128,25 @@ describe('setting a repository up', () => {
       }
     }));
 
-  test('lets the user edit guessed settings and scaffolds a workspace test helper for monorepos', () =>
+  test('omits test by default (including monorepos), supports custom override, and clearing back to auto', () =>
     Effect.gen(function* () {
       const monorepoFiles = { ...FILES, 'pnpm-workspace.yaml': 'packages:\n  - packages/*\n' };
       const kept = yield* runWizardIn({ files: monorepoFiles, typed: PROPOSE_FRESH });
       assert.strictEqual(kept.exit._tag, 'Success');
       const keptCommit = yield* kept.readCommit('codetinder/setup');
-      assert.include(keptCommit.changes, `A ${PROJECT_TEST_HELPER_PATH}`);
-      assert.strictEqual(
-        (yield* kept.readConfig('codetinder/setup')).test,
-        PROJECT_TEST_HELPER_COMMAND,
-      );
-      assert.include(kept.output, `test:      ${PROJECT_TEST_HELPER_COMMAND}`);
+      assert.notInclude(keptCommit.changes, 'A .codetinder/test.mjs');
+      const keptConfig = yield* kept.readConfig('codetinder/setup');
+      assert.isUndefined(keptConfig.test);
+      assert.isFalse(Object.hasOwn(keptConfig, 'test'));
+      assert.include(kept.output, 'test:      (auto: agent picks minimal tests)');
 
       const edited = yield* runWizardIn({
         files: monorepoFiles,
-        typed: [
-          'y',
-          'ctrl+u',
-          'pnpm install',
-          'ctrl+u',
-          'pnpm turbo test',
-          'down',
-          '',
-          'down',
-          '',
-          'y',
-          'n',
-        ],
+        typed: ['y', 'ctrl+u', 'pnpm install', 'pnpm turbo test', 'down', '', 'down', '', 'y', 'n'],
       });
       assert.strictEqual(edited.exit._tag, 'Success');
       const editedCommit = yield* edited.readCommit('codetinder/setup');
-      assert.notInclude(editedCommit.changes, `A ${PROJECT_TEST_HELPER_PATH}`);
+      assert.notInclude(editedCommit.changes, 'A .codetinder/test.mjs');
       const editedConfig = yield* edited.readConfig('codetinder/setup');
       assert.strictEqual(editedConfig.install, 'pnpm install');
       assert.strictEqual(editedConfig.test, 'pnpm turbo test');
@@ -163,6 +154,46 @@ describe('setting a repository up', () => {
       assert.strictEqual(editedConfig.tone, 'plain');
       assert.include(edited.output, `Settings (${PROJECT_CONFIG_PATH}):`);
       assert.include(edited.output, 'test:      pnpm turbo test');
+
+      const pushAuto = yield* runWizardIn({
+        files: monorepoFiles,
+        typed: ['y', '', '   ', 'down', '', '', 'y', 'n'],
+      });
+      assert.strictEqual(pushAuto.exit._tag, 'Success');
+      const pushAutoConfig = yield* pushAuto.readConfig('codetinder/setup');
+      assert.isFalse(Object.hasOwn(pushAutoConfig, 'test'));
+      assert.strictEqual(pushAutoConfig.proposal, 'push');
+      assert.include(pushAuto.output, 'test:      (auto: agent picks minimal tests)');
+
+      // Clearing a previously set test command returns settings without `test`.
+      const keys = yield* Queue.make<Terminal.UserInput, Cause.Done>();
+      yield* Queue.offerAll(keys, [
+        { input: Option.some(''), key: { name: 'return', ctrl: false, meta: false, shift: false } },
+        { input: Option.none(), key: { name: 'u', ctrl: true, meta: false, shift: false } },
+        { input: Option.some(''), key: { name: 'return', ctrl: false, meta: false, shift: false } },
+        { input: Option.some(''), key: { name: 'return', ctrl: false, meta: false, shift: false } },
+        { input: Option.some(''), key: { name: 'return', ctrl: false, meta: false, shift: false } },
+      ]);
+      yield* Queue.end(keys);
+      const terminal = Terminal.make({
+        columns: Effect.succeed(200),
+        rows: Effect.succeed(50),
+        readInput: Effect.succeed(keys),
+        readLine: Effect.fail(new Terminal.QuitError({})),
+        display: () => Effect.void,
+      });
+      const cleared = yield* editProjectSettings({
+        install: 'pnpm install',
+        test: 'pnpm turbo test',
+        proposal: 'pull-request',
+        tone: 'mischievous',
+      }).pipe(Effect.provide(Layer.succeed(Terminal.Terminal, terminal)));
+      assert.deepStrictEqual(cleared, {
+        install: 'pnpm install',
+        proposal: 'pull-request',
+        tone: 'mischievous',
+      });
+      assert.isFalse(Object.hasOwn(cleared, 'test'));
     }));
 
   test("commits as the checkout's own identity, to a default branch of any name", () =>

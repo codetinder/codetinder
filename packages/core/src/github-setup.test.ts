@@ -7,8 +7,6 @@ import {
   CODETINDER_GITHUB_APP_URL,
   CODETINDER_WORKFLOW_PATH,
   defaultGitHubProjectSettings,
-  PROJECT_TEST_HELPER_COMMAND,
-  PROJECT_TEST_HELPER_PATH,
   renderGitHubWorkflow,
   rotateKeyPullRequestDescription,
   setupGitHubPlan,
@@ -113,9 +111,15 @@ describe('setupGitHubPlan', () => {
     expect(broken.untouched.map(({ path }) => path)).toEqual(['CLAUDE.md']);
   });
 
-  it('plans a workspace test helper for monorepos only when creating a new config that uses it', () => {
+  it('omits test by default without creating .codetinder/test.mjs, and writes an explicit test override', () => {
     const monorepo = guessToolchain(['pnpm-lock.yaml', 'pnpm-workspace.yaml']);
-    expect(defaultGitHubProjectSettings(monorepo).test).toBe(PROJECT_TEST_HELPER_COMMAND);
+    const defaults = defaultGitHubProjectSettings(monorepo);
+    expect(defaults).toEqual({
+      install: 'pnpm install --frozen-lockfile',
+      proposal: 'pull-request',
+      tone: 'mischievous',
+    });
+    expect(Object.hasOwn(defaults, 'test')).toBe(false);
 
     const created = setupGitHubPlan({
       toolchain: monorepo,
@@ -127,14 +131,16 @@ describe('setupGitHubPlan', () => {
     expect(created.files.map(file => file.path)).toEqual([
       CODETINDER_WORKFLOW_PATH,
       PROJECT_CONFIG_PATH,
-      PROJECT_TEST_HELPER_PATH,
       PRINCIPLES_PATH,
       'AGENTS.md',
     ]);
     const configFile = created.files.find(file => file.path === PROJECT_CONFIG_PATH);
-    expect(configFile?.content).toContain(`"test": "${PROJECT_TEST_HELPER_COMMAND}"`);
-    const description = setupPullRequestDescription(created);
-    expect(description).toContain(`- \`${PROJECT_TEST_HELPER_PATH}\`: workspace test helper`);
+    expect(JSON.parse(configFile?.content ?? '{}')).toEqual({
+      version: 1,
+      install: 'pnpm install --frozen-lockfile',
+      proposal: 'pull-request',
+      tone: 'mischievous',
+    });
 
     const customSettings = setupGitHubPlan({
       toolchain: monorepo,
@@ -149,55 +155,15 @@ describe('setupGitHubPlan', () => {
         tone: 'plain',
       },
     });
-    expect(customSettings.files.map(file => file.path)).not.toContain(PROJECT_TEST_HELPER_PATH);
+    expect(customSettings.files.map(file => file.path)).not.toContain('.codetinder/test.mjs');
     const customConfig = customSettings.files.find(file => file.path === PROJECT_CONFIG_PATH);
-    expect(customConfig?.content).toContain('"test": "pnpm turbo test"');
-    expect(customConfig?.content).toContain('"proposal": "push"');
-    expect(customConfig?.content).toContain('"tone": "plain"');
-
-    const wrappedHelper = setupGitHubPlan({
-      toolchain: monorepo,
-      existingWorkflow: { _tag: 'Missing' },
-      existingConfig: { _tag: 'Missing' },
-      existingPrinciples: { _tag: 'Missing' },
-      agentInstructions: [],
-      settings: {
-        install: 'pnpm install',
-        test: `CI=1 ${PROJECT_TEST_HELPER_COMMAND}`,
-        proposal: 'pull-request',
-        tone: 'mischievous',
-      },
+    expect(JSON.parse(customConfig?.content ?? '{}')).toEqual({
+      version: 1,
+      install: 'pnpm install',
+      test: 'pnpm turbo test',
+      proposal: 'push',
+      tone: 'plain',
     });
-    expect(wrappedHelper.files.map(file => file.path)).toContain(PROJECT_TEST_HELPER_PATH);
-
-    const existingConfig = setupGitHubPlan({
-      toolchain: monorepo,
-      existingWorkflow: { _tag: 'Missing' },
-      existingConfig: { _tag: 'Text', content: '{"version":1}' },
-      existingPrinciples: { _tag: 'Text', content: '# existing' },
-      agentInstructions: [],
-    });
-    expect(existingConfig.files.map(file => file.path)).not.toContain(PROJECT_TEST_HELPER_PATH);
-
-    const symlinkedConfig = setupGitHubPlan({
-      toolchain: monorepo,
-      existingWorkflow: { _tag: 'Missing' },
-      existingConfig: { _tag: 'Symlink' },
-      existingPrinciples: { _tag: 'Symlink' },
-      agentInstructions: [],
-    });
-    expect(symlinkedConfig.files.map(file => file.path)).not.toContain(PROJECT_TEST_HELPER_PATH);
-
-    const keptHelper = setupGitHubPlan({
-      toolchain: monorepo,
-      existingWorkflow: { _tag: 'Missing' },
-      existingConfig: { _tag: 'Missing' },
-      existingPrinciples: { _tag: 'Missing' },
-      existingTestHelper: { _tag: 'Text', content: '// custom\n' },
-      agentInstructions: [],
-    });
-    expect(keptHelper.files.map(file => file.path)).not.toContain(PROJECT_TEST_HELPER_PATH);
-    expect(keptHelper.notices).toContain(`Existing \`${PROJECT_TEST_HELPER_PATH}\` is kept as is.`);
   });
 
   it('preserves existing principles and skips symlinked agent guides', () => {

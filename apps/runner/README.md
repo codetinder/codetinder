@@ -56,8 +56,8 @@ The package's bin is `codetinder-runner`. The action runs these:
 | Command | What it does |
 | --- | --- |
 | `codetinder-runner prepare` | Installs the connected agent's CLI when npm doesn't have it. That is only Antigravity's `agy`, from `https://antigravity.google/cli/install.sh`. It never fails the job. |
-| `codetinder-runner generate` | Makes a round for a pull request. The agent picks a function and writes small changes to it, and the cards your project's tests pass on go up to swipe. |
-| `codetinder-runner learn --round <id> --ask <id>` | Learns from a round when you press Done. It proposes your updated `.codetinder/principles.md`, with the pull request's code rewritten to follow it when your tests pass on that. |
+| `codetinder-runner generate` | Makes a round for a pull request. The agent picks a function, writes small changes to it, and (unless `test` is fixed in config) suggests a minimal targeted test command; passing cards go up to swipe. |
+| `codetinder-runner learn --round <id> --ask <id>` | Learns from a round when you press Done. It proposes your updated `.codetinder/principles.md` and the rewritten pull request code, sanity-checked by the agent's targeted test command (or your fixed `test` command) while leaving full checks to your repository's CI. |
 
 `generate` reads the pull request from the job's event. `--pr`, `--head-sha`, `--event` and
 `--comment-id` name it instead.
@@ -70,8 +70,8 @@ The runner reads `.codetinder/config.json` from the repository root:
 | --- | --- | --- |
 | `version` | yes | config schema version (`1`) |
 | `install` | yes | shell command that installs dependencies, run from the repository root |
-| `test` | yes | shell command that runs tests, run from the repository root |
-| `format` | no | shell command run after `learn` rewrites files and before `test`, with `CODETINDER_TARGET_FILES` / `CODETINDER_TARGET_FILE` set |
+| `test` | no | optional fixed shell command that runs tests from the repository root; when omitted, the agent suggests a minimal targeted command (or `null` to skip local tests) and your repository's CI handles full checks |
+| `format` | no | shell command run after `learn` rewrites files and before tests, with `CODETINDER_TARGET_FILES` / `CODETINDER_TARGET_FILE` set |
 | `proposal` | yes | how `learn` delivers changes: `pull-request`, `merge-request`, or `push` |
 | `tone` | yes | comment voice: `mischievous` or `plain` |
 | `agent` | no | default agent CLI run through `acpx` (`claude`, `codex`, `grok`, or `agy`) |
@@ -93,9 +93,13 @@ The runner reads `.codetinder/config.json` from the repository root:
 - **The agent is confined.** It runs through [acpx](https://github.com/openclaw/acpx) in a home of its
   own and a copy of the pull request without its agent configuration. It may read the copy, and edit it
   for a rewrite, but is refused commands. It gets its own credential and no other secret of the job.
-- **Your commands get no secrets.** Your install, format and test commands run from the repository's root with
-  no credential, GitHub token or OIDC variable. The files under format or test are in `CODETINDER_TARGET_FILES`
-  (a JSON array) and, when there is one, its path is in `CODETINDER_TARGET_FILE`.
+- **Your commands get no secrets.** Install, format, and test commands (including agent-suggested
+  targeted test commands, each capped at 5 minutes and pinned to the repository's toolchain) run
+  from the repository's root with no credential, GitHub token, or OIDC variable. Runs only execute on
+  trusted-branch pull requests (never forks), though the GitHub-hosted runner keeps outbound network
+  access; set a fixed `test` command in `.codetinder/config.json` to disallow agent-suggested
+  commands. For `format`, rewritten paths arrive in `CODETINDER_TARGET_FILES` (a JSON array) and,
+  when there is one, `CODETINDER_TARGET_FILE`.
 
 ## License
 

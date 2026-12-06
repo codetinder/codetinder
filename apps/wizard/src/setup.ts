@@ -18,7 +18,6 @@ import {
   guessToolchain,
   PRINCIPLES_PATH,
   PROJECT_CONFIG_PATH,
-  PROJECT_TEST_HELPER_PATH,
   type ProjectConfig,
   REMOVAL_PR_BRANCH,
   REMOVAL_PR_TITLE,
@@ -250,7 +249,6 @@ type SetupSnapshot = {
   readonly existingWorkflow: GitHubRepoFile;
   readonly existingConfig: GitHubRepoFile;
   readonly existingPrinciples: GitHubRepoFile;
-  readonly existingTestHelper: GitHubRepoFile;
   readonly agentInstructions: readonly GitHubAgentInstructionFile[];
   readonly newKeyPair?: RepoKeyPair;
   readonly existingPublicKey?: RepoPublicKey;
@@ -264,7 +262,6 @@ const readSetupSnapshot = Effect.fn('setup.readSetupSnapshot')(function* (root: 
     ),
   );
   const rootFiles = yield* fs.readDirectory(root);
-  const rootPackageJson = yield* readRepoFile(root, 'package.json');
   const existingConfig = yield* readRepoFile(root, PROJECT_CONFIG_PATH);
   const config =
     existingConfig._tag === 'Text' ? decodeProjectConfig(existingConfig.content) : Option.none();
@@ -273,14 +270,10 @@ const readSetupSnapshot = Effect.fn('setup.readSetupSnapshot')(function* (root: 
     existingConfig._tag === 'Missing' || (Option.isSome(config) && existingPublicKey === undefined);
   const newKeyPair = isKeyMissing ? yield* generateRepoKeyPair() : undefined;
   return {
-    toolchain: guessToolchain(
-      rootFiles,
-      rootPackageJson._tag === 'Text' ? { packageJson: rootPackageJson.content } : undefined,
-    ),
+    toolchain: guessToolchain(rootFiles),
     existingWorkflow: yield* readRepoFile(root, CODETINDER_WORKFLOW_PATH),
     existingConfig,
     existingPrinciples: yield* readRepoFile(root, PRINCIPLES_PATH),
-    existingTestHelper: yield* readRepoFile(root, PROJECT_TEST_HELPER_PATH),
     agentInstructions: instructions.flat(),
     ...(newKeyPair !== undefined && { newKeyPair }),
     ...(existingPublicKey !== undefined && { existingPublicKey }),
@@ -293,7 +286,6 @@ const buildSetupProposal = (
     existingWorkflow,
     existingConfig,
     existingPrinciples,
-    existingTestHelper,
     agentInstructions,
     newKeyPair,
     existingPublicKey,
@@ -310,7 +302,6 @@ const buildSetupProposal = (
     existingWorkflow,
     existingConfig,
     existingPrinciples,
-    existingTestHelper,
     agentInstructions,
     ...(newKeyPair !== undefined && { publicKey: newKeyPair.publicKey }),
     ...(resolvedSettings !== undefined && { settings: resolvedSettings }),
@@ -382,13 +373,11 @@ const planRemoval = Effect.fn('setup.planRemoval')(function* (root: string, repo
     '--',
     CODETINDER_WORKFLOW_PATH,
     PROJECT_CONFIG_PATH,
-    PROJECT_TEST_HELPER_PATH,
   ]);
   const trackedPaths = new Set(tracked.split('\n'));
   const plan = removalGitHubPlan({
     hasWorkflow: trackedPaths.has(CODETINDER_WORKFLOW_PATH),
     hasConfig: trackedPaths.has(PROJECT_CONFIG_PATH),
-    hasTestHelper: trackedPaths.has(PROJECT_TEST_HELPER_PATH),
   });
   return {
     branch: REMOVAL_PR_BRANCH,
@@ -430,7 +419,7 @@ const describeSettings = ({
 }: NonNullable<Proposal['newSettings']>): string =>
   `Settings (${PROJECT_CONFIG_PATH}${isGuessed ? ', guessed' : ''}):\n${indented([
     `install:   ${install}`,
-    `test:      ${test}`,
+    `test:      ${test ?? '(auto: agent picks minimal tests)'}`,
     `proposal:  ${proposal}`,
     `tone:      ${tone}`,
   ])}`;
@@ -458,7 +447,7 @@ const TONE_CHOICES: readonly {
   { title: 'plain', value: 'plain' },
 ];
 
-const editProjectSettings = Effect.fn('setup.editProjectSettings')(function* (
+export const editProjectSettings = Effect.fn('setup.editProjectSettings')(function* (
   current: GitHubProjectSettings,
 ) {
   const install = yield* Prompt.String({
@@ -467,9 +456,9 @@ const editProjectSettings = Effect.fn('setup.editProjectSettings')(function* (
     validate: nonEmptyCommand,
   });
   const test = yield* Prompt.String({
-    message: 'Test command',
-    default: current.test,
-    validate: nonEmptyCommand,
+    message: 'Test command (leave blank for auto)',
+    ...(current.test !== undefined && { default: current.test }),
+    validate: value => Effect.succeed(value.trim()),
   });
   const proposal = yield* Prompt.Select<GitHubProposalMode>({
     message: 'Proposal mode',
@@ -485,7 +474,12 @@ const editProjectSettings = Effect.fn('setup.editProjectSettings')(function* (
       ...TONE_CHOICES.filter(choice => choice.value !== current.tone),
     ],
   });
-  return { install, test, proposal, tone } satisfies GitHubProjectSettings;
+  return {
+    install,
+    ...(test !== '' && { test }),
+    proposal,
+    tone,
+  } satisfies GitHubProjectSettings;
 });
 
 const describeProposal = ({

@@ -36,18 +36,28 @@ export const roundNoteTone = (commentBody: string): ProjectConfig['tone'] => {
     : 'plain';
 };
 
+// GitHub does not parse @mentions or links inside inline code spans; `code()` guarantees backticks
+// cannot escape the span, while avoiding zero-width spaces that break copy-pasting `@scope/pkg`.
+const renderTestCommand = (testCommand: string | undefined): string | undefined => {
+  if (testCommand === undefined) return undefined;
+  const singleLine = testCommand.replaceAll(/[\r\n]+/gu, ' ').trim();
+  return singleLine === '' ? undefined : code(singleLine);
+};
+
 export const githubRoundNote = ({
   tone,
   round,
   url,
   isFresh,
   eligibleCards,
+  testCommand,
 }: {
   readonly tone: ProjectConfig['tone'];
   readonly round: Pick<Round, 'target' | 'reason' | 'cards'>;
   readonly url: string;
   readonly isFresh: boolean;
   readonly eligibleCards?: number;
+  readonly testCommand?: string;
 }): string => {
   const symbol = code(round.target.symbol);
   const file = code(round.target.file);
@@ -55,6 +65,7 @@ export const githubRoundNote = ({
   const reason = formatSentence(plain(round.reason));
   const qr = `<img src="${url}/qr.svg" alt="QR code: scan to swipe on your phone" width="140" height="140" />`;
   const command = code('@codetinder round');
+  const renderedCommand = renderTestCommand(testCommand);
   const freshness =
     eligibleCards === undefined
       ? ''
@@ -62,10 +73,14 @@ export const githubRoundNote = ({
 
   if (tone === 'mischievous') {
     const mischievousFreshness = freshness === '' ? '' : ` Fresh faces: ${freshness}`;
+    const sanityCheck =
+      renderedCommand === undefined
+        ? 'no targeted tests ran — your CI handles full checks on the proposal PR'
+        : `sanity-checked with ${renderedCommand}`;
     return `${PR_COMMENT_MARKER}
 💘 **${isFresh ? 'Fresh round: ' : ''}${symbol} caught my eye** · ${file}
 
-${reason} So I tried ${count} little changes on it, one per card; each one's meant to behave just like yours, and your tests agree.${mischievousFreshness} Like the ones you prefer, and show me your type:
+${reason} So I tried ${count} little changes on it, one per card; each one's meant to behave just like yours (${sanityCheck}).${mischievousFreshness} Like the ones you prefer, and show me your type:
 
 **[Swipe on the round →](${url})**
 
@@ -73,14 +88,18 @@ Prefer to swipe on your phone? Scan me 📱💘
 
 ${qr}
 
-When you're done, press **Done** and I'll learn from your swipes, then propose this PR rewritten your way. Not your type? Comment ${command} and I'll deal fresh cards.`;
+When you're done, press **Done** and I'll learn from your swipes, then propose this PR rewritten your way — your repo's CI has the final say. Not your type? Comment ${command} and I'll deal fresh cards.`;
   }
 
   const plainFreshness = freshness === '' ? '' : ` ${freshness}`;
+  const sanityCheck =
+    renderedCommand === undefined
+      ? "no targeted tests ran; your repository's CI runs full checks on the proposal PR"
+      : `sanity-checked with ${renderedCommand}`;
   return `${PR_COMMENT_MARKER}
 **CodeTinder ${isFresh ? 'fresh round' : 'round'}: ${symbol}** · ${file}
 
-${reason} CodeTinder made ${count} cards, each one small change to this function, meant to behave like the original, and the project's tests pass on it.${plainFreshness} Like a card if you prefer the change, dislike it if you prefer the original.
+${reason} CodeTinder made ${count} cards, each one small change to this function, meant to preserve behaviour (${sanityCheck}).${plainFreshness} Like a card if you prefer the change, dislike it if you prefer the original.
 
 **[Swipe on the round →](${url})**
 
@@ -88,7 +107,7 @@ Or scan to open it on your phone:
 
 ${qr}
 
-After swiping, press **Done**: CodeTinder learns from the swipes and proposes a rewrite of this pull request in that style. For a fresh round on the latest commit, comment ${command}.`;
+After swiping, press **Done**: CodeTinder learns from the swipes and proposes a rewrite of this pull request in that style, leaving full verification to your repository's CI. For a fresh round on the latest commit, comment ${command}.`;
 };
 
 const URL_CREDENTIALS = /(\/\/)[^\s/@]+:[^\s/@]*@/g;
@@ -196,12 +215,21 @@ const writtenRuleLines = (updates: readonly WrittenRuleUpdate[]): string => {
 const rewriteSection = (tone: ProjectConfig['tone'], rewrite: RewriteOutcome): string => {
   if (rewrite._tag === 'Applied') {
     const fileList = rewrite.files.map(code).join(', ');
+    const renderedCommand = renderTestCommand(rewrite.testCommand);
     if (tone === 'mischievous') {
       const clause = formatClause(plain(rewrite.summary));
       const detail = clause === '' ? '' : ` (${clause})`;
-      return `Rewrote ${fileList} to match${detail}. Verified with ${code(rewrite.testCommand)}.`;
+      const verification =
+        renderedCommand === undefined
+          ? "No targeted tests ran — let your repo's CI check it, and tweak or hand off any failing check to your agent."
+          : `Sanity-checked with ${renderedCommand} — your repo's CI has the final say.`;
+      return `Rewrote ${fileList} to match${detail}. ${verification}`;
     }
-    return `Rewrote ${fileList}: ${formatSentence(plain(rewrite.summary))} Passed ${code(rewrite.testCommand)}.`;
+    const verification =
+      renderedCommand === undefined
+        ? "No targeted tests ran locally; rely on your repository's CI and fix (or ask your coding agent to fix) any failing check."
+        : `Sanity-checked with ${renderedCommand}; your repository's CI runs the full checks.`;
+    return `Rewrote ${fileList}: ${formatSentence(plain(rewrite.summary))} ${verification}`;
   }
   if (rewrite._tag === 'Unchanged') {
     return tone === 'mischievous'
@@ -311,6 +339,8 @@ export const githubProposalDescription = ({
 Learned from [this swiped round](${roundUrl}).
 
 ${plain(summary)}
+
+CodeTinder stays focused on taste and keeps runs fast rather than re-running your full CI. If a check fails here, fix it directly or hand this PR to your coding agent.
 
 Merge this pull request into ${code(targetBranch)} to accept the updated \`${PRINCIPLES_PATH}\` and rewrite, or close it to pass.
 `;

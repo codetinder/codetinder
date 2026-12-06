@@ -174,8 +174,8 @@ const tailOf = (output: string): string => {
 const PROJECT_ENV_NAMES = ['PATH', 'LANG', 'LC_ALL', 'NODE_ENV', 'PNPM_HOME'] as const;
 
 /**
- * The environment of the project's commands. The files under test reach them as variables, never as
- * shell text: a filename is the pull request's to choose.
+ * The environment of the project's commands. Target paths (for `format`) reach them as variables,
+ * never as shell text: a filename is the pull request's to choose.
  */
 export const projectEnv = Effect.fn('shell.projectEnv')(function* ({
   home,
@@ -272,7 +272,10 @@ export const runProjectBinary = Effect.fn('shell.runProjectBinary')(function* ({
   return { exitCode, output: `${stdout}${stderr}` };
 });
 
-/** The install, test, and optional format commands, run on the Node and package manager the repo's root pins. */
+/**
+ * The install command, optional test and format commands, and a `pin` helper, run on the Node and
+ * package manager the repo's root pins.
+ */
 export const projectCommands = Effect.fn('shell.projectCommands')(function* (
   root: string,
   config: ProjectConfig,
@@ -291,10 +294,12 @@ export const projectCommands = Effect.fn('shell.projectCommands')(function* (
     ...(packageJson === undefined ? {} : { packageJson }),
     ...(nodeVersion === undefined ? {} : { nodeVersionFile: nodeVersion }),
   });
+  const pin = (command: string) => pinnedCommand(command, pins);
   return {
-    install: pinnedCommand(config.install, pins),
-    test: pinnedCommand(config.test, pins),
-    ...(config.format !== undefined && { format: pinnedCommand(config.format, pins) }),
+    install: pin(config.install),
+    ...(config.test !== undefined && { test: pin(config.test) }),
+    ...(config.format !== undefined && { format: pin(config.format) }),
+    pin,
   };
 });
 

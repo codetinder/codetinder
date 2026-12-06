@@ -9,6 +9,7 @@ import {
   AgentAuthUserCodeSchema,
   AgentNameSchema,
   EnvironmentFailureSchema,
+  MAX_AGENT_TEST_COMMAND_LENGTH,
   PrincipleEvidenceSchema,
   PrinciplesSchema,
   QuestionSchema,
@@ -506,6 +507,9 @@ export const CiCreateRoundPayloadSchema = Schema.Struct({
   round: RoundSchema,
   tone: Schema.Literals(['mischievous', 'plain']),
   eligibleCards: Schema.optionalKey(Schema.Int),
+  testCommand: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(MAX_AGENT_TEST_COMMAND_LENGTH)),
+  ),
 });
 export type CiCreateRoundPayload = typeof CiCreateRoundPayloadSchema.Type;
 
@@ -589,7 +593,7 @@ export const RewriteOutcomeSchema = Schema.TaggedUnion({
   Applied: {
     summary: Schema.String,
     files: Schema.Array(Schema.String),
-    testCommand: Schema.String,
+    testCommand: Schema.optionalKey(Schema.String),
   },
   Unchanged: {},
   Dropped: {

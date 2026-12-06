@@ -21,9 +21,12 @@ export const ProjectConfigSchema = Schema.Struct({
   install: Schema.NonEmptyString.annotate({
     description: "Shell command that installs the project's dependencies, run from the repo root",
   }),
-  test: Schema.NonEmptyString.annotate({
-    description: "Shell command that runs the project's tests, run from the repo root",
-  }),
+  test: Schema.optionalKey(
+    Schema.NonEmptyString.annotate({
+      description:
+        "Optional fixed shell command that runs the project's tests, run from the repo root (when omitted on GitHub, the agent picks a minimal targeted command)",
+    }),
+  ),
   format: Schema.optionalKey(
     Schema.NonEmptyString.annotate({
       description:

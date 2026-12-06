@@ -22,6 +22,7 @@ import {
   LearnAnswerSchema,
   type Learned,
   learnTask,
+  normalizeAgentTestCommand,
   oneLine,
   PRINCIPLES_PATH,
   type Principle,
@@ -45,6 +46,7 @@ import * as Option from 'effect/Option';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { AgentDriver } from './agent';
+import { resolveAgentTestCommand } from './agent-test-command';
 import {
   AGENT_TIMEOUT,
   accepted,
@@ -54,7 +56,12 @@ import {
   quoted,
   rejected,
 } from './answer';
-import { makeProjectChecks, PAST_DEADLINE, STAGE_FAILURE } from './project-checks';
+import {
+  makeProjectChecks,
+  PAST_DEADLINE,
+  STAGE_FAILURE,
+  type TestRunResult,
+} from './project-checks';
 import { WorkerClient } from './worker-client';
 import { collectRewrite, type FilePatch, makeAgentWorkspace, withPatches } from './workspace';
 
@@ -147,19 +154,66 @@ const dropped = (reason: string, environment?: EnvironmentFailure): Rewrite => (
 
 const UNCHANGED: Rewrite = { outcome: { _tag: 'Unchanged' }, patches: [] };
 
-const summaryOf = (reply: string): string =>
-  Option.match(
-    Schema.decodeOption(Schema.fromJsonString(RewriteAnswerSchema))(extractJson(reply)),
-    {
-      onNone: () => 'Rewrote the changed code to follow the principles.',
-      onSome: ({ summary }) => summary,
-    },
+const DEFAULT_REWRITE_SUMMARY = 'Rewrote the changed code to follow the principles.';
+
+const appliedRewrite = (
+  summary: string,
+  patches: readonly FilePatch[],
+  testCommand?: string,
+): Rewrite => ({
+  outcome: {
+    _tag: 'Applied',
+    summary,
+    files: patches.map(({ path }) => path),
+    ...(testCommand !== undefined && { testCommand: oneLine(testCommand) }),
+  },
+  patches,
+});
+
+const failureOutputOf = ({ outputTail, timedOut }: TestRunResult): string =>
+  timedOut ? 'The targeted test command timed out.' : outputTail;
+
+const parseRewriteAnswer = Effect.fnUntraced(function* (
+  reply: string,
+  {
+    isAgentTest,
+    hasFallbackCommand = false,
+  }: { readonly isAgentTest: boolean; readonly hasFallbackCommand?: boolean },
+) {
+  const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(RewriteAnswerSchema))(
+    extractJson(reply),
   );
+  if (Option.isNone(decoded)) {
+    if (isAgentTest && !hasFallbackCommand) {
+      yield* Console.log("Couldn't decode rewrite answer JSON; continuing without targeted tests");
+    }
+    return { summary: DEFAULT_REWRITE_SUMMARY, testCommand: undefined };
+  }
+  const { summary, testCommand: rawTestCommand } = decoded.value;
+  if (!isAgentTest) return { summary, testCommand: undefined };
+  if (rawTestCommand === undefined) {
+    if (!hasFallbackCommand) {
+      yield* Console.log('Agent omitted testCommand on rewrite; continuing without targeted tests');
+    }
+    return { summary, testCommand: undefined };
+  }
+  const normalized = normalizeAgentTestCommand(rawTestCommand);
+  if (normalized._tag === 'Invalid') {
+    yield* Console.log(
+      `Ignoring invalid rewrite testCommand (${normalized.reason}); ${hasFallbackCommand ? 'keeping previous test command' : 'continuing without targeted tests'}`,
+    );
+    return { summary, testCommand: undefined };
+  }
+  return {
+    summary,
+    testCommand: normalized._tag === 'Command' ? normalized.command : undefined,
+  };
+});
 
 /**
  * Rewrites the pull request's code to the learned principles: the agent edits its copy, only the
- * edits it may make come out, and the project's tests judge them in the checkout. A rewrite that
- * fails them goes back to the agent once.
+ * edits it may make come out, and configured or agent-suggested tests judge them in the checkout.
+ * A rewrite that fails a passing test goes back to the agent once.
  */
 const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
   root,
@@ -185,15 +239,23 @@ const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
   // The same copy for both tries: the second fixes the first.
   const workspace = yield* makeAgentWorkspace(root);
   const checks = yield* makeProjectChecks(root, config);
+  const configuredTest = config.test;
 
-  const tryRewrite = Effect.fnUntraced(function* (previousFailure?: string) {
+  const promptRewrite = Effect.fnUntraced(function* ({
+    previousFailure,
+    hasFallbackCommand = false,
+  }: {
+    readonly previousFailure?: string;
+    readonly hasFallbackCommand?: boolean;
+  }) {
     const task = rewriteTask({
       mergeRequestIid: prNumber,
       diff,
       mergeRequestFiles: files,
       principles,
       platform: 'github',
-      ...(previousFailure === undefined ? {} : { previousFailure }),
+      hasConfiguredTest: checks.hasConfiguredTest,
+      ...(previousFailure !== undefined && { previousFailure }),
     });
     const reply = yield* driver.runPrompt({
       cwd: workspace.dir,
@@ -211,8 +273,28 @@ const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
       ({ file, reason }) => Console.log(`Left out ${oneLine(file)}: ${reason}`),
       { discard: true },
     );
-    if (patches.length === 0) return { _tag: 'Settled', rewrite: UNCHANGED } as const;
+    if (patches.length === 0) return { _tag: 'Unchanged' } as const;
+    const { summary, testCommand } = yield* parseRewriteAnswer(reply, {
+      isAgentTest: !checks.hasConfiguredTest,
+      hasFallbackCommand,
+    });
+    return { _tag: 'Edited', summary, suggestedCommand: testCommand, patches } as const;
+  });
 
+  const formatAndTest = Effect.fnUntraced(function* ({
+    summary,
+    patches,
+    agentCommand,
+  }: {
+    readonly summary: string;
+    readonly patches: readonly FilePatch[];
+    readonly agentCommand?: string;
+  }) {
+    const { runFormat } = checks;
+    const shouldRunTests = checks.hasConfiguredTest || agentCommand !== undefined;
+    if (runFormat === undefined && !shouldRunTests) {
+      return { _tag: 'Settled', rewrite: appliedRewrite(summary, patches) } as const;
+    }
     const installFailure = yield* checks.install;
     if (installFailure !== undefined) {
       return {
@@ -221,7 +303,6 @@ const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
       } as const;
     }
     const targetFiles = patches.map(({ path }) => path);
-    const { runFormat } = checks;
     const originalsByPath =
       runFormat === undefined
         ? undefined
@@ -285,37 +366,96 @@ const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
         if (effectivePatches.success.length === 0) {
           return { _tag: 'Settled', rewrite: UNCHANGED } as const;
         }
+        if (!shouldRunTests) {
+          return {
+            _tag: 'Settled',
+            rewrite: appliedRewrite(summary, effectivePatches.success),
+          } as const;
+        }
         const testedFiles = effectivePatches.success.map(({ path }) => path);
         yield* Console.log(`Testing the rewrite of ${testedFiles.map(oneLine).join(', ')}`);
-        const { exitCode, outputTail } = yield* checks.runTests(testedFiles);
-        if (exitCode !== 0) {
-          return { _tag: 'TestsFailed', targetFiles: testedFiles, outputTail } as const;
+        const testResult = yield* checks.runTests(agentCommand);
+        if (testResult.timedOut || testResult.exitCode !== 0) {
+          return {
+            _tag: 'TestsFailed',
+            summary,
+            effectivePatches: effectivePatches.success,
+            testedFiles,
+            testResult,
+          } as const;
         }
+        const passedCommand = configuredTest ?? agentCommand;
         return {
           _tag: 'Settled',
-          rewrite: {
-            outcome: {
-              _tag: 'Applied',
-              summary: summaryOf(reply),
-              files: testedFiles,
-              testCommand: oneLine(config.test),
-            },
-            patches: effectivePatches.success,
-          } satisfies Rewrite,
+          rewrite: appliedRewrite(summary, effectivePatches.success, passedCommand),
         } as const;
       }),
     );
   });
 
-  const first = yield* tryRewrite();
-  if (first._tag === 'Settled') return first.rewrite;
-  yield* Console.log('The tests failed on the rewrite, so the agent gets one more try');
-  const second = yield* tryRewrite(first.outputTail);
-  if (second._tag === 'Settled') return second.rewrite;
+  if (configuredTest !== undefined) {
+    const firstEdit = yield* promptRewrite({});
+    if (firstEdit._tag === 'Unchanged') return UNCHANGED;
+    const first = yield* formatAndTest(firstEdit);
+    if (first._tag === 'Settled') return first.rewrite;
+    yield* Console.log('The tests failed on the rewrite, so the agent gets one more try');
+    const secondEdit = yield* promptRewrite({
+      previousFailure: failureOutputOf(first.testResult),
+    });
+    if (secondEdit._tag === 'Unchanged') return UNCHANGED;
+    const second = yield* formatAndTest(secondEdit);
+    if (second._tag === 'Settled') return second.rewrite;
 
-  // The rewrite is to blame only if the tests pass without it.
-  const baselineFailure = yield* checks.testBaseline(second.targetFiles);
-  if (baselineFailure !== undefined) return dropped(STAGE_FAILURE.tests, baselineFailure);
+    // The rewrite is to blame only if the tests pass without it.
+    const baselineFailure = yield* checks.testBaseline();
+    if (baselineFailure !== undefined) return dropped(STAGE_FAILURE.tests, baselineFailure);
+    return dropped('the tests failed on it, twice');
+  }
+
+  const firstEdit = yield* promptRewrite({});
+  if (firstEdit._tag === 'Unchanged') return UNCHANGED;
+  // Resolve the suggested command against the clean, unmodified checkout first so a failing
+  // rewrite cannot taint the baseline and a rewrite-only command cannot pose as a sanity check.
+  const verifiedCommand = yield* Effect.gen(function* () {
+    if (firstEdit.suggestedCommand === undefined) return Result.succeed(undefined);
+    const installFailure = yield* checks.install;
+    if (installFailure !== undefined) {
+      return Result.fail(dropped(STAGE_FAILURE.install, installFailure));
+    }
+    return Result.succeed(
+      yield* resolveAgentTestCommand({
+        cwd: workspace.dir,
+        checks,
+        initialCommand: firstEdit.suggestedCommand,
+        targetFiles: firstEdit.patches.map(({ path }) => path),
+      }),
+    );
+  });
+  if (Result.isFailure(verifiedCommand)) return verifiedCommand.failure;
+
+  const first = yield* formatAndTest({
+    summary: firstEdit.summary,
+    patches: firstEdit.patches,
+    ...(verifiedCommand.success !== undefined && { agentCommand: verifiedCommand.success }),
+  });
+  if (first._tag === 'Settled') return first.rewrite;
+  if (verifiedCommand.success === undefined) {
+    return appliedRewrite(first.summary, first.effectivePatches);
+  }
+
+  yield* Console.log('The tests failed on the rewrite, so the agent gets one more try');
+  // Re-run the exact baseline-verified command that caught the failure so a retry cannot weaken it.
+  const secondEdit = yield* promptRewrite({
+    previousFailure: failureOutputOf(first.testResult),
+    hasFallbackCommand: true,
+  });
+  if (secondEdit._tag === 'Unchanged') return UNCHANGED;
+  const second = yield* formatAndTest({
+    summary: secondEdit.summary,
+    patches: secondEdit.patches,
+    agentCommand: verifiedCommand.success,
+  });
+  if (second._tag === 'Settled') return second.rewrite;
   return dropped('the tests failed on it, twice');
 }, Effect.scoped);
 

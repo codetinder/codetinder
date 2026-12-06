@@ -278,8 +278,8 @@ export const SetupSteps = ({
           </Change>
           <Change title={`Opens the “${SETUP_PR_TITLE}” pull request`}>
             <p className={dialogChangeTextClass}>
-              Check the guessed install and test commands. Nothing runs until you merge and connect
-              an agent.
+              Check the guessed install command; targeted tests are picked automatically by default.
+              Nothing runs until you merge and connect an agent.
             </p>
             <SetupFiles owner={repo.owner} repo={repo.name} />
           </Change>

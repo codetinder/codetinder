@@ -90,8 +90,8 @@ export type RewriteOutcome =
       readonly _tag: 'Applied';
       readonly summary: string;
       readonly files: readonly string[];
-      /** The project's test command, which passed on the rewrite. */
-      readonly testCommand: string;
+      /** The test command that passed on the rewrite, when one ran. */
+      readonly testCommand?: string;
     }
   // The code already follows the principles, or the agent changed nothing.
   | { readonly _tag: 'Unchanged' }

@@ -483,12 +483,18 @@ const rewriteSection = ({
       : `The rewrite was dropped: ${reason}${onlyPrinciples}`;
   }
   const summary = formatSentence(plain(rewrite.summary));
-  // The command is the MR's own config, so it is untrusted text as the summary is.
-  const testCommand = code(plain(rewrite.testCommand));
-  const checked =
-    tone === 'mischievous'
+  const checked = (() => {
+    if (rewrite.testCommand === undefined) {
+      return tone === 'mischievous'
+        ? 'No local tests ran — your CI has the final say.'
+        : 'No local tests ran; rely on repository CI.';
+    }
+    // The command is the MR's own config, so it is untrusted text as the summary is.
+    const testCommand = code(plain(rewrite.testCommand));
+    return tone === 'mischievous'
       ? `I ran ${testCommand} on it, and it passed. 😌`
       : `CodeTinder ran ${testCommand} on it, and it passed.`;
+  })();
   const files = rewrite.files.map(code).join(', ');
   return tone === 'mischievous'
     ? `Then I rewrote ${target} your way. ${summary} ${checked}\n\nFiles I touched 😏: ${files}`

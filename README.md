@@ -40,10 +40,9 @@ it lives only in your GitHub Secrets.
    copy-paste). From a temporary shallow clone (never touching your working tree), it pushes a
    `codetinder/setup` branch proposing `.github/workflows/codetinder.yml`, `.codetinder/config.json`
    (which pins the `publicKey`, after letting you review or edit the guessed settings),
-   `.codetinder/test.mjs` in pnpm/npm/Yarn workspace monorepos, `.codetinder/principles.md`, and a
-   short pointer section in your agent guide (`AGENTS.md` / `CLAUDE.md`), opens the pull request via
-   `gh` (or gives a prefilled GitHub compare URL if `gh` isn't installed), and connects your coding
-   agent.
+   `.codetinder/principles.md`, and a short pointer section in your agent guide
+   (`AGENTS.md` / `CLAUDE.md`), opens the pull request via `gh` (or gives a prefilled GitHub compare
+   URL if `gh` isn't installed), and connects your coding agent.
 
    Connecting encrypts the credential locally with that public key and gives you a page where you
    check a code and press **Approve**. It needs no `gh` and no clone, and never touches GitHub
@@ -73,21 +72,25 @@ On each pull request:
 
 1. **Pick.** Your agent picks one changed function worth judging and writes 4 to 8 cards: the
    function with one change each (extract a function, swap a loop for a pipeline, a guard clause
-   for a nested `if`), each testing one principle. Every card must pass the project's own test
-   command (and, in TypeScript, its typecheck) before it is shown; a card that fails is dropped.
+   for a nested `if`), each testing one principle. In TypeScript, every card is typechecked first;
+   by default the agent also suggests the smallest targeted test command covering that function (or
+   `null` when none exists), run inside the secret-stripped sandbox (with one baseline retry if the
+   command itself fails). You can set a fixed `test` command in `.codetinder/config.json` to opt
+   out of agent-picked commands. Cards that fail typecheck or targeted tests are dropped.
 2. **Invite.** `codetinder[bot]` posts a comment on the pull request with a link and QR code.
 3. **Swipe** each card, shown as a diff: like or dislike. Teammates with push access swipe the same
    round; anyone who can read the repository can browse the cards read-only.
 4. **Learn.** **Done** starts the `learn` workflow on GitHub Actions: it infers the preferences
    behind the frozen swipes and updates `.codetinder/principles.md`, adding, narrowing,
    strengthening, weakening or dropping principles.
-5. **Rewrite.** Your agent rewrites the pull request's changed code to the learned principles. The
-   rewrite must pass the project's test command too, then lands as a proposal pull request (or a
-   commit on the branch if configured). Merged already? The proposal goes into the branch your pull
-   request was merged into.
+5. **Rewrite.** Your agent rewrites the pull request's changed code to the learned principles and
+   sanity-checks it with the smallest targeted test command (or your fixed `test` command when
+   configured), then opens a proposal pull request (or pushes a commit on the branch if configured).
+   Merged already? The proposal goes into the branch your pull request was merged into.
 
-Tests are the gate, not a proof: a card or rewrite is only as safe as the project's test command
-is thorough. Taste is function-level only, no architecture or folder structure yet.
+CodeTinder stays focused on taste and keeps runs fast rather than re-running your full test suite:
+your repository's own CI checks remain the final gate on every proposal pull request. Taste is
+function-level only, no architecture or folder structure yet.
 
 ## Privacy and analytics
 

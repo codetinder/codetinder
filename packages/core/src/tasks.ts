@@ -1,6 +1,6 @@
 import * as JsonSchema from 'effect/JsonSchema';
 import * as Schema from 'effect/Schema';
-import { fence } from './fence';
+import { code, fence } from './fence';
 import { languagesOf } from './languages';
 import { groupBySection, type Principle, principlesFor } from './principles';
 
@@ -81,6 +81,91 @@ export const CHANGE_REQUEST_TERMS: Readonly<
   },
 };
 
+export const MAX_AGENT_TEST_COMMAND_LENGTH = 500;
+
+export type NormalizedAgentTestCommand =
+  | { readonly _tag: 'None' }
+  | { readonly _tag: 'Invalid'; readonly reason: string }
+  | { readonly _tag: 'Command'; readonly command: string };
+
+export const normalizeAgentTestCommand = (
+  raw: string | null | undefined,
+): NormalizedAgentTestCommand => {
+  if (raw === null || raw === undefined) return { _tag: 'None' };
+  if (raw.includes('\0')) {
+    return { _tag: 'Invalid', reason: 'testCommand must not contain NUL bytes' };
+  }
+  const command = raw.trim();
+  if (command === '') return { _tag: 'None' };
+  if (/[\r\n]/u.test(command)) {
+    return { _tag: 'Invalid', reason: 'testCommand must be a single line' };
+  }
+  if (command.length > MAX_AGENT_TEST_COMMAND_LENGTH) {
+    return {
+      _tag: 'Invalid',
+      reason: `testCommand must be at most ${MAX_AGENT_TEST_COMMAND_LENGTH} characters`,
+    };
+  }
+  return { _tag: 'Command', command };
+};
+
+export const TestCommandAnswerSchema = Schema.Struct({
+  testCommand: Schema.NullOr(Schema.NonEmptyString).annotate({
+    description:
+      'A single-line non-interactive shell command run from the repo root that passes on the unmodified checkout and exercises the target files, or null if no existing test can run cleanly here',
+  }),
+});
+export type TestCommandAnswer = typeof TestCommandAnswerSchema.Type;
+
+export const testCommandRetryTask = ({
+  failedCommand,
+  exitCode,
+  timedOut,
+  outputTail,
+  targetFiles,
+  platform = 'github',
+}: {
+  readonly failedCommand: string;
+  readonly exitCode: number;
+  readonly timedOut: boolean;
+  readonly outputTail: string;
+  readonly targetFiles: readonly string[];
+  readonly platform?: ChangeRequestPlatform;
+}): Task<typeof TestCommandAnswerSchema> => {
+  const { noun, sourceBranch } = CHANGE_REQUEST_TERMS[platform];
+  const fileList =
+    targetFiles.length === 0
+      ? '(none listed)'
+      : targetFiles.map(file => `- ${code(file)}`).join('\n');
+  const outcome = timedOut
+    ? 'timed out before finishing (avoid watch mode or slow full-suite runs)'
+    : `exited with code ${exitCode}`;
+  const outputSection =
+    outputTail.trim() === '' ? '' : `\n\nThe end of its output:\n\n${fence(outputTail)}`;
+  return {
+    instructions: `# Pick a replacement targeted test command
+
+Your earlier suggested test command failed on the unmodified ${noun}'s ${sourceBranch} when CodeTinder ran it from the repository root inside a secret-stripped sandbox.
+
+## Failed command
+
+${fence(failedCommand)}
+
+It ${outcome}.${outputSection}
+
+## Target files
+
+${fileList}
+
+## What to answer
+
+- Return \`testCommand\` as the smallest, fastest non-interactive single-line shell command run from the repository root that exercises those files and passes on the unmodified checkout (for example a single test file or package filter; no watch mode, no network or external side effects, at most ${MAX_AGENT_TEST_COMMAND_LENGTH} characters).
+- Return \`null\` if no existing test covers those files or if they cannot run cleanly without unavailable services or secrets.
+- You cannot run shell commands yourself — CodeTinder executes \`testCommand\` in its sandbox, and the repository's own CI checks remain the final gate.`,
+    answerSchema: TestCommandAnswerSchema,
+  };
+};
+
 export const RewriteAnswerSchema = Schema.Struct({
   summary: Schema.NonEmptyString.annotate({
     description:
@@ -89,16 +174,29 @@ export const RewriteAnswerSchema = Schema.Struct({
   appliedPrincipleIds: Schema.Array(Schema.NonEmptyString).annotate({
     description: 'The ids of the principles the rewrite applied',
   }),
+  testCommand: Schema.optionalKey(
+    Schema.NullOr(Schema.NonEmptyString).annotate({
+      description:
+        'When no fixed test command is configured, the smallest non-interactive single-line shell command run from the repo root that tests the edited files, or null if no existing test covers them',
+    }),
+  ),
 });
 export type RewriteAnswer = typeof RewriteAnswerSchema.Type;
 
 const rewriteSafetyRules = (
   platform: ChangeRequestPlatform,
+  hasConfiguredTest = true,
 ) => `- Change only what the principles call for. No unrelated tidying: don't remove an import,
   variable or function you think is unused, and don't rename, reorder or reformat what no principle
   covers.
-- Every edit must leave the project compiling and its behaviour exactly as it was. The project's
-  tests are run on the result and a failure discards it, but they can miss a type or build error.
+- ${
+  hasConfiguredTest
+    ? `Every edit must leave the project compiling and its behaviour exactly as it was. The project's
+  tests are run on the result and a failure discards it, but they can miss a type or build error.`
+    : `Every edit must leave the project compiling and its behaviour exactly as it was. CodeTinder
+  runs the targeted \`testCommand\` you suggest (if any) in its secret-stripped sandbox and discards
+  a rewrite that fails it, while the repository's own CI checks remain the final gate.`
+}
 - Before you remove, rename or change the signature of anything (an import, a variable, a function,
   a type), find every use yourself: read the whole file with \`read_file\`, and the other files
   that use it. \`grep\` results are ranked snippets that leave matches out: they can show a use,
@@ -134,6 +232,7 @@ export const rewriteTask = ({
   principles,
   previousFailure,
   platform = 'gitlab',
+  hasConfiguredTest = true,
 }: {
   mergeRequestIid: number;
   diff: string;
@@ -141,8 +240,21 @@ export const rewriteTask = ({
   principles: readonly Principle[];
   previousFailure?: string;
   platform?: ChangeRequestPlatform;
+  hasConfiguredTest?: boolean;
 }): Task<typeof RewriteAnswerSchema> => {
   const { noun, refPrefix, sourceBranch } = CHANGE_REQUEST_TERMS[platform];
+  const targetedTestSection = hasConfiguredTest
+    ? ''
+    : `
+
+## Targeted test command
+
+- Set \`testCommand\` to the smallest, fastest non-interactive single-line shell command run from the
+  repository root that exercises the files you edited (for example a single test file or package
+  filter; no watch mode, no network or external side effects, at most ${MAX_AGENT_TEST_COMMAND_LENGTH}
+  characters), or \`null\` if no existing test covers them.
+- You cannot run shell commands yourself — CodeTinder executes \`testCommand\` in its
+  secret-stripped sandbox, and the repository's own CI checks remain the final gate.`;
   return {
     instructions: `# Rewrite ${noun} ${refPrefix}${mergeRequestIid} in the project's style
 
@@ -162,7 +274,7 @@ ${
     : `
 ## The previous rewrite failed the tests
 
-The previous rewrite is still in the working tree, as it was left, and the project's tests failed
+The previous rewrite is still in the working tree, as it was left, and ${hasConfiguredTest ? "the project's" : 'the targeted'} tests failed
 on it. The end of their output:
 
 ${fence(previousFailure)}
@@ -174,9 +286,9 @@ ${REWRITE_RETRY_FIX}
 
 - Edit the files in place with your tools. Touch only code the ${noun} adds or changes,
   and never tests, test or build config, manifests or lockfiles: those edits are undone.
-${rewriteSafetyRules(platform)}
+${rewriteSafetyRules(platform, hasConfiguredTest)}
 - Apply a "General" principle to every file, a language's only to that language's files.
-- Apply a "strong" principle wherever it fits, a "tentative" one only where it clearly helps.`,
+- Apply a "strong" principle wherever it fits, a "tentative" one only where it clearly helps.${targetedTestSection}`,
     answerSchema: RewriteAnswerSchema,
   };
 };

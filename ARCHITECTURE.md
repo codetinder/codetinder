@@ -110,9 +110,20 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
   - `generate` and `learn` run the coding agent via pinned `acpx` in a stripped temporary copy of
     the checkout (no `.git`, no `.claude`/`.codex`/`.gemini`/`.grok`/`.agents`/`.mcp.json`/`.npmrc`/
     `node_modules`) with an isolated `HOME` holding only that agent's single credential. Project
-    `install`, `typecheck`, and `test` commands run in an allowlisted environment with zero provider
-    credentials or GitHub/OIDC tokens, passing target paths via `CODETINDER_TARGET_FILE` and
-    `CODETINDER_TARGET_FILES` (never shell interpolation).
+    `install`, `format`, `typecheck`, and `test` commands run in an allowlisted environment with
+    zero provider credentials or GitHub/OIDC tokens. For `format`, rewritten paths are passed via
+    `CODETINDER_TARGET_FILE` and `CODETINDER_TARGET_FILES` (never shell interpolation).
+  - **Targeted tests by default.** `test` in `.codetinder/config.json` is optional on GitHub. When
+    omitted, the agent returns a single-line `testCommand` (at most 500 characters) targeting only
+    the picked function or edited files — or `null` when no existing test covers them — and the
+    runner executes it pinned to the repo's toolchain with a 5-minute per-invocation timeout and at
+    most one read-only baseline retry if it fails on the unmodified checkout. If no baseline-passing
+    command is found, CodeTinder proceeds without targeted tests and leaves full verification to the
+    repository's own CI checks on the proposal PR. **Security model:** agent-suggested test commands
+    run inside the secret-stripped sandbox and only on trusted-branch pull requests (forks are
+    refused by both the workflow condition and the Worker), while the GitHub-hosted runner itself
+    still has outbound network access. Repositories wanting stricter control can set a fixed `test`
+    command in `.codetinder/config.json` to opt out of agent-suggested commands entirely.
 - **Shared code (`packages/cli-core`)**, bundled into both: X25519 sealed boxes, shell and git
   sandboxing, the checkout's config reader, and error and server-origin helpers.
 - **Analytics and logs**: The marketing site (`apps/site`) sends page views and closed-list events

@@ -107,6 +107,12 @@ const checkBoundaryCards = (cards: readonly { kind: CardKind; principle: { id: s
 /** The agent's answer to the generate step. */
 export const RoundAnswerSchema = Schema.Struct({
   ...RoundFields,
+  testCommand: Schema.optionalKey(
+    Schema.NullOr(Schema.NonEmptyString).annotate({
+      description:
+        'When no fixed test command is configured, the smallest non-interactive single-line shell command run from the repo root that tests the picked function, or null if no existing test covers it',
+    }),
+  ),
   cards: Schema.Array(Schema.Struct(CardFields))
     // The description goes before the checks: one set after a custom check is lost from the JSON
     // Schema.

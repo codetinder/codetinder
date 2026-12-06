@@ -17,7 +17,9 @@ import {
   freshnessShortfall,
   generateTask,
   locateSnippet,
+  MAX_AGENT_TEST_COMMAND_LENGTH,
   MIN_ROUND_CARDS,
+  normalizeAgentTestCommand,
   oneLine,
   type ProjectConfig,
   type Question,
@@ -37,6 +39,7 @@ import * as Option from 'effect/Option';
 import * as Path from 'effect/Path';
 import * as Result from 'effect/Result';
 import { AgentDriver } from './agent';
+import { resolveAgentTestCommand } from './agent-test-command';
 import { accepted, askWithCorrection, type Checked, rejected } from './answer';
 import {
   makeProjectChecks,
@@ -50,7 +53,12 @@ import { makeAgentWorkspace } from './workspace';
 
 /** What the run ends in: a round, none (with why, for the pull request), or a fault of the run's. */
 type RoundOutcome =
-  | { readonly _tag: 'Verified'; readonly round: Round; readonly eligibleCards?: number }
+  | {
+      readonly _tag: 'Verified';
+      readonly round: Round;
+      readonly eligibleCards?: number;
+      readonly testCommand?: string;
+    }
   | {
       readonly _tag: 'Skipped';
       readonly reason: string;
@@ -71,8 +79,8 @@ const skippedForEnvironment = (environment: EnvironmentFailure): Skipped => ({
 /** How much of the agent's reason for declining a comment keeps. */
 const MAX_DECLINE_REASON = 300;
 
-const clip = (text: string): string =>
-  text.length <= MAX_DECLINE_REASON ? text : `${text.slice(0, MAX_DECLINE_REASON - 1).trimEnd()}…`;
+const clip = (text: string, limit = MAX_DECLINE_REASON): string =>
+  text.length <= limit ? text : `${text.slice(0, limit - 1).trimEnd()}…`;
 
 const locateInFile = Effect.fn('generate.locateInFile')(function* (root: string, snippet: Snippet) {
   const read = yield* readPlainFile(root, snippet.file);
@@ -138,6 +146,17 @@ const checkAnswer = Effect.fn('generate.checkAnswer')(function* ({
   }
   const answer = decoded.success;
   if ('declined' in answer) return accepted(skipped(clip(oneLine(answer.declined))));
+  if (!checks.hasConfiguredTest) {
+    if (answer.testCommand === undefined) {
+      return rejected(
+        'testCommand is required when no fixed test command is configured (set it to null if no existing test covers the picked function)',
+      );
+    }
+    const normalized = normalizeAgentTestCommand(answer.testCommand);
+    if (normalized._tag === 'Invalid') {
+      return rejected(`invalid testCommand: ${normalized.reason}`);
+    }
+  }
   if (!changedFiles.has(answer.target.file)) {
     return rejected(
       `the function is in ${answer.target.file}, which the pull request doesn't change`,
@@ -181,7 +200,7 @@ const checkAnswer = Effect.fn('generate.checkAnswer')(function* ({
   return accepted({ _tag: 'Candidate', answer, cards: typechecked.cards });
 });
 
-/** Whether the project's tests pass with the card in its function's place, put back after. */
+/** Whether the tests pass with the card in its function's place, put back after. */
 const passesTests = Effect.fn('generate.passesTests')(function* ({
   root,
   target,
@@ -190,6 +209,7 @@ const passesTests = Effect.fn('generate.passesTests')(function* ({
   index,
   total,
   checks,
+  agentCommand,
 }: {
   readonly root: string;
   readonly target: Snippet;
@@ -198,6 +218,7 @@ const passesTests = Effect.fn('generate.passesTests')(function* ({
   readonly index: number;
   readonly total: number;
   readonly checks: ProjectChecks;
+  readonly agentCommand?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -206,61 +227,120 @@ const passesTests = Effect.fn('generate.passesTests')(function* ({
     swapSnippet(originalText, target, numbered.card.after),
   ).pipe(Effect.orDie);
   yield* Console.log(`Testing card ${index + 1}/${total} (${oneLine(numbered.card.operation)})…`);
-  const { exitCode } = yield* Effect.acquireUseRelease(
+  const { exitCode, timedOut } = yield* Effect.acquireUseRelease(
     fs.writeFileString(file, swapped).pipe(Effect.orDie),
-    () => checks.runTests([target.file]),
+    () => checks.runTests(agentCommand),
     () => fs.writeFileString(file, originalText).pipe(Effect.orDie),
   );
-  yield* Console.log(`${cardLabel(numbered)}: ${exitCode === 0 ? 'passed' : `exit ${exitCode}`}`);
-  return exitCode === 0;
+  const status = (() => {
+    if (timedOut) return 'timed out';
+    if (exitCode === 0) return 'passed';
+    return `exit ${exitCode}`;
+  })();
+  yield* Console.log(`${cardLabel(numbered)}: ${status}`);
+  return !timedOut && exitCode === 0;
 });
 
-/** Runs the tests on the code as it is, then on each card, and makes a round of those that pass. */
+/** Runs configured or agent-suggested tests on the baseline and each card, and builds the round. */
 const testCandidate = Effect.fn('generate.testCandidate')(function* ({
   root,
+  workspaceDir,
+  configuredTest,
   candidate: { answer, cards },
   questions,
   checks,
 }: {
   readonly root: string;
+  readonly workspaceDir: string;
+  readonly configuredTest: string | undefined;
   readonly candidate: Candidate;
   readonly questions: Option.Option<readonly Question[]>;
   readonly checks: ProjectChecks;
 }) {
   const { target } = answer;
-  const baselineFailure = yield* checks.testBaseline([target.file]);
-  if (baselineFailure !== undefined) return skippedForEnvironment(baselineFailure);
+  const resolveCommand = Effect.gen(function* () {
+    if (configuredTest !== undefined) {
+      const baselineFailure = yield* checks.testBaseline();
+      if (baselineFailure !== undefined) return Result.fail(skippedForEnvironment(baselineFailure));
+      return Result.succeed({
+        agentCommand: undefined as string | undefined,
+        usedTestCommand: clip(oneLine(configuredTest), MAX_AGENT_TEST_COMMAND_LENGTH) as
+          | string
+          | undefined,
+      });
+    }
+    const normalized = normalizeAgentTestCommand(answer.testCommand);
+    if (normalized._tag !== 'Command') {
+      yield* Console.log('No targeted test command suggested; skipping card tests');
+      return Result.succeed({
+        agentCommand: undefined as string | undefined,
+        usedTestCommand: undefined as string | undefined,
+      });
+    }
+    const resolved = yield* resolveAgentTestCommand({
+      cwd: workspaceDir,
+      checks,
+      initialCommand: normalized.command,
+      targetFiles: [target.file],
+    });
+    return Result.succeed({
+      agentCommand: resolved,
+      usedTestCommand: resolved === undefined ? undefined : oneLine(resolved),
+    });
+  });
 
-  // The text the answer was checked against: an install may reformat or regenerate a file.
-  const original = yield* readPlainFile(root, target.file);
-  if (Option.isNone(original) || original.value._tag === 'NotUtf8') {
-    return skipped(`the install or the tests removed ${target.file}`);
-  }
-  const originalText = original.value.content;
-  if (Result.isFailure(locateSnippet(originalText, target))) {
-    return skipped(`the install or the tests changed ${target.file}`);
-  }
-  const passing = yield* Effect.filter(
-    cards,
-    (numbered, index) =>
-      passesTests({ root, target, originalText, numbered, index, total: cards.length, checks }),
-    // One at a time: they share the checkout.
-    { concurrency: 1 },
-  );
-  if (passing.length < MIN_ROUND_CARDS) {
-    return skipped(
-      `only ${passing.length} card(s) passed the typecheck and tests, and a round needs ${MIN_ROUND_CARDS}`,
+  const commandChoice = yield* resolveCommand;
+  if (Result.isFailure(commandChoice)) return commandChoice.failure;
+  const { agentCommand, usedTestCommand } = commandChoice.success;
+
+  const passing = yield* Effect.gen(function* () {
+    if (usedTestCommand === undefined) return Result.succeed(cards);
+    // The text the answer was checked against: an install may reformat or regenerate a file.
+    const original = yield* readPlainFile(root, target.file);
+    if (Option.isNone(original) || original.value._tag === 'NotUtf8') {
+      return Result.fail(skipped(`the install or the tests removed ${target.file}`));
+    }
+    const originalText = original.value.content;
+    if (Result.isFailure(locateSnippet(originalText, target))) {
+      return Result.fail(skipped(`the install or the tests changed ${target.file}`));
+    }
+    const passedCards = yield* Effect.filter(
+      cards,
+      (numbered, index) =>
+        passesTests({
+          root,
+          target,
+          originalText,
+          numbered,
+          index,
+          total: cards.length,
+          checks,
+          ...(agentCommand !== undefined && { agentCommand }),
+        }),
+      // One at a time: they share the checkout.
+      { concurrency: 1 },
     );
-  }
+    if (passedCards.length < MIN_ROUND_CARDS) {
+      return Result.fail(
+        skipped(
+          `only ${passedCards.length} card(s) passed the typecheck and tests, and a round needs ${MIN_ROUND_CARDS}`,
+        ),
+      );
+    }
+    return Result.succeed(passedCards);
+  });
+  if (Result.isFailure(passing)) return passing.failure;
+
   const knownQuestions = Option.getOrElse(questions, () => []);
   // Trimmed only now: a card the tests drop could leave too few where the whole deck had enough.
   const { kept } = withinFreshnessBudget(
-    passing.map(({ card }) => card),
+    passing.success.map(({ card }) => card),
     knownQuestions,
   );
   if (kept.length < MIN_ROUND_CARDS) {
+    const checkKind = usedTestCommand === undefined ? 'passed the typecheck' : 'passed the tests';
     return skipped(
-      `only ${kept.length} card(s) that passed the tests ask something this repository wasn't just asked, and a round needs ${MIN_ROUND_CARDS}`,
+      `only ${kept.length} card(s) that ${checkKind} ask something this repository wasn't just asked, and a round needs ${MIN_ROUND_CARDS}`,
     );
   }
   return {
@@ -273,7 +353,8 @@ const testCandidate = Effect.fn('generate.testCandidate')(function* ({
       imports: answer.imports,
       cards: assignCardIds(kept),
     },
-    ...(Option.isSome(questions) ? { eligibleCards: countEligible(kept, knownQuestions) } : {}),
+    ...(Option.isSome(questions) && { eligibleCards: countEligible(kept, knownQuestions) }),
+    ...(usedTestCommand !== undefined && { testCommand: usedTestCommand }),
   } satisfies RoundOutcome;
 });
 
@@ -333,12 +414,20 @@ const makeRound = Effect.fn('generate.makeRound')(function* ({
       principles: yield* readPrinciplesToTest(root),
       questions: knownQuestions,
       platform: 'github',
+      hasConfiguredTest: config.success.test !== undefined,
     }),
     check: text => checkAnswer({ root, text, changedFiles, questions: knownQuestions, checks }),
   });
   if (verdict._tag === 'Rejected') return skipped(verdict.reason);
   if (verdict.value._tag === 'Skipped') return verdict.value;
-  return yield* testCandidate({ root, candidate: verdict.value, questions, checks });
+  return yield* testCandidate({
+    root,
+    workspaceDir: workspace.dir,
+    configuredTest: config.success.test,
+    candidate: verdict.value,
+    questions,
+    checks,
+  });
 }, Effect.scoped);
 
 /** Short of the job's 45 minutes, so a round that runs long still ends in a comment. */
@@ -407,14 +496,15 @@ const runClaimed = Effect.fn('generate.runClaimed')(function* ({
     return yield* userError(outcome.reason);
   }
 
-  const { round, eligibleCards } = outcome;
+  const { round, eligibleCards, testCommand } = outcome;
   yield* ci
     .createRound({
       payload: {
         ...claimed,
         round,
         tone,
-        ...(eligibleCards === undefined ? {} : { eligibleCards }),
+        ...(eligibleCards !== undefined && { eligibleCards }),
+        ...(testCommand !== undefined && { testCommand }),
       },
     })
     .pipe(

@@ -8,6 +8,7 @@ import { evidence } from './swipes';
 import {
   CHANGE_REQUEST_TERMS,
   type ChangeRequestPlatform,
+  MAX_AGENT_TEST_COMMAND_LENGTH,
   renderPrinciples,
   type Task,
 } from './tasks';
@@ -66,6 +67,7 @@ export const generateTask = ({
   principles: allPrinciples,
   questions,
   platform = 'gitlab',
+  hasConfiguredTest = true,
 }: {
   mergeRequestIid: number;
   diff: string;
@@ -73,6 +75,7 @@ export const generateTask = ({
   principles: readonly Principle[];
   questions: readonly Question[];
   platform?: ChangeRequestPlatform;
+  hasConfiguredTest?: boolean;
 }): Task<typeof GenerateAnswerSchema> => {
   const { noun, refPrefix, sourceBranch } = CHANGE_REQUEST_TERMS[platform];
   const principles = principlesFor(allPrinciples, languagesOf(mergeRequestFiles));
@@ -83,6 +86,24 @@ export const generateTask = ({
   const openQuestions = questions.filter(
     ({ id, roundsSinceJudged }) => !settledIds.has(id) && !isResting(roundsSinceJudged),
   );
+  const behaviourCheckLine = hasConfiguredTest
+    ? "It is swapped into the file and the project's typecheck and tests run on it; a card that fails is dropped."
+    : `It is swapped into the file and the project's typecheck and the targeted \`testCommand\` you suggest (if any) run on it; a card that fails is dropped. The repository's own CI checks remain the final gate.`;
+  const targetedTestSection = hasConfiguredTest
+    ? ''
+    : `
+
+## Targeted test command
+
+Set \`testCommand\` explicitly in your round JSON answer (never omit it):
+
+- Give the smallest, fastest non-interactive single-line shell command run from the repository root
+  that exercises the picked function (for example a single test file or package filter; no watch
+  mode, no network or external side effects, at most ${MAX_AGENT_TEST_COMMAND_LENGTH} characters).
+- Set \`testCommand\` to \`null\` if no existing test covers the picked function (or if tests need
+  services or secrets unavailable here).
+- You cannot run shell commands yourself — CodeTinder executes \`testCommand\` in its
+  secret-stripped sandbox, and the repository's own CI checks remain the final gate.`;
   return {
     instructions: `# Generate a CodeTinder round for ${noun} ${refPrefix}${mergeRequestIid}
 
@@ -140,8 +161,7 @@ card starts from the original, never from another card.
   whole body; in a long function, pick the spot. Spread the cards over different spots.
 - **Behaviour identical.** The after behaves exactly like the original for every input: the same
   results, side effects, errors and error messages, and the same evaluation order where it can
-  be observed. It keeps the function's name, parameters, return type and export. It is swapped
-  into the file and the project's typecheck and tests run on it; a card that fails is dropped.
+  be observed. It keeps the function's name, parameters, return type and export. ${behaviourCheckLine}
 - **Natural, and a real question of taste.** The after is code a competent developer could write
   and defend, on branching, naming, data flow, mutation, decomposition, error handling, or
   expression versus statement. Never a strawman made worse to invite a dislike. Never a change a
@@ -215,7 +235,7 @@ a formatter or linter would do? Does its kind fit its principle: explore only on
 question, confirm or challenge only on one of the project's principles, boundary only on an
 exception listed below or its principle, whichever governs the spot, one per exception? Does it
 reuse the id an existing principle or question has for its idea? Do at least half of the cards
-ask questions that are not resting? Fix or drop a card that fails, and keep at least 4.
+ask questions that are not resting? Fix or drop a card that fails, and keep at least 4.${targetedTestSection}
 
 ## The project's coding principles
 

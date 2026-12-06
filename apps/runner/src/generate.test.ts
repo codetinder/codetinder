@@ -30,8 +30,8 @@ const CONFIG = {
   version: 1,
   // `$LOG` becomes the path of the test's log.
   install: 'echo install >> "$LOG"',
-  // Fails on a card that says BROKEN; logs each run's file variables.
-  test: 'printf "test %s %s\\n" "$CODETINDER_TARGET_FILE" "$CODETINDER_TARGET_FILES" >> "$LOG"; ! grep -q BROKEN src/grade.js',
+  // Fails on a card that says BROKEN; verifies target-file env vars stay unset for tests.
+  test: `printf "test %s %s\\n" "\${CODETINDER_TARGET_FILE-unset}" "\${CODETINDER_TARGET_FILES-unset}" >> "$LOG"; ! grep -q BROKEN src/grade.js`,
   proposal: 'pull-request',
   tone: 'mischievous',
 } as const;
@@ -54,13 +54,18 @@ const CARDS = [
   variant('broken', "return 'BROKEN'"),
 ];
 
-const answer = (cards: readonly unknown[] = CARDS, target: object = {}) =>
+const answer = (
+  cards: readonly unknown[] = CARDS,
+  target: object = {},
+  extra: Record<string, unknown> = {},
+) =>
   JSON.stringify({
     target: { file: 'src/grade.js', text: FUNCTION, symbol: 'grade', ...target },
     reason: 'It branches',
     context: [],
     imports: [],
     cards,
+    ...extra,
   });
 
 const TYPED_FUNCTION = FUNCTION.replace('(score)', '(score: number)');
@@ -97,7 +102,7 @@ const typescriptScenario = (replies: readonly string[]): Scenario => ({
   config: {
     install:
       'echo install >> "$LOG"; mkdir -p node_modules/.bin; sed "s#[$]LOG#$LOG#" tools/tsc.js > node_modules/.bin/tsc; chmod +x node_modules/.bin/tsc',
-    test: 'echo "test $CODETINDER_TARGET_FILE" >> "$LOG"',
+    test: `echo "test \${CODETINDER_TARGET_FILE-unset}" >> "$LOG"`,
   },
   replies,
 });
@@ -155,7 +160,9 @@ const runGenerate = ({
       }
       return {};
     });
-    const agent = fakeAgent((_prompt, turn) => Effect.succeed(replies[turn - 1] ?? 'no reply'));
+    const agent = fakeAgent((_prompt, turn) =>
+      Effect.succeed((replies[turn - 1] ?? 'no reply').replaceAll('$LOG', log)),
+    );
     const result = yield* generate({
       root,
       request: { event: 'pull_request', prNumber: 7, headSha, ...request },
@@ -164,6 +171,7 @@ const runGenerate = ({
       result,
       root,
       headSha,
+      logPath: log,
       server,
       prompts: agent.prompts,
       log: (yield* fs.readFileString(log)).trim().split('\n'),
@@ -177,7 +185,8 @@ const runGenerate = ({
 describe('generate', () => {
   it.live('makes a round of the cards that pass the tests, and uploads it under its claim', () =>
     Effect.gen(function* () {
-      const { result, server, headSha, log, fileAfter, prompts, output } = yield* runGenerate({});
+      const { result, server, headSha, logPath, log, fileAfter, prompts, output } =
+        yield* runGenerate({});
       assert.strictEqual(result._tag, 'Success');
 
       const [claim] = server.bodiesOf('POST /api/ci/claims');
@@ -190,6 +199,7 @@ describe('generate', () => {
           runId,
           tone: 'mischievous',
           eligibleCards: 3,
+          testCommand: CONFIG.test.replaceAll('$LOG', logPath),
           round: {
             version: 2,
             target: { file: 'src/grade.js', text: FUNCTION, symbol: 'grade' },
@@ -202,8 +212,8 @@ describe('generate', () => {
       ]);
       assert.deepStrictEqual(server.bodiesOf('POST /api/ci/rounds/skip'), []);
 
-      // The install once, the tests on the code as it is, then once per card.
-      const testRun = 'test src/grade.js ["src/grade.js"]';
+      // The install once, the tests on the code as it is, then once per card (no target-file env vars).
+      const testRun = 'test unset unset';
       assert.deepStrictEqual(log, ['install', testRun, testRun, testRun, testRun, testRun]);
       assert.strictEqual(fileAfter, FILE);
 
@@ -489,5 +499,116 @@ describe('generate', () => {
       yield* checkoutPullRequest({ root, headBranch: 'feature', baseBranch: 'main', headSha });
       assert.strictEqual(yield* fs.readFileString(path.join(root, 'a.js')), '3\n');
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live(
+    'runs agent-suggested testCommand when config.test is omitted and requires explicit correction when missing or invalid',
+    () =>
+      Effect.gen(function* () {
+        const suggested = `printf "agent %s %s\\n" "\${CODETINDER_TARGET_FILE-unset}" "\${CODETINDER_TARGET_FILES-unset}" >> "$LOG"; ! grep -q BROKEN src/grade.js`;
+        const missingFirst = yield* runGenerate({
+          config: { test: undefined },
+          replies: [answer(), answer(CARDS, {}, { testCommand: suggested })],
+        });
+        assert.strictEqual(missingFirst.result._tag, 'Success');
+        assert.strictEqual(missingFirst.prompts.length, 2);
+        assert.include(missingFirst.prompts[0]?.prompt ?? '', 'Targeted test command');
+        assert.include(missingFirst.prompts[1]?.prompt ?? '', 'testCommand is required');
+        const [created] = missingFirst.server.bodiesOf('POST /api/ci/rounds');
+        assert.strictEqual(
+          Object(created).testCommand,
+          suggested.replaceAll('$LOG', missingFirst.logPath),
+        );
+        assert.deepStrictEqual(
+          Object(created).round.cards.map(({ operation }: { operation: string }) => operation),
+          ['Operation first', 'Operation second', 'Operation third'],
+        );
+        assert.deepStrictEqual(missingFirst.log, [
+          'install',
+          'agent unset unset',
+          'agent unset unset',
+          'agent unset unset',
+          'agent unset unset',
+          'agent unset unset',
+        ]);
+
+        const multilineFirst = yield* runGenerate({
+          config: { test: undefined },
+          replies: [
+            answer(CARDS, {}, { testCommand: 'true\necho second' }),
+            answer(CARDS, {}, { testCommand: null }),
+          ],
+        });
+        assert.strictEqual(multilineFirst.prompts.length, 2);
+        assert.include(multilineFirst.prompts[1]?.prompt ?? '', 'single line');
+        const [nullRound] = multilineFirst.server.bodiesOf('POST /api/ci/rounds');
+        assert.isFalse(Object.hasOwn(Object(nullRound), 'testCommand'));
+        assert.strictEqual(Object(nullRound).round.cards.length, 4);
+        assert.deepStrictEqual(multilineFirst.log, ['install']);
+      }),
+  );
+
+  it.live(
+    'retries a failing agent-suggested baseline command once and uses the replacement when it passes',
+    () =>
+      Effect.gen(function* () {
+        const broken = 'echo "bad filter" >> "$LOG"; echo "no such test file"; exit 2';
+        const fixed = 'echo "fixed" >> "$LOG"; ! grep -q BROKEN src/grade.js';
+        const { result, server, prompts, log, logPath } = yield* runGenerate({
+          config: { test: undefined },
+          replies: [
+            answer(CARDS, {}, { testCommand: broken }),
+            JSON.stringify({ testCommand: fixed }),
+          ],
+        });
+        assert.strictEqual(result._tag, 'Success');
+        assert.strictEqual(prompts.length, 2);
+        assert.strictEqual(prompts[1]?.mode, 'read-only');
+        assert.include(prompts[1]?.prompt ?? '', 'exited with code 2');
+        assert.include(prompts[1]?.prompt ?? '', 'no such test file');
+        const [created] = server.bodiesOf('POST /api/ci/rounds');
+        assert.strictEqual(Object(created).testCommand, fixed.replaceAll('$LOG', logPath));
+        assert.strictEqual(Object(created).round.cards.length, 3);
+        assert.deepStrictEqual(log, [
+          'install',
+          'bad filter',
+          'fixed',
+          'fixed',
+          'fixed',
+          'fixed',
+          'fixed',
+        ]);
+      }),
+  );
+
+  it.live(
+    'keeps typechecked cards without testCommand when baseline retry fails or returns null',
+    () =>
+      Effect.gen(function* () {
+        const broken = 'echo "fail1" >> "$LOG"; exit 1';
+        for (const retryReply of [
+          JSON.stringify({ testCommand: 'echo "fail2" >> "$LOG"; exit 1' }),
+          JSON.stringify({ testCommand: null }),
+          JSON.stringify({ testCommand: broken }),
+          'not json',
+        ]) {
+          const scenario = typescriptScenario([
+            answer(TYPED_CARDS, TYPED_TARGET, { testCommand: broken }),
+            retryReply,
+          ]);
+          const { result, server, prompts } = yield* runGenerate({
+            ...scenario,
+            config: { ...scenario.config, test: undefined },
+          });
+          assert.strictEqual(result._tag, 'Success');
+          assert.strictEqual(prompts.length, 2);
+          const [created] = server.bodiesOf('POST /api/ci/rounds');
+          assert.isFalse(Object.hasOwn(Object(created), 'testCommand'));
+          assert.deepStrictEqual(
+            Object(created).round.cards.map(({ operation }: { operation: string }) => operation),
+            ['Operation first', 'Operation second', 'Operation third'],
+          );
+        }
+      }),
   );
 });

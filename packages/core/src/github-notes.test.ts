@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CODETINDER_COMMENT_MARKER_PREFIX,
+  githubCompletedRoundNote,
   githubRoundNote,
   githubSkippedNote,
   PR_COMMENT_MARKER,
@@ -49,5 +50,52 @@ describe('github notes', () => {
       isFresh: false,
     });
     expect(roundNoteTone(plainWithHeartInReason)).toBe('plain');
+  });
+
+  it('keeps inline testCommand copy-pasteable while flattening newlines, fencing backticks, and treating blank as untested', () => {
+    const round = {
+      target: { symbol: 'parseRow', file: 'src/parse.ts', text: 'const parseRow = () => {};' },
+      reason: 'Branches on status',
+      cards: [],
+    };
+    const withScopedAndNewline = githubRoundNote({
+      tone: 'mischievous',
+      round,
+      url: 'https://codetinder.dev/rounds/ABCDEF123456',
+      isFresh: false,
+      testCommand: 'pnpm --filter @org/pkg test -t "a  b"\nextra',
+    });
+    expect(withScopedAndNewline).toContain('`pnpm --filter @org/pkg test -t "a  b" extra`');
+    expect(withScopedAndNewline).not.toContain('\u200B');
+
+    const withBlankCommand = githubRoundNote({
+      tone: 'plain',
+      round,
+      url: 'https://codetinder.dev/rounds/ABCDEF123456',
+      isFresh: false,
+      testCommand: '   ',
+    });
+    expect(withBlankCommand).toContain('no targeted tests ran');
+    expect(withBlankCommand).not.toContain('``');
+
+    const completedWithBackticks = githubCompletedRoundNote({
+      tone: 'plain',
+      round,
+      url: 'https://codetinder.dev/rounds/ABCDEF123456',
+      swipes: [],
+      delivery: { _tag: 'PullRequest', number: 12, url: 'https://github.com/o/r/pull/12' },
+      targetBranch: 'feat',
+      principles: { _tag: 'Learned', changes: [] },
+      skipped: [],
+      writtenRules: [],
+      rewrite: {
+        _tag: 'Applied',
+        summary: 'Returns early',
+        files: ['src/parse.ts'],
+        testCommand: 'vitest run `@team`\n#9',
+      },
+    });
+    expect(completedWithBackticks).toContain('``vitest run `@team` #9``');
+    expect(completedWithBackticks).not.toContain('`@team`\n');
   });
 });

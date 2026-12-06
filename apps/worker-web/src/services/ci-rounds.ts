@@ -179,7 +179,7 @@ export class CiRounds extends Context.Service<
 
         create: Effect.fn('CiRounds.create')(function* (
           run,
-          { prNumber, headSha, runId, round, tone, eligibleCards },
+          { prNumber, headSha, runId, round, tone, eligibleCards, testCommand },
         ) {
           const { projectId, fullName: repoFullName } = run;
           const id: RoundId = yield* store.createRound({
@@ -216,6 +216,7 @@ export class CiRounds extends Context.Service<
                 url,
                 isFresh: yield* store.hasEarlierRound({ id, projectId, prNumber }),
                 ...(eligibleCards !== undefined && { eligibleCards }),
+                ...(testCommand !== undefined && { testCommand }),
               }),
             }),
           );

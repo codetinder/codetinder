@@ -69,6 +69,11 @@ describe('runProjectCommand', () => {
         [file, 'b.ts'],
       );
       assert.strictEqual(two.outputTail, `unset|${JSON.stringify([file, 'b.ts'])}`);
+
+      const none = yield* runIn(
+        `printf '%s|%s' "\${CODETINDER_TARGET_FILE-unset}" "\${CODETINDER_TARGET_FILES-unset}"`,
+      );
+      assert.strictEqual(none.outputTail, 'unset|unset');
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 
@@ -162,18 +167,29 @@ describe('projectCommands', () => {
     tone: 'plain' as const,
   };
 
-  it.live('pins optional format when configured and omits it otherwise', () =>
+  it.live('omits optional test and format when absent and pins ad-hoc commands via pin()', () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped();
       yield* fs.writeFileString(`${root}/pnpm-lock.yaml`, '');
-      const withoutFormat = yield* projectCommands(root, baseConfig);
-      assert.isUndefined(withoutFormat.format);
-      const withFormat = yield* projectCommands(root, {
+      yield* fs.writeFileString(
+        `${root}/package.json`,
+        JSON.stringify({ packageManager: 'pnpm@12.4.1' }),
+      );
+      const { test: _test, ...withoutTestConfig } = baseConfig;
+      const minimal = yield* projectCommands(root, withoutTestConfig);
+      assert.isUndefined(minimal.test);
+      assert.isUndefined(minimal.format);
+      const pinnedAdHoc = minimal.pin('pnpm test src/foo.test.ts');
+      assert.include(pinnedAdHoc, 'pnpm@12.4.1');
+      assert.include(pinnedAdHoc, 'pnpm test src/foo.test.ts');
+
+      const withBoth = yield* projectCommands(root, {
         ...baseConfig,
         format: 'pnpm biome format --write',
       });
-      assert.include(withFormat.format ?? '', 'pnpm biome format --write');
+      assert.include(withBoth.test ?? '', 'pnpm test');
+      assert.include(withBoth.format ?? '', 'pnpm biome format --write');
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 });

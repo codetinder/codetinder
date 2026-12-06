@@ -200,7 +200,7 @@ describe('POST /api/ci/learn/propose', () => {
       'The swipes confirmed the current principles; none changed.',
     );
     expect(updatedRound?.body).toContain(
-      'Rewrote `src/sum.ts`: Returns early. Passed `pnpm test`.',
+      "Rewrote `src/sum.ts`: Returns early. Sanity-checked with `pnpm test`; your repository's CI runs the full checks.",
     );
     expect(updatedRound?.body).toContain(
       `[View round →](https://codetinder.dev/rounds/${roundId})`,
@@ -408,7 +408,25 @@ describe('POST /api/ci/learn/propose', () => {
     expect(proposed.body.commentUrl).toContain(`issuecomment-${comments[0]?.id}`);
     expect(comments[0]?.body.startsWith(`${PR_COMMENT_MARKER}\n`)).toBe(true);
     expect(comments[0]?.body).toContain('**CodeTinder round learned: `sum`** · `src/sum.ts`');
-    expect(comments[0]?.body).toContain('Rewrote `src/sum.ts`: Returns early. Passed `pnpm test`.');
+    expect(comments[0]?.body).toContain(
+      "Rewrote `src/sum.ts`: Returns early. Sanity-checked with `pnpm test`; your repository's CI runs the full checks.",
+    );
+  });
+
+  it('accepts an Applied rewrite without testCommand and mentions repository CI', async () => {
+    const { world, prNumber, start, propose } = await askedWorld();
+    await start();
+    const proposed = await propose({
+      rewrite: { _tag: 'Applied', summary: 'Returns early', files: ['src/sum.ts'] },
+    });
+    expect(proposed.status).toBe(200);
+    expect(prCommentOn(world, prNumber)?.body).toContain(
+      "No targeted tests ran locally; rely on your repository's CI",
+    );
+    const proposalPr = world.github.pulls.find(
+      pull => pull.number === proposed.body.delivery.number,
+    );
+    expect(proposalPr?.body).toContain('CodeTinder stays focused on taste');
   });
 
   it('updates the round comment on no-change finish, preserving tone, skipping if deleted, and not clobbering a proposal', async () => {
