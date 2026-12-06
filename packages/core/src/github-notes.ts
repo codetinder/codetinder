@@ -1,7 +1,7 @@
 import type { WrittenRuleUpdate } from './agent-instructions';
 import { code, fence } from './fence';
 import { REST_ROUNDS } from './freshness';
-import type { LearnOutcome, PrincipleChange, PrinciplesUpdate, RewriteOutcome } from './learn';
+import type { PrincipleChange, PrinciplesUpdate, RewriteOutcome } from './learn';
 import type { SkippedOperation } from './learn-operations';
 import { defuse, plain } from './notes';
 import { PRINCIPLES_PATH, type Rule, rulesOf } from './principles';
@@ -10,12 +10,8 @@ import type { Round } from './round';
 import type { EnvironmentFailure } from './sandbox-diagnosis';
 import { tallyVerdicts, type Verdicts } from './swipes';
 
-export const roundCommentMarker = (roundId: string): string =>
-  `<!-- codetinder:round:${roundId} -->`;
-
-export const learnCommentMarker = (askId: string): string => `<!-- codetinder:learn:${askId} -->`;
-
-export const skipCommentMarker = (headSha: string): string => `<!-- codetinder:skip:${headSha} -->`;
+export const PR_COMMENT_MARKER = '<!-- codetinder:pr -->';
+export const CODETINDER_COMMENT_MARKER_PREFIX = '<!-- codetinder:';
 
 const formatSentence = (rawSentence: string): string => {
   const trimmed = rawSentence.trim();
@@ -30,20 +26,25 @@ const formatClause = (rawClause: string): string => {
     : withoutTrailingPunctuation;
 };
 
-export const roundNoteTone = (commentBody: string): ProjectConfig['tone'] =>
-  commentBody.split('\n')[1]?.startsWith('💘') === true ? 'mischievous' : 'plain';
+export const roundNoteTone = (commentBody: string): ProjectConfig['tone'] => {
+  const heading = commentBody
+    .split('\n')
+    .slice(1)
+    .find(line => line.trim() !== '');
+  return heading?.startsWith('💘') === true || heading?.startsWith('💔') === true
+    ? 'mischievous'
+    : 'plain';
+};
 
 export const githubRoundNote = ({
   tone,
   round,
-  roundId,
   url,
   isFresh,
   eligibleCards,
 }: {
   readonly tone: ProjectConfig['tone'];
   readonly round: Pick<Round, 'target' | 'reason' | 'cards'>;
-  readonly roundId: string;
   readonly url: string;
   readonly isFresh: boolean;
   readonly eligibleCards?: number;
@@ -58,11 +59,10 @@ export const githubRoundNote = ({
     eligibleCards === undefined
       ? ''
       : `${eligibleCards} of these ${count} cards explore questions outside this repository's last ${REST_ROUNDS} judged rounds.`;
-  const marker = roundCommentMarker(roundId);
 
   if (tone === 'mischievous') {
     const mischievousFreshness = freshness === '' ? '' : ` Fresh faces: ${freshness}`;
-    return `${marker}
+    return `${PR_COMMENT_MARKER}
 💘 **${isFresh ? 'Fresh round: ' : ''}${symbol} caught my eye** · ${file}
 
 ${reason} So I tried ${count} little changes on it, one per card; each one's meant to behave just like yours, and your tests agree.${mischievousFreshness} Like the ones you prefer, and show me your type:
@@ -77,7 +77,7 @@ When you're done, press **Done** and I'll learn from your swipes, then propose t
   }
 
   const plainFreshness = freshness === '' ? '' : ` ${freshness}`;
-  return `${marker}
+  return `${PR_COMMENT_MARKER}
 **CodeTinder ${isFresh ? 'fresh round' : 'round'}: ${symbol}** · ${file}
 
 ${reason} CodeTinder made ${count} cards, each one small change to this function, meant to behave like the original, and the project's tests pass on it.${plainFreshness} Like a card if you prefer the change, dislike it if you prefer the original.
@@ -91,62 +91,6 @@ ${qr}
 After swiping, press **Done**: CodeTinder learns from the swipes and proposes a rewrite of this pull request in that style. For a fresh round on the latest commit, comment ${command}.`;
 };
 
-export const githubCompletedRoundNote = ({
-  tone,
-  round,
-  roundId,
-  url,
-  swipes,
-  delivery,
-}: {
-  readonly tone: ProjectConfig['tone'];
-  readonly round: Pick<Round, 'target' | 'cards'>;
-  readonly roundId: string;
-  readonly url: string;
-  readonly swipes: readonly { readonly verdicts: Verdicts }[];
-  readonly delivery?: GitHubDelivery;
-}): string => {
-  const plural = (count: number, singular: string) =>
-    `${count} ${count === 1 ? singular : `${singular}s`}`;
-  const symbol = code(round.target.symbol);
-  const file = code(round.target.file);
-  const command = code('@codetinder round');
-  const tallies = tallyVerdicts(round, swipes);
-  const swipedCards = tallies.filter(({ likes, dislikes }) => likes + dislikes > 0).length;
-  const totalLikes = tallies.reduce((sum, { likes }) => sum + likes, 0);
-  const totalDislikes = tallies.reduce((sum, { dislikes }) => sum + dislikes, 0);
-  const swipeSummary =
-    swipedCards === 0
-      ? `${plural(round.cards.length, 'card')} (no swipes recorded).`
-      : `${swipedCards}/${round.cards.length} ${round.cards.length === 1 ? 'card' : 'cards'} swiped (${plural(totalLikes, 'like')}, ${plural(totalDislikes, 'dislike')}).`;
-  const statusLine = (() => {
-    if (delivery === undefined) {
-      return tone === 'mischievous'
-        ? 'No changes needed — your code and principles already matched.'
-        : 'No changes needed; principles and code already matched.';
-    }
-    if (delivery._tag === 'PullRequest') {
-      return `Proposed changes in **[#${delivery.number}](${delivery.url})**.`;
-    }
-    return `Pushed changes as ${code(delivery.sha.slice(0, 7))}.`;
-  })();
-  const heading =
-    tone === 'mischievous'
-      ? `💘 **Round learned: ${symbol}** · ${file}`
-      : `**CodeTinder round learned: ${symbol}** · ${file}`;
-  const footer =
-    tone === 'mischievous'
-      ? `[View round →](${url}) · Want another go? Comment ${command} for fresh cards.`
-      : `[View round →](${url}) · Comment ${command} for a fresh round.`;
-
-  return `${roundCommentMarker(roundId)}
-${heading}
-
-${swipeSummary} ${statusLine}
-
-${footer}`;
-};
-
 const URL_CREDENTIALS = /(\/\/)[^\s/@]+:[^\s/@]*@/g;
 
 const outputDetails = (outputTail: string): string =>
@@ -156,18 +100,13 @@ const outputDetails = (outputTail: string): string =>
 
 export const githubSkippedNote = ({
   tone,
-  headSha,
-  markerKey = headSha,
   reason,
   environment,
 }: {
   readonly tone: ProjectConfig['tone'];
-  readonly headSha: string;
-  readonly markerKey?: string;
   readonly reason: string;
   readonly environment?: EnvironmentFailure;
 }): string => {
-  const marker = skipCommentMarker(markerKey);
   const formattedReason = formatSentence(plain(reason));
   const commandLine =
     environment?.command !== undefined && environment.exitCode !== undefined
@@ -176,7 +115,7 @@ export const githubSkippedNote = ({
   const tail = environment !== undefined ? outputDetails(environment.outputTail) : '';
 
   if (tone === 'mischievous') {
-    return `${marker}
+    return `${PR_COMMENT_MARKER}
 💔 **No round this time**
 
 ${formattedReason}${commandLine}${tail}
@@ -184,7 +123,7 @@ ${formattedReason}${commandLine}${tail}
 Nothing on this pull request changed. Comment ${code('@codetinder round')} once it's ready, or I'll try again on your next PR.`;
   }
 
-  return `${marker}
+  return `${PR_COMMENT_MARKER}
 **CodeTinder skipped this pull request**
 
 ${formattedReason}${commandLine}${tail}
@@ -279,49 +218,75 @@ export type GitHubDelivery =
   | { readonly _tag: 'PullRequest'; readonly number: number; readonly url: string }
   | { readonly _tag: 'Pushed'; readonly sha: string };
 
-export const githubLearnNote = ({
-  tone,
-  askId,
-  principles,
-  skipped,
-  writtenRules,
-  rewrite,
-  delivery,
-  targetBranch,
-}: {
+type CompletedRoundBase = {
   readonly tone: ProjectConfig['tone'];
-  readonly askId: string;
-  readonly principles: PrinciplesUpdate;
-  readonly skipped: readonly SkippedOperation[];
-  readonly writtenRules: readonly WrittenRuleUpdate[];
-  readonly rewrite: RewriteOutcome;
-  readonly delivery: GitHubDelivery;
-  readonly targetBranch: string;
-}): string => {
-  const marker = learnCommentMarker(askId);
-  const heading = (() => {
-    if (tone === 'mischievous') {
-      return delivery._tag === 'PullRequest'
-        ? `💘 **Learned your type: opened #${delivery.number}**`
-        : `💘 **Learned your type: pushed ${code(delivery.sha.slice(0, 7))}**`;
-    }
-    return delivery._tag === 'PullRequest'
-      ? `**CodeTinder learned from your swipes: opened #${delivery.number}**`
-      : `**CodeTinder learned from your swipes: pushed ${code(delivery.sha.slice(0, 7))}**`;
-  })();
+  readonly round: Pick<Round, 'target' | 'cards'>;
+  readonly url: string;
+  readonly swipes: readonly { readonly verdicts: Verdicts }[];
+};
+
+export const githubCompletedRoundNote = (
+  input:
+    | (CompletedRoundBase & { readonly delivery?: undefined })
+    | (CompletedRoundBase & {
+        readonly delivery: GitHubDelivery;
+        readonly targetBranch: string;
+        readonly principles: PrinciplesUpdate;
+        readonly skipped: readonly SkippedOperation[];
+        readonly writtenRules: readonly WrittenRuleUpdate[];
+        readonly rewrite: RewriteOutcome;
+      }),
+): string => {
+  const { tone, round, url, swipes } = input;
+  const plural = (count: number, singular: string) =>
+    `${count} ${count === 1 ? singular : `${singular}s`}`;
+  const symbol = code(round.target.symbol);
+  const file = code(round.target.file);
+  const command = code('@codetinder round');
+  const tallies = tallyVerdicts(round, swipes);
+  const swipedCards = tallies.filter(({ likes, dislikes }) => likes + dislikes > 0).length;
+  const totalLikes = tallies.reduce((sum, { likes }) => sum + likes, 0);
+  const totalDislikes = tallies.reduce((sum, { dislikes }) => sum + dislikes, 0);
+  const swipeSummary =
+    swipedCards === 0
+      ? `${plural(round.cards.length, 'card')} (no swipes recorded).`
+      : `${swipedCards}/${round.cards.length} ${round.cards.length === 1 ? 'card' : 'cards'} swiped (${plural(totalLikes, 'like')}, ${plural(totalDislikes, 'dislike')}).`;
+  const heading =
+    tone === 'mischievous'
+      ? `💘 **Round learned: ${symbol}** · ${file}`
+      : `**CodeTinder round learned: ${symbol}** · ${file}`;
+  const footer =
+    tone === 'mischievous'
+      ? `[View round →](${url}) · Want another go? Comment ${command} for fresh cards.`
+      : `[View round →](${url}) · Comment ${command} for a fresh round.`;
+
+  if (input.delivery === undefined) {
+    const noChanges =
+      tone === 'mischievous'
+        ? 'No changes needed — your code and principles already matched.'
+        : 'No changes needed; principles and code already matched.';
+    return `${PR_COMMENT_MARKER}
+${heading}
+
+${swipeSummary} ${noChanges}
+
+${footer}`;
+  }
+
+  const { delivery, targetBranch, principles, skipped, writtenRules, rewrite } = input;
   const deliveryLine =
     delivery._tag === 'PullRequest'
-      ? `Review and merge **[#${delivery.number}](${delivery.url})** into ${code(targetBranch)} to accept.`
+      ? `Opened **[#${delivery.number}](${delivery.url})** — review and merge into ${code(targetBranch)} to accept.`
       : `Committed directly to this pull request's branch as ${code(delivery.sha.slice(0, 7))}.`;
 
   return [
-    marker,
-    heading,
+    `${PR_COMMENT_MARKER}\n${heading}`,
+    `${swipeSummary} ${deliveryLine}`,
     principlesSection(tone, principles),
     skippedOpsSection(tone, skipped),
     writtenRuleLines(writtenRules),
     rewriteSection(tone, rewrite),
-    deliveryLine,
+    footer,
   ]
     .filter(block => block !== '')
     .join('\n\n');
@@ -349,5 +314,3 @@ ${plain(summary)}
 
 Merge this pull request into ${code(targetBranch)} to accept the updated \`${PRINCIPLES_PATH}\` and rewrite, or close it to pass.
 `;
-
-export type GitHubLearnNoteInput = Omit<LearnOutcome, '_tag'>;

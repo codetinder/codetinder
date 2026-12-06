@@ -124,13 +124,17 @@ export type PullRequestsMethods = {
   readonly hasWritePermission: (
     collaborator: RepoAccess & { readonly username: string },
   ) => Effect.Effect<boolean, GitHubError>;
-  /** Posts `body`, or finds the comment of ours that already carries `marker`. */
-  readonly postIdempotentComment: (
-    comment: PrAccess & { readonly marker: string; readonly body: string },
+  /** Edits our existing marked comment in place, or posts a new one when none exists. */
+  readonly upsertMarkedComment: (
+    comment: PrAccess & {
+      readonly marker: string;
+      readonly fallbackPrefix?: string;
+      readonly body: string;
+    },
   ) => Effect.Effect<{ readonly url: string }, GitHubError>;
-  /** Finds the comment of ours that carries `marker`, if one still exists. */
+  /** Finds the comment of ours that carries `marker` (or the latest with `fallbackPrefix`). */
   readonly findMarkedComment: (
-    comment: PrAccess & { readonly marker: string },
+    comment: PrAccess & { readonly marker: string; readonly fallbackPrefix?: string },
   ) => Effect.Effect<
     Option.Option<{ readonly id: number; readonly body: string; readonly url: string }>,
     GitHubError
@@ -169,7 +173,12 @@ export const pullRequests = (
   api: GitHubApi,
   { appId }: { readonly appId: string },
 ): PullRequestsMethods => {
-  const findOwnMarkedComment = (repository: RepoAccess, prNumber: number, marker: string) =>
+  const findOwnMarkedComment = (
+    repository: RepoAccess,
+    prNumber: number,
+    marker: string,
+    fallbackPrefix?: string,
+  ) =>
     api
       .pages(
         repository.token,
@@ -178,15 +187,27 @@ export const pullRequests = (
         page => page,
       )
       .pipe(
-        Effect.map(comments =>
+        Effect.map(comments => {
           // Anyone can paste a marker, so only a comment this app wrote counts.
-          comments.find(
-            comment =>
-              String(comment.performed_via_github_app?.id) === appId &&
-              comment.body?.includes(marker) === true,
-          ),
-        ),
+          const ownComments = comments.filter(
+            ({ performed_via_github_app }) => String(performed_via_github_app?.id) === appId,
+          );
+          const exactMatch = ownComments.findLast(({ body }) => body?.startsWith(marker) === true);
+          if (exactMatch !== undefined || fallbackPrefix === undefined) return exactMatch;
+          return ownComments.findLast(({ body }) => body?.startsWith(fallbackPrefix) === true);
+        }),
       );
+
+  const patchComment = (repository: RepoAccess, commentId: number, body: string) =>
+    missingAsNone(
+      api.json(
+        repository.token,
+        HttpClientRequest.patch(`${repoPath(repository)}/issues/comments/${commentId}`).pipe(
+          HttpClientRequest.bodyJsonUnsafe({ body }),
+        ),
+        IssueCommentSchema,
+      ),
+    );
 
   return {
     getPullRequest: Effect.fn('GitHubClient.getPullRequest')(function* ({
@@ -275,14 +296,19 @@ export const pullRequests = (
       return Option.exists(collaborator, ({ permission }) => WRITE_PERMISSIONS.has(permission));
     }),
 
-    postIdempotentComment: Effect.fn('GitHubClient.postIdempotentComment')(function* ({
+    upsertMarkedComment: Effect.fn('GitHubClient.upsertMarkedComment')(function* ({
       prNumber,
       marker,
+      fallbackPrefix,
       body,
       ...repository
     }) {
-      const posted = yield* findOwnMarkedComment(repository, prNumber, marker);
-      if (posted !== undefined) return { url: posted.html_url };
+      const existing = yield* findOwnMarkedComment(repository, prNumber, marker, fallbackPrefix);
+      if (existing !== undefined) {
+        if ((existing.body ?? '') === body) return { url: existing.html_url };
+        const updated = yield* patchComment(repository, existing.id, body);
+        if (Option.isSome(updated)) return { url: updated.value.html_url };
+      }
       const created = yield* api.json(
         repository.token,
         HttpClientRequest.post(`${repoPath(repository)}/issues/${prNumber}/comments`).pipe(
@@ -296,9 +322,10 @@ export const pullRequests = (
     findMarkedComment: Effect.fn('GitHubClient.findMarkedComment')(function* ({
       prNumber,
       marker,
+      fallbackPrefix,
       ...repository
     }) {
-      const found = yield* findOwnMarkedComment(repository, prNumber, marker);
+      const found = yield* findOwnMarkedComment(repository, prNumber, marker, fallbackPrefix);
       if (found === undefined) return Option.none();
       return Option.some({ id: found.id, body: found.body ?? '', url: found.html_url });
     }),
@@ -308,15 +335,7 @@ export const pullRequests = (
       body,
       ...repository
     }) {
-      const updated = yield* missingAsNone(
-        api.json(
-          repository.token,
-          HttpClientRequest.patch(`${repoPath(repository)}/issues/comments/${commentId}`).pipe(
-            HttpClientRequest.bodyJsonUnsafe({ body }),
-          ),
-          IssueCommentSchema,
-        ),
-      );
+      const updated = yield* patchComment(repository, commentId, body);
       return Option.map(updated, ({ html_url }) => ({ url: html_url }));
     }),
 

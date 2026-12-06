@@ -1,5 +1,6 @@
+import { PR_COMMENT_MARKER } from '@codetinder/core';
 import { describe, expect, it } from 'vitest';
-import { FORK_ID } from '../test-github';
+import { APP_ID, FORK_ID } from '../test-github';
 import {
   makeRound,
   RUN_A,
@@ -414,9 +415,44 @@ describe('POST /api/ci/rounds', () => {
       expect(asked.body._tag).toBe('Claimed');
       expect((await create(runId)).status).toBe(status);
     }
-    expect(world.github.comments.filter(({ appId }) => appId !== null)[1]?.body).toContain(
-      'fresh round',
+    const botComments = world.github.comments.filter(({ appId }) => appId !== null);
+    expect(botComments).toHaveLength(1);
+    expect(botComments[0]?.body.startsWith(`${PR_COMMENT_MARKER}\n`)).toBe(true);
+    expect(botComments[0]?.body).toContain('fresh round');
+  });
+
+  it('upgrades a legacy CodeTinder comment in place while ignoring spoofed markers from users', async () => {
+    const world = testWorld();
+    const { prNumber, create } = await claimed(world);
+    // A user pastes the sticky marker; our app must ignore it.
+    world.github.comment(prNumber, `${PR_COMMENT_MARKER}\nspoofed by user`, 'ada');
+    // Legacy comments from our own app exist on an older open PR.
+    world.github.comments.push(
+      {
+        id: 201,
+        issue: prNumber,
+        body: '<!-- codetinder:round:OLDROUND -->\nold round',
+        username: 'codetinder[bot]',
+        appId: Number(APP_ID),
+      },
+      {
+        id: 202,
+        issue: prNumber,
+        body: '<!-- codetinder:learn:OLDASK -->\nold learn',
+        username: 'codetinder[bot]',
+        appId: Number(APP_ID),
+      },
     );
+
+    const created = await create();
+    expect(created.status).toBe(200);
+    expect(created.body.commentUrl).toContain('issuecomment-202');
+    const botComments = world.github.comments.filter(({ appId }) => appId !== null);
+    expect(botComments).toHaveLength(2);
+    expect(botComments[1]?.id).toBe(202);
+    expect(botComments[1]?.body.startsWith(`${PR_COMMENT_MARKER}\n`)).toBe(true);
+    expect(botComments[1]?.body).toContain('Swipe on the round');
+    expect(world.github.comments[0]?.body).toBe(`${PR_COMMENT_MARKER}\nspoofed by user`);
   });
 
   it('says what is wrong with a round that isn’t one', async () => {
@@ -472,26 +508,57 @@ describe('POST /api/ci/rounds/skip', () => {
     expect(world.github.comments).toEqual([]);
   });
 
-  it('posts a fresh skip comment when a later /codetinder round on the same commit also skips', async () => {
+  it('edits the existing comment in place on later skips and skips redundant PATCHes for identical bodies', async () => {
     const world = testWorld();
     const { headSha, prNumber } = withPullRequest(world);
     const run = world.asRun();
     await run('POST', '/api/ci/claims', { prNumber, runId: RUN_A, event: 'pull_request' });
     await run('POST', '/api/ci/rounds/skip', { prNumber, headSha, runId: RUN_A, ...skipBody });
-    const { id: commentId } = world.github.comment(prNumber, '/codetinder round');
-    const asked = await world.asRun({ event_name: 'issue_comment', run_id: '2' })(
+    const botCommentsAfterFirst = world.github.comments.filter(({ appId }) => appId !== null);
+    expect(botCommentsAfterFirst).toHaveLength(1);
+    const commentId = botCommentsAfterFirst[0]!.id;
+
+    // A later /codetinder round on the same commit skipping with the same reason sends no PATCH.
+    const { id: firstAskId } = world.github.comment(prNumber, '/codetinder round');
+    const askedSame = await world.asRun({ event_name: 'issue_comment', run_id: '2' })(
       'POST',
       '/api/ci/claims',
-      { prNumber, runId: RUN_B, event: 'issue_comment', commentId },
+      { prNumber, runId: RUN_B, event: 'issue_comment', commentId: firstAskId },
     );
-    expect(asked.body._tag).toBe('Claimed');
+    expect(askedSame.body._tag).toBe('Claimed');
     await world.asRun({ event_name: 'issue_comment', run_id: '2' })('POST', '/api/ci/rounds/skip', {
       prNumber,
       headSha,
       runId: RUN_B,
       ...skipBody,
     });
-    expect(world.github.comments.filter(({ appId }) => appId !== null)).toHaveLength(2);
+    expect(world.github.comments.filter(({ appId }) => appId !== null)).toHaveLength(1);
+    expect(world.github.countCalls('PATCH', `/repos/acme/web/issues/comments/${commentId}`)).toBe(
+      0,
+    );
+
+    // Skipping with a different reason edits the same comment in place.
+    const { id: secondAskId } = world.github.comment(prNumber, '/codetinder round');
+    const askedDifferent = await world.asRun({ event_name: 'issue_comment', run_id: '3' })(
+      'POST',
+      '/api/ci/claims',
+      { prNumber, runId: RUN_A, event: 'issue_comment', commentId: secondAskId },
+    );
+    expect(askedDifferent.body._tag).toBe('Claimed');
+    await world.asRun({ event_name: 'issue_comment', run_id: '3' })('POST', '/api/ci/rounds/skip', {
+      prNumber,
+      headSha,
+      runId: RUN_A,
+      tone: 'plain',
+      reason: 'tests failed before any change',
+    });
+    const botCommentsFinal = world.github.comments.filter(({ appId }) => appId !== null);
+    expect(botCommentsFinal).toHaveLength(1);
+    expect(botCommentsFinal[0]?.id).toBe(commentId);
+    expect(botCommentsFinal[0]?.body).toContain('Tests failed before any change.');
+    expect(world.github.countCalls('PATCH', `/repos/acme/web/issues/comments/${commentId}`)).toBe(
+      1,
+    );
   });
 });
 

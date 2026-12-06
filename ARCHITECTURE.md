@@ -30,8 +30,8 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
   `/projects`, `/projects/*`, and `/rounds/*` to the Worker; every other path is served as a static
   asset or the site's 404 page.
 - **Worker writes to GitHub without `workflows: write`** via single-repo GitHub App installation
-  tokens (`codetinder[bot]`): closing unmerged setup PRs (`pull_requests: write`), idempotent PR
-  comments (identified by hidden HTML markers written by our App ID), `workflow_dispatch` learn runs
+  tokens (`codetinder[bot]`): closing unmerged setup PRs (`pull_requests: write`), one sticky PR
+  comment per pull request (identified by a hidden HTML marker written by our App ID), `workflow_dispatch` learn runs
   (`2026-03-10` API with `return_run_details: true`), and learn proposals (commits via the Git Data
   API to preserve file modes and symlinks). Workflow setup (`codetinder/setup`) and removal
   (`codetinder/remove`) PRs are pushed from the developer's computer by

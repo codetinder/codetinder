@@ -16,11 +16,11 @@ import type {
 } from '@codetinder/api/github';
 import {
   CODETINDER_BRANCH_PREFIX,
+  CODETINDER_COMMENT_MARKER_PREFIX,
   githubRoundNote,
   githubSkippedNote,
+  PR_COMMENT_MARKER,
   parseGitHubCommentCommand,
-  roundCommentMarker,
-  skipCommentMarker,
 } from '@codetinder/core';
 import { GitHubClient, type PullRequest, type RepoAccess } from '@codetinder/github';
 import * as Context from 'effect/Context';
@@ -133,19 +133,14 @@ export class CiRounds extends Context.Service<
               : undefined) ?? pullRequestSkip(pullRequest, run);
           if (skipped !== undefined) {
             if (skipped.shouldComment) {
-              const markerKey =
-                commentId === undefined
-                  ? pullRequest.headSha
-                  : `${pullRequest.headSha}-c${commentId}`;
               yield* asAppCall(
-                github.postIdempotentComment({
+                github.upsertMarkedComment({
                   ...access,
                   prNumber,
-                  marker: skipCommentMarker(markerKey),
+                  marker: PR_COMMENT_MARKER,
+                  fallbackPrefix: CODETINDER_COMMENT_MARKER_PREFIX,
                   body: githubSkippedNote({
                     tone: 'plain',
-                    headSha: pullRequest.headSha,
-                    markerKey,
                     reason: skipped.reason,
                   }),
                 }),
@@ -197,18 +192,30 @@ export class CiRounds extends Context.Service<
           });
           const url = roundUrl(origin, id);
           const access = yield* repositories.accessForRun(run);
+          // A retried or slower create must not replace a newer round's sticky comment.
+          if (yield* store.hasNewerRound({ id, projectId, prNumber })) {
+            const existing = yield* asAppCall(
+              github.findMarkedComment({
+                ...access,
+                prNumber,
+                marker: PR_COMMENT_MARKER,
+                fallbackPrefix: CODETINDER_COMMENT_MARKER_PREFIX,
+              }),
+            );
+            if (Option.isSome(existing)) return { id, url, commentUrl: existing.value.url };
+          }
           const comment = yield* asAppCall(
-            github.postIdempotentComment({
+            github.upsertMarkedComment({
               ...access,
               prNumber,
-              marker: roundCommentMarker(id),
+              marker: PR_COMMENT_MARKER,
+              fallbackPrefix: CODETINDER_COMMENT_MARKER_PREFIX,
               body: githubRoundNote({
                 tone,
                 round,
-                roundId: id,
                 url,
                 isFresh: yield* store.hasEarlierRound({ id, projectId, prNumber }),
-                ...(eligibleCards === undefined ? {} : { eligibleCards }),
+                ...(eligibleCards !== undefined && { eligibleCards }),
               }),
             }),
           );
@@ -226,18 +233,16 @@ export class CiRounds extends Context.Service<
             return;
           }
           const access = yield* repositories.accessForRun(run);
-          const markerKey = `${headSha}-${runId}`;
           yield* asAppCall(
-            github.postIdempotentComment({
+            github.upsertMarkedComment({
               ...access,
               prNumber,
-              marker: skipCommentMarker(markerKey),
+              marker: PR_COMMENT_MARKER,
+              fallbackPrefix: CODETINDER_COMMENT_MARKER_PREFIX,
               body: githubSkippedNote({
                 tone,
-                headSha,
-                markerKey,
                 reason,
-                ...(environment === undefined ? {} : { environment }),
+                ...(environment !== undefined && { environment }),
               }),
             }),
           );

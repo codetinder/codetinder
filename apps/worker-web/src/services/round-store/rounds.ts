@@ -83,6 +83,10 @@ export type RoundsMethods = {
   readonly hasEarlierRound: (
     round: Pick<StoredRound, 'id' | 'projectId' | 'prNumber'>,
   ) => Effect.Effect<boolean>;
+  /** Whether a newer round was created on the same pull request after this one. */
+  readonly hasNewerRound: (
+    round: Pick<StoredRound, 'id' | 'projectId' | 'prNumber'>,
+  ) => Effect.Effect<boolean>;
   /** What the repository's latest rounds asked, and how it was answered. */
   readonly getQuestions: (projectId: GitHubProjectId) => Effect.Effect<readonly Question[]>;
   /** What the rounds before `round` say about the principles it tests. */
@@ -229,6 +233,13 @@ export const rounds = ({
             AND rowid < (SELECT rowid FROM rounds WHERE id = ${id})
           LIMIT 1`.pipe(Effect.orDie);
       return earlier.length > 0;
+    }),
+    hasNewerRound: Effect.fn('RoundStore.hasNewerRound')(function* ({ id, projectId, prNumber }) {
+      const newer = yield* sql`SELECT id FROM rounds
+          WHERE project_id = ${projectId} AND pr_number = ${prNumber} AND id <> ${id}
+            AND rowid > (SELECT rowid FROM rounds WHERE id = ${id})
+          LIMIT 1`.pipe(Effect.orDie);
+      return newer.length > 0;
     }),
     getQuestions: Effect.fn('RoundStore.getQuestions')(function* (projectId) {
       return questionsOf(yield* pastRoundsWithSwipes({ projectId, before: null }));

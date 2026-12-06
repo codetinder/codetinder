@@ -400,89 +400,231 @@ describe('pull requests', () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect('posts a marked comment once, however many comments came first', () => {
-    const marker = '<!-- codetinder:round:x -->';
-    const comments: unknown[] = [
-      // Someone else pasting the marker doesn't stop ours.
-      commentJson(0, { body: marker }),
-      ...Array.from({ length: 120 }, (_comment, index) => commentJson(index + 1)),
-    ];
-    const { github, layer } = withClient({
-      'GET /repos/acme/web/issues/5/comments': request => paged(comments)(request),
-      'POST /repos/acme/web/issues/5/comments': ({ body }) => {
-        const posted = commentJson(500, {
-          body: (JSON.parse(body) as { body: string }).body,
-          performed_via_github_app: { id: 1234 },
-        });
-        comments.push(posted);
-        return { status: 201, json: posted };
-      },
-    });
-    return Effect.gen(function* () {
-      const client = yield* GitHubClient;
-      const post = client.postIdempotentComment({
-        ...repository,
-        prNumber: 5,
-        marker,
-        body: `${marker}\nhello`,
+  it.effect(
+    'upserts a marked comment in place, skipping redundant edits and ignoring spoofed markers',
+    () => {
+      const marker = '<!-- codetinder:pr -->';
+      const comments: Record<string, unknown>[] = [
+        // Someone else (and another app) pasting the marker doesn't stop ours.
+        commentJson(0, { body: `${marker}\nspoofed` }),
+        commentJson(1, { body: `${marker}\nother app`, performed_via_github_app: { id: 9999 } }),
+        ...Array.from({ length: 120 }, (_comment, index) => commentJson(index + 2)),
+      ];
+      const { github, layer } = withClient({
+        'GET /repos/acme/web/issues/5/comments': request => paged(comments)(request),
+        'POST /repos/acme/web/issues/5/comments': ({ body }) => {
+          const posted = commentJson(500, {
+            body: (JSON.parse(body) as { body: string }).body,
+            performed_via_github_app: { id: 1234 },
+          });
+          comments.push(posted);
+          return { status: 201, json: posted };
+        },
+        'PATCH /repos/acme/web/issues/comments/500': ({ body }) => {
+          const existing = comments.find(comment => comment.id === 500)!;
+          existing.body = (JSON.parse(body) as { body: string }).body;
+          return { json: existing };
+        },
       });
-      const first = yield* post;
-      expect(first.url).toContain('issuecomment-500');
-      expect(yield* post).toEqual(first);
-      expect(github.bodies('POST /repos/acme/web/issues/5/comments')).toHaveLength(1);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect('finds only our own marked comment and updates an issue comment when present', () => {
-    const marker = '<!-- codetinder:round:r1 -->';
-    const comments = [
-      commentJson(1, { body: `${marker}\nspoofed` }),
-      commentJson(2, {
-        body: `${marker}\noriginal`,
-        performed_via_github_app: { id: 1234 },
-      }),
-    ];
-    const { github, layer } = withClient({
-      'GET /repos/acme/web/issues/5/comments': paged(comments),
-      'PATCH /repos/acme/web/issues/comments/2': ({ body }) => ({
-        json: commentJson(2, {
-          body: (JSON.parse(body) as { body: string }).body,
-          performed_via_github_app: { id: 1234 },
-        }),
-      }),
-      'PATCH /repos/acme/web/issues/comments/99': { status: 404, json: { message: 'Not Found' } },
-    });
-    return Effect.gen(function* () {
-      const client = yield* GitHubClient;
-      expect(yield* client.findMarkedComment({ ...repository, prNumber: 5, marker })).toEqual(
-        Option.some({
-          id: 2,
-          body: `${marker}\noriginal`,
-          url: 'https://github.com/acme/web/pull/5#issuecomment-2',
-        }),
-      );
-      expect(
-        yield* client.findMarkedComment({
+      return Effect.gen(function* () {
+        const client = yield* GitHubClient;
+        const firstBody = `${marker}\nhello`;
+        const first = yield* client.upsertMarkedComment({
           ...repository,
           prNumber: 5,
-          marker: '<!-- codetinder:round:missing -->',
-        }),
-      ).toEqual(Option.none());
-      expect(
-        yield* client.updateIssueComment({
+          marker,
+          body: firstBody,
+        });
+        expect(first.url).toContain('issuecomment-500');
+        // Identical body skips PATCH and POST.
+        expect(
+          yield* client.upsertMarkedComment({
+            ...repository,
+            prNumber: 5,
+            marker,
+            body: firstBody,
+          }),
+        ).toEqual(first);
+        expect(github.bodies('POST /repos/acme/web/issues/5/comments')).toHaveLength(1);
+        expect(github.bodies('PATCH /repos/acme/web/issues/comments/500')).toHaveLength(0);
+
+        // Different body edits the same comment in place.
+        const secondBody = `${marker}\nupdated`;
+        const second = yield* client.upsertMarkedComment({
           ...repository,
-          commentId: 2,
-          body: `${marker}\nupdated`,
+          prNumber: 5,
+          marker,
+          body: secondBody,
+        });
+        expect(second).toEqual(first);
+        expect(github.bodies('POST /repos/acme/web/issues/5/comments')).toHaveLength(1);
+        expect(github.bodies('PATCH /repos/acme/web/issues/comments/500')).toEqual([
+          { body: secondBody },
+        ]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    'upgrades the most recent own legacy comment and falls back to POST when PATCH returns 404',
+    () => {
+      const marker = '<!-- codetinder:pr -->';
+      const fallbackPrefix = '<!-- codetinder:';
+      const comments: Record<string, unknown>[] = [
+        commentJson(10, {
+          body: '<!-- codetinder:round:old -->\nfirst',
+          performed_via_github_app: { id: 1234 },
         }),
-      ).toEqual(Option.some({ url: 'https://github.com/acme/web/pull/5#issuecomment-2' }));
-      expect(github.bodies('PATCH /repos/acme/web/issues/comments/2')).toEqual([
-        { body: `${marker}\nupdated` },
-      ]);
-      expect(
-        yield* client.updateIssueComment({ ...repository, commentId: 99, body: 'gone' }),
-      ).toEqual(Option.none());
-    }).pipe(Effect.provide(layer));
-  });
+        commentJson(11, {
+          body: '<!-- codetinder:learn:ask-1 -->\nsecond',
+          performed_via_github_app: { id: 1234 },
+        }),
+        commentJson(12, {
+          body: '<!-- codetinder:skip:abc -->\nspoofed',
+          performed_via_github_app: null,
+        }),
+      ];
+      let shouldReturnNotFoundOnPatch = false;
+      const { github, layer } = withClient({
+        'GET /repos/acme/web/issues/5/comments': request => paged(comments)(request),
+        'PATCH /repos/acme/web/issues/comments/11': ({ body }) => {
+          if (shouldReturnNotFoundOnPatch) return { status: 404, json: { message: 'Not Found' } };
+          const existing = comments.find(comment => comment.id === 11)!;
+          existing.body = (JSON.parse(body) as { body: string }).body;
+          return { json: existing };
+        },
+        'POST /repos/acme/web/issues/5/comments': ({ body }) => {
+          const posted = commentJson(501, {
+            body: (JSON.parse(body) as { body: string }).body,
+            performed_via_github_app: { id: 1234 },
+          });
+          comments.push(posted);
+          return { status: 201, json: posted };
+        },
+      });
+      return Effect.gen(function* () {
+        const client = yield* GitHubClient;
+        // Picks most recent own legacy comment (11), ignoring spoofed (12), and upgrades it to marker.
+        const upgraded = yield* client.upsertMarkedComment({
+          ...repository,
+          prNumber: 5,
+          marker,
+          fallbackPrefix,
+          body: `${marker}\nupgraded`,
+        });
+        expect(upgraded.url).toContain('issuecomment-11');
+        expect(github.bodies('PATCH /repos/acme/web/issues/comments/11')).toEqual([
+          { body: `${marker}\nupgraded` },
+        ]);
+        expect(github.bodies('POST /repos/acme/web/issues/5/comments')).toHaveLength(0);
+
+        // When PATCH returns 404 (comment deleted concurrently), falls through to POST.
+        shouldReturnNotFoundOnPatch = true;
+        const recreated = yield* client.upsertMarkedComment({
+          ...repository,
+          prNumber: 5,
+          marker,
+          fallbackPrefix,
+          body: `${marker}\nrecreated`,
+        });
+        expect(recreated.url).toContain('issuecomment-501');
+        expect(github.bodies('POST /repos/acme/web/issues/5/comments')).toEqual([
+          { body: `${marker}\nrecreated` },
+        ]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    'finds only our own marked comment (preferring primary over fallbackPrefix) and updates when present',
+    () => {
+      const marker = '<!-- codetinder:pr -->';
+      const fallbackPrefix = '<!-- codetinder:';
+      const comments = [
+        commentJson(1, { body: `${marker}\nspoofed` }),
+        commentJson(2, {
+          body: '<!-- codetinder:round:r1 -->\nlegacy-1',
+          performed_via_github_app: { id: 1234 },
+        }),
+        commentJson(3, {
+          body: '<!-- codetinder:skip:s1 -->\nlegacy-2',
+          performed_via_github_app: { id: 1234 },
+        }),
+      ];
+      const { github, layer } = withClient({
+        'GET /repos/acme/web/issues/5/comments': request => paged(comments)(request),
+        'PATCH /repos/acme/web/issues/comments/3': ({ body }) => ({
+          json: commentJson(3, {
+            body: (JSON.parse(body) as { body: string }).body,
+            performed_via_github_app: { id: 1234 },
+          }),
+        }),
+        'PATCH /repos/acme/web/issues/comments/99': { status: 404, json: { message: 'Not Found' } },
+      });
+      return Effect.gen(function* () {
+        const client = yield* GitHubClient;
+        // Without fallbackPrefix, primary marker isn't matched by spoofed comment 1.
+        expect(yield* client.findMarkedComment({ ...repository, prNumber: 5, marker })).toEqual(
+          Option.none(),
+        );
+        // Legacy comments that embed the primary marker later in the body don't hijack exact match.
+        comments.splice(
+          1,
+          0,
+          commentJson(20, {
+            body: `<!-- codetinder:skip:s0 -->\nRan \`echo "${marker}"\``,
+            performed_via_github_app: { id: 1234 },
+          }),
+        );
+        // With fallbackPrefix, returns the most recent own legacy comment (3).
+        expect(
+          yield* client.findMarkedComment({ ...repository, prNumber: 5, marker, fallbackPrefix }),
+        ).toEqual(
+          Option.some({
+            id: 3,
+            body: '<!-- codetinder:skip:s1 -->\nlegacy-2',
+            url: 'https://github.com/acme/web/pull/5#issuecomment-3',
+          }),
+        );
+        // Once own comments with primary marker exist, prefers the newest exact match over older/legacy ones.
+        comments.unshift(
+          commentJson(4, {
+            body: `${marker}\nprimary-older`,
+            performed_via_github_app: { id: 1234 },
+          }),
+        );
+        comments.push(
+          commentJson(5, {
+            body: `${marker}\nprimary-newer`,
+            performed_via_github_app: { id: 1234 },
+          }),
+        );
+        expect(
+          yield* client.findMarkedComment({ ...repository, prNumber: 5, marker, fallbackPrefix }),
+        ).toEqual(
+          Option.some({
+            id: 5,
+            body: `${marker}\nprimary-newer`,
+            url: 'https://github.com/acme/web/pull/5#issuecomment-5',
+          }),
+        );
+
+        expect(
+          yield* client.updateIssueComment({
+            ...repository,
+            commentId: 3,
+            body: `${marker}\nupdated`,
+          }),
+        ).toEqual(Option.some({ url: 'https://github.com/acme/web/pull/5#issuecomment-3' }));
+        expect(github.bodies('PATCH /repos/acme/web/issues/comments/3')).toEqual([
+          { body: `${marker}\nupdated` },
+        ]);
+        expect(
+          yield* client.updateIssueComment({ ...repository, commentId: 99, body: 'gone' }),
+        ).toEqual(Option.none());
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });
 
 const commitRoutes = {
