@@ -432,10 +432,12 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
       },
     ],
     [
-      /^GET \/repos\/acme\/web\/issues\/comments\/(\d+)$/,
-      (_request, [, id]) => {
+      /^(GET|PATCH) \/repos\/acme\/web\/issues\/comments\/(\d+)$/,
+      ({ body }, [, method, id]) => {
         const found = comments.find(candidate => candidate.id === Number(id));
-        return found === undefined ? refuse(404, 'Not Found') : answer(commentJson(found));
+        if (found === undefined) return refuse(404, 'Not Found');
+        if (method === 'PATCH') found.body = (JSON.parse(body) as { body: string }).body;
+        return answer(commentJson(found));
       },
     ],
     [

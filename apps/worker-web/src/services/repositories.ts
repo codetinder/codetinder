@@ -44,6 +44,10 @@ export class Repositories extends Context.Service<
       readonly user: SessionUser;
       readonly projectId: GitHubProjectId;
     }) => Effect.Effect<Option.Option<UserRepo>, UnauthorizedError | UpstreamError>;
+    /** Whether `codetinder[bot]` has an active installation on this repository. */
+    readonly isInstalled: (
+      repository: Pick<UserRepo, 'owner' | 'name'>,
+    ) => Effect.Effect<boolean, UpstreamError>;
     /** A token for `codetinder[bot]` on this one repository. None where the app isn't installed. */
     readonly appToken: (
       repository: Pick<UserRepo, 'id' | 'owner' | 'name'>,
@@ -59,6 +63,14 @@ export class Repositories extends Context.Service<
     Effect.gen(function* () {
       const app = yield* GitHubApp;
       const github = yield* GitHubClient;
+
+      const isInstalled = Effect.fn('Repositories.isInstalled')(function* ({
+        owner,
+        name,
+      }: Pick<UserRepo, 'owner' | 'name'>) {
+        const installation = yield* asAppCall(app.getRepoInstallation({ owner, repo: name }));
+        return Option.isSome(installation);
+      });
 
       const appToken = Effect.fn('Repositories.appToken')(function* ({
         id,
@@ -93,6 +105,7 @@ export class Repositories extends Context.Service<
           );
           return Option.filter(found, ({ canRead }) => canRead);
         }),
+        isInstalled,
         appToken,
         accessForRun: Effect.fn('Repositories.accessForRun')(function* ({
           repositoryId,

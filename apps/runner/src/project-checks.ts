@@ -6,6 +6,7 @@ import {
 } from '@codetinder/cli-core';
 import { diagnoseFailure, type EnvironmentFailure, type ProjectConfig } from '@codetinder/core';
 import * as Console from 'effect/Console';
+import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
 
 /** What to tell the developer when a stage fails before any change: the job's setup, not the code. */
@@ -21,9 +22,12 @@ export const PAST_DEADLINE: EnvironmentFailure = {
   outputTail: '',
 };
 
+/** Caps a single formatter invocation so a hung formatter drops the rewrite without eating the job. */
+export const FORMAT_TIMEOUT = Duration.minutes(5);
+
 /**
- * The project's install and test commands, as its config names them, over one sandbox. `install`
- * runs once however often it is asked for, and yields how it failed, if it did.
+ * The project's install, test, and optional format commands, as its config names them, over one
+ * sandbox. `install` runs once however often it is asked for, and yields how it failed, if it did.
  */
 export const makeProjectChecks = Effect.fn('projectChecks.make')(function* (
   root: string,
@@ -49,6 +53,16 @@ export const makeProjectChecks = Effect.fn('projectChecks.make')(function* (
   const runTests = (targetFiles: readonly string[]) =>
     runProjectCommand({ sandbox, command: commands.test, targetFiles });
 
+  const formatCommand = commands.format;
+  const runFormat =
+    formatCommand === undefined
+      ? undefined
+      : (targetFiles: readonly string[]) =>
+          runProjectCommand({ sandbox, command: formatCommand, targetFiles }).pipe(
+            Effect.timeout(FORMAT_TIMEOUT),
+            Effect.option,
+          );
+
   const install = yield* Effect.cached(
     Console.log(`Installing: ${config.install}`).pipe(
       Effect.andThen(runProjectCommand({ sandbox, command: commands.install })),
@@ -60,6 +74,7 @@ export const makeProjectChecks = Effect.fn('projectChecks.make')(function* (
     sandbox,
     install,
     runTests,
+    runFormat,
     /** The tests on the code as it is now, no change made: how they failed, if they did. */
     testBaseline: (targetFiles: readonly string[]) =>
       Console.log(`Testing the code as it is: ${config.test}`).pipe(

@@ -9,11 +9,17 @@ import {
 import {
   AGENT_INSTRUCTION_FILES,
   CODETINDER_WORKFLOW_PATH,
+  defaultGitHubProjectSettings,
+  type GitHubAgentInstructionFile,
+  type GitHubProjectSettings,
+  type GitHubProposalMode,
   type GitHubRepoFile,
   githubComparePrUrl,
   guessToolchain,
   PRINCIPLES_PATH,
   PROJECT_CONFIG_PATH,
+  PROJECT_TEST_HELPER_PATH,
+  type ProjectConfig,
   REMOVAL_PR_BRANCH,
   REMOVAL_PR_TITLE,
   REPO_PRIVATE_KEY_SECRET_NAME,
@@ -27,6 +33,7 @@ import {
   SETUP_PR_TITLE,
   setupGitHubPlan,
   setupPullRequestDescription,
+  type Toolchain,
   WIZARD_COMMAND,
   withConfigPublicKey,
 } from '@codetinder/core';
@@ -41,6 +48,7 @@ import { CliAuthClient, offerToOpen } from './approval';
 import { githubRepoArg, isGhReady, runGh } from './gh';
 import { type GitHubRemote, readPushUrl } from './remotes';
 import { saveKeyArgs, saveRepoPrivateKey, secretsUrl } from './repo-key';
+import { withSpinner } from './spinner';
 
 const indented = (lines: readonly string[]): string => lines.map(line => `  ${line}`).join('\n');
 
@@ -138,23 +146,75 @@ const cloneBase = Effect.fn('setup.cloneBase')(function* (
   return root;
 });
 
+/** Reads a symlink blob target straight from git `HEAD` without following filesystem links. */
+const readGitSymlinkTarget = Effect.fn('setup.readGitSymlinkTarget')(function* (
+  root: string,
+  file: string,
+) {
+  const listed = yield* developerGit(root, [
+    'ls-tree',
+    '--full-tree',
+    '-z',
+    'HEAD',
+    '--',
+    file,
+  ]).pipe(Effect.orElseSucceed(() => ''));
+  const exactEntry = listed.split('\0').find(entry => {
+    const tabIndex = entry.indexOf('\t');
+    return tabIndex !== -1 && entry.slice(tabIndex + 1) === file;
+  });
+  const match = exactEntry === undefined ? null : /^120000 blob ([0-9a-f]+)\t/u.exec(exactEntry);
+  const objectId = match?.[1];
+  if (objectId === undefined) return Option.none<string | undefined>();
+  const target = yield* developerGit(root, ['cat-file', 'blob', objectId]).pipe(Effect.option);
+  if (Option.isNone(target) || target.value.includes('\0')) {
+    return Option.some<string | undefined>(undefined);
+  }
+  return Option.some<string | undefined>(target.value);
+});
+
+const symlinkFile = (target: string | undefined): GitHubRepoFile => ({
+  _tag: 'Symlink',
+  ...(target !== undefined && { target }),
+});
+
 /** A file of the clone. One reached through a symlink isn't followed: it may be outside the clone. */
 const readRepoFile = Effect.fn('setup.readRepoFile')(function* (root: string, file: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const segments = file.split('/');
-  const symlinks = yield* Effect.filter(
-    segments.map((_segment, index) => path.join(root, ...segments.slice(0, index + 1))),
-    location => fs.readLink(location).pipe(Effect.isSuccess),
-  );
-  if (symlinks.length > 0) return { _tag: 'Symlink' } satisfies GitHubRepoFile;
+  const ancestorPrefixes = segments
+    .slice(0, -1)
+    .map((_segment, index) => segments.slice(0, index + 1).join('/'));
+  for (const ancestor of ancestorPrefixes) {
+    const ancestorLocation = path.join(root, ancestor);
+    if (yield* fs.readLink(ancestorLocation).pipe(Effect.isSuccess)) {
+      return { _tag: 'Symlink' } satisfies GitHubRepoFile;
+    }
+    const ancestorInfo = yield* fs.stat(ancestorLocation).pipe(Effect.option);
+    if (
+      Option.isSome(ancestorInfo) &&
+      ancestorInfo.value.type !== 'Directory' &&
+      Option.isSome(yield* readGitSymlinkTarget(root, ancestor))
+    ) {
+      return { _tag: 'Symlink' } satisfies GitHubRepoFile;
+    }
+  }
 
   const location = path.join(root, file);
+  if (yield* fs.readLink(location).pipe(Effect.isSuccess)) {
+    return symlinkFile(Option.getOrUndefined(yield* readGitSymlinkTarget(root, file)));
+  }
+
   const info = yield* fs.stat(location).pipe(Effect.option);
   if (Option.isNone(info)) return { _tag: 'Missing' } satisfies GitHubRepoFile;
   if (info.value.type !== 'File') {
     return yield* userError(`${file} isn't a regular file there, so CodeTinder can't be set up.`);
   }
+  // Under `core.symlinks=false`, git checks out a symlink (mode 120000) as a plain file on disk.
+  const gitSymlink = yield* readGitSymlinkTarget(root, file);
+  if (Option.isSome(gitSymlink)) return symlinkFile(gitSymlink.value);
+
   return Option.match(decodeUtf8(yield* fs.readFile(location)), {
     onNone: (): GitHubRepoFile => ({ _tag: 'NotUtf8' }),
     onSome: (content): GitHubRepoFile => ({ _tag: 'Text', content }),
@@ -172,6 +232,11 @@ type Proposal = {
   )[];
   /** What the developer should know besides: the files left alone, what is theirs to do. */
   readonly notes: readonly string[];
+  /** New `.codetinder/config.json` values shown before confirmation, when creating config. */
+  readonly newSettings?: {
+    readonly values: GitHubProjectSettings;
+    readonly isGuessed: boolean;
+  };
   /** Made for this pull request. Its private half still has to reach GitHub Secrets. */
   readonly newKeyPair?: RepoKeyPair;
   /** Whether the new key pair takes the place of one the repository has. */
@@ -180,13 +245,26 @@ type Proposal = {
   readonly publicKey?: RepoPublicKey | undefined;
 };
 
-const planSetup = Effect.fn('setup.planSetup')(function* (root: string) {
+type SetupSnapshot = {
+  readonly toolchain: Toolchain;
+  readonly existingWorkflow: GitHubRepoFile;
+  readonly existingConfig: GitHubRepoFile;
+  readonly existingPrinciples: GitHubRepoFile;
+  readonly existingTestHelper: GitHubRepoFile;
+  readonly agentInstructions: readonly GitHubAgentInstructionFile[];
+  readonly newKeyPair?: RepoKeyPair;
+  readonly existingPublicKey?: RepoPublicKey;
+};
+
+const readSetupSnapshot = Effect.fn('setup.readSetupSnapshot')(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
-  const instructions = yield* Effect.forEach(AGENT_INSTRUCTION_FILES, path =>
-    readRepoFile(root, path).pipe(
-      Effect.map(file => (file._tag === 'Missing' ? [] : [{ path, file }])),
+  const instructions = yield* Effect.forEach(AGENT_INSTRUCTION_FILES, instructionPath =>
+    readRepoFile(root, instructionPath).pipe(
+      Effect.map(file => (file._tag === 'Missing' ? [] : [{ path: instructionPath, file }])),
     ),
   );
+  const rootFiles = yield* fs.readDirectory(root);
+  const rootPackageJson = yield* readRepoFile(root, 'package.json');
   const existingConfig = yield* readRepoFile(root, PROJECT_CONFIG_PATH);
   const config =
     existingConfig._tag === 'Text' ? decodeProjectConfig(existingConfig.content) : Option.none();
@@ -194,13 +272,48 @@ const planSetup = Effect.fn('setup.planSetup')(function* (root: string) {
   const isKeyMissing =
     existingConfig._tag === 'Missing' || (Option.isSome(config) && existingPublicKey === undefined);
   const newKeyPair = isKeyMissing ? yield* generateRepoKeyPair() : undefined;
-  const plan = setupGitHubPlan({
-    toolchain: guessToolchain(yield* fs.readDirectory(root)),
+  return {
+    toolchain: guessToolchain(
+      rootFiles,
+      rootPackageJson._tag === 'Text' ? { packageJson: rootPackageJson.content } : undefined,
+    ),
     existingWorkflow: yield* readRepoFile(root, CODETINDER_WORKFLOW_PATH),
     existingConfig,
     existingPrinciples: yield* readRepoFile(root, PRINCIPLES_PATH),
+    existingTestHelper: yield* readRepoFile(root, PROJECT_TEST_HELPER_PATH),
     agentInstructions: instructions.flat(),
-    ...(newKeyPair === undefined ? {} : { publicKey: newKeyPair.publicKey }),
+    ...(newKeyPair !== undefined && { newKeyPair }),
+    ...(existingPublicKey !== undefined && { existingPublicKey }),
+  } satisfies SetupSnapshot;
+});
+
+const buildSetupProposal = (
+  {
+    toolchain,
+    existingWorkflow,
+    existingConfig,
+    existingPrinciples,
+    existingTestHelper,
+    agentInstructions,
+    newKeyPair,
+    existingPublicKey,
+  }: SetupSnapshot,
+  settings?: GitHubProjectSettings,
+  isGuessed = true,
+): Proposal => {
+  const resolvedSettings =
+    existingConfig._tag === 'Missing'
+      ? (settings ?? defaultGitHubProjectSettings(toolchain))
+      : undefined;
+  const plan = setupGitHubPlan({
+    toolchain,
+    existingWorkflow,
+    existingConfig,
+    existingPrinciples,
+    existingTestHelper,
+    agentInstructions,
+    ...(newKeyPair !== undefined && { publicKey: newKeyPair.publicKey }),
+    ...(resolvedSettings !== undefined && { settings: resolvedSettings }),
   });
   return {
     branch: SETUP_PR_BRANCH,
@@ -213,10 +326,13 @@ const planSetup = Effect.fn('setup.planSetup')(function* (root: string) {
       ),
       ...(plan.files.length === 0 ? [] : plan.notices),
     ],
-    ...(newKeyPair === undefined ? {} : { newKeyPair }),
+    ...(resolvedSettings !== undefined && {
+      newSettings: { values: resolvedSettings, isGuessed },
+    }),
+    ...(newKeyPair !== undefined && { newKeyPair }),
     publicKey: newKeyPair?.publicKey ?? existingPublicKey,
-  } satisfies Proposal;
-});
+  };
+};
 
 /** A new key pair for a repository that has a configuration: its `publicKey`, and nothing else. */
 const planRotation = Effect.fn('setup.planRotation')(function* (
@@ -266,11 +382,13 @@ const planRemoval = Effect.fn('setup.planRemoval')(function* (root: string, repo
     '--',
     CODETINDER_WORKFLOW_PATH,
     PROJECT_CONFIG_PATH,
+    PROJECT_TEST_HELPER_PATH,
   ]);
   const trackedPaths = new Set(tracked.split('\n'));
   const plan = removalGitHubPlan({
     hasWorkflow: trackedPaths.has(CODETINDER_WORKFLOW_PATH),
     hasConfig: trackedPaths.has(PROJECT_CONFIG_PATH),
+    hasTestHelper: trackedPaths.has(PROJECT_TEST_HELPER_PATH),
   });
   return {
     branch: REMOVAL_PR_BRANCH,
@@ -306,10 +424,74 @@ const describeNewKey = ({
   }`;
 };
 
+const describeSettings = ({
+  values: { install, test, proposal, tone },
+  isGuessed,
+}: NonNullable<Proposal['newSettings']>): string =>
+  `Settings (${PROJECT_CONFIG_PATH}${isGuessed ? ', guessed' : ''}):\n${indented([
+    `install:   ${install}`,
+    `test:      ${test}`,
+    `proposal:  ${proposal}`,
+    `tone:      ${tone}`,
+  ])}`;
+
+const nonEmptyCommand = (value: string) => {
+  const trimmed = value.trim();
+  return trimmed === ''
+    ? Effect.fail('Enter a command, or press Ctrl+C to stop')
+    : Effect.succeed(trimmed);
+};
+
+const PROPOSAL_CHOICES: readonly {
+  readonly title: string;
+  readonly value: GitHubProposalMode;
+}[] = [
+  { title: 'pull-request (open a PR into the branch)', value: 'pull-request' },
+  { title: 'push (commit directly onto the branch)', value: 'push' },
+];
+
+const TONE_CHOICES: readonly {
+  readonly title: string;
+  readonly value: ProjectConfig['tone'];
+}[] = [
+  { title: 'mischievous', value: 'mischievous' },
+  { title: 'plain', value: 'plain' },
+];
+
+const editProjectSettings = Effect.fn('setup.editProjectSettings')(function* (
+  current: GitHubProjectSettings,
+) {
+  const install = yield* Prompt.String({
+    message: 'Install command',
+    default: current.install,
+    validate: nonEmptyCommand,
+  });
+  const test = yield* Prompt.String({
+    message: 'Test command',
+    default: current.test,
+    validate: nonEmptyCommand,
+  });
+  const proposal = yield* Prompt.Select<GitHubProposalMode>({
+    message: 'Proposal mode',
+    choices: [
+      ...PROPOSAL_CHOICES.filter(choice => choice.value === current.proposal),
+      ...PROPOSAL_CHOICES.filter(choice => choice.value !== current.proposal),
+    ],
+  });
+  const tone = yield* Prompt.Select<ProjectConfig['tone']>({
+    message: 'Comment tone',
+    choices: [
+      ...TONE_CHOICES.filter(choice => choice.value === current.tone),
+      ...TONE_CHOICES.filter(choice => choice.value !== current.tone),
+    ],
+  });
+  return { install, test, proposal, tone } satisfies GitHubProjectSettings;
+});
+
 const describeProposal = ({
   remote: { name, repoFullName },
   baseBranch,
-  proposal: { branch, files, notes, newKeyPair, isKeyReplaced = false },
+  proposal: { branch, files, notes, newSettings, newKeyPair, isKeyReplaced = false },
   hasGh,
 }: {
   readonly remote: GitHubRemote;
@@ -320,6 +502,7 @@ const describeProposal = ({
   const sections = [
     `Repository:   ${repoFullName}\nRemote:       ${name}\nBase branch:  ${baseBranch}\nNew branch:   ${branch}`,
     `The pull request will:\n${indented(files.map(({ action, path }) => `${action} ${path}`))}`,
+    ...(newSettings === undefined ? [] : [describeSettings(newSettings)]),
     ...(newKeyPair === undefined ? [] : [describeNewKey({ repoFullName, isKeyReplaced, hasGh })]),
     ...notes,
     `The branch is made in a temporary clone, so your working tree stays as it is. ${
@@ -441,22 +624,25 @@ const openPullRequest = Effect.fn('setup.openPullRequest')(function* ({
   readonly hasGh: boolean;
 }) {
   if (hasGh) {
-    const created = yield* runGh(
-      [
-        'pr',
-        'create',
-        '--repo',
-        githubRepoArg(repoFullName),
-        '--base',
-        baseBranch,
-        '--head',
-        branch,
-        '--title',
-        title,
-        '--body-file',
-        '-',
-      ],
-      body,
+    const created = yield* withSpinner(
+      'Opening pull request…',
+      runGh(
+        [
+          'pr',
+          'create',
+          '--repo',
+          githubRepoArg(repoFullName),
+          '--base',
+          baseBranch,
+          '--head',
+          branch,
+          '--title',
+          title,
+          '--body-file',
+          '-',
+        ],
+        body,
+      ),
     ).pipe(
       Effect.map(output => Option.some(output.trim())),
       Effect.catch(message =>
@@ -510,24 +696,43 @@ export const propose = Effect.fn('setup.propose')(function* (
 ) {
   const { repoFullName } = remote;
   const pushUrl = yield* readPushUrl(remote);
-  yield* Console.log(`Reading ${repoFullName}…`);
-  const { baseBranch, hasBranch } = yield* readRemoteBranches(remote, PROPOSAL_BRANCHES[action]);
-  const root = yield* cloneBase(remote, baseBranch);
-  const proposal: Proposal = yield* (() => {
-    if (action === 'uninstall') return planRemoval(root, repoFullName);
-    if (action === 'rotate-key') return planRotation(root, remote, baseBranch);
-    return planSetup(root);
-  })();
-  const {
-    branch,
-    title,
-    body,
-    files,
-    notes,
-    newKeyPair,
-    isKeyReplaced = false,
-    publicKey,
-  } = proposal;
+  const { baseBranch, hasBranch, root, proposal, setupSnapshot, hasGh } = yield* withSpinner(
+    `Reading ${repoFullName}…`,
+    Effect.gen(function* () {
+      const remoteBranches = yield* readRemoteBranches(remote, PROPOSAL_BRANCHES[action]);
+      const cloneRoot = yield* cloneBase(remote, remoteBranches.baseBranch);
+      const planned: {
+        readonly proposal: Proposal;
+        readonly setupSnapshot: SetupSnapshot | undefined;
+      } = yield* (() => {
+        if (action === 'uninstall') {
+          return planRemoval(cloneRoot, repoFullName).pipe(
+            Effect.map(plannedProposal => ({
+              proposal: plannedProposal,
+              setupSnapshot: undefined,
+            })),
+          );
+        }
+        if (action === 'rotate-key') {
+          return planRotation(cloneRoot, remote, remoteBranches.baseBranch).pipe(
+            Effect.map(plannedProposal => ({
+              proposal: plannedProposal,
+              setupSnapshot: undefined,
+            })),
+          );
+        }
+        return readSetupSnapshot(cloneRoot).pipe(
+          Effect.map(snapshot => ({
+            proposal: buildSetupProposal(snapshot),
+            setupSnapshot: snapshot,
+          })),
+        );
+      })();
+      const ghReady = planned.proposal.files.length === 0 ? false : yield* isGhReady;
+      return { ...remoteBranches, root: cloneRoot, ...planned, hasGh: ghReady };
+    }),
+  );
+  const { branch, title, files, notes, newKeyPair, isKeyReplaced = false, publicKey } = proposal;
   const hasNewKey = newKeyPair !== undefined;
   if (files.length === 0) {
     yield* Console.log(
@@ -545,25 +750,51 @@ export const propose = Effect.fn('setup.propose')(function* (
     } satisfies ProposalOutcome;
   }
 
-  const hasGh = yield* isGhReady;
-  const compareUrl = githubComparePrUrl({
-    repoFullName,
-    baseBranch,
-    headBranch: branch,
-    title,
-    // The body of a rotation names its new key, which isn't the one on a branch that is there already.
-    body: hasBranch ? '' : body,
-  });
   if (hasBranch) {
-    yield* reportExistingBranch({ remote, branch, compareUrl, hasGh });
+    // The body of a rotation names its new key, which isn't the one on a branch that is there already.
+    const existingCompareUrl = githubComparePrUrl({
+      repoFullName,
+      baseBranch,
+      headBranch: branch,
+      title,
+      body: '',
+    });
+    yield* reportExistingBranch({ remote, branch, compareUrl: existingCompareUrl, hasGh });
     return { _tag: 'BranchExists', branch, hasNewKey } satisfies ProposalOutcome;
   }
   yield* Console.log(describeProposal({ remote, baseBranch, proposal, hasGh }));
+  const finalProposal = yield* (() => {
+    if (setupSnapshot === undefined || proposal.newSettings === undefined) {
+      return Effect.succeed(proposal);
+    }
+    const guessedSettings = proposal.newSettings.values;
+    return Effect.gen(function* () {
+      const shouldEdit = yield* Prompt.Confirm({
+        message: 'Edit these guessed settings?',
+        initial: false,
+      });
+      if (!shouldEdit) return proposal;
+      const edited = yield* editProjectSettings(guessedSettings);
+      const updated = buildSetupProposal(setupSnapshot, edited, false);
+      yield* Console.log(describeProposal({ remote, baseBranch, proposal: updated, hasGh }));
+      return updated;
+    });
+  })();
+  const compareUrl = githubComparePrUrl({
+    repoFullName,
+    baseBranch,
+    headBranch: finalProposal.branch,
+    title: finalProposal.title,
+    body: finalProposal.body,
+  });
   if (!(yield* Prompt.Confirm({ message: `Open this pull request on ${repoFullName}?` }))) {
     yield* Console.log('Nothing was pushed.');
     return { _tag: 'Declined' } satisfies ProposalOutcome;
   }
-  yield* pushProposal({ root, repoFullName, pushUrl, proposal });
+  yield* withSpinner(
+    `Pushing ${branch}…`,
+    pushProposal({ root, repoFullName, pushUrl, proposal: finalProposal }),
+  );
   yield* Console.log(`Pushed the branch ${branch}.`);
   // Before anything else can stop the run: the private key is kept nowhere else.
   if (newKeyPair !== undefined) {
@@ -574,7 +805,13 @@ export const propose = Effect.fn('setup.propose')(function* (
       recovery: `To make a new one, delete the branch with \`git push ${remote.name} --delete ${branch}\` and run \`${WIZARD_COMMAND}\` again. Once its pull request is merged, choose "Rotate encryption key" there instead.`,
     });
   }
-  yield* openPullRequest({ repoFullName, baseBranch, proposal, compareUrl, hasGh });
+  yield* openPullRequest({
+    repoFullName,
+    baseBranch,
+    proposal: finalProposal,
+    compareUrl,
+    hasGh,
+  });
   return {
     _tag: 'Pushed',
     baseBranch,

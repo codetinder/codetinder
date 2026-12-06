@@ -2,6 +2,7 @@ import { deriveRepoPublicKey, generateRepoKeyPair } from '@codetinder/cli-core';
 import { REPO_PRIVATE_KEY, testLayer } from '@codetinder/cli-core/testing';
 import {
   AGENT_PROVIDERS,
+  CODETINDER_GITHUB_APP_URL,
   CODETINDER_WORKFLOW_PATH,
   PRINCIPLES_PATH,
   PROJECT_CONFIG_PATH,
@@ -104,11 +105,11 @@ describe('outside a clone of a GitHub repository', () => {
   test('sets a repository up over a git remote with an SSH host alias', () =>
     Effect.gen(function* () {
       const alias = { work: 'git@github-work:ada/engine.git' };
-      // The alias, its repository, yes to the pull request, and no agent for now.
+      // The alias, its repository, keep settings, yes to the pull request, and no agent for now.
       const only = yield* runWizardIn({
         files: FILES,
         remotes: alias,
-        typed: ['down', '', 'ada/engine', 'y', 'n'],
+        typed: ['down', '', 'ada/engine', 'n', 'y', 'n'],
       });
       assert.strictEqual(only.exit._tag, 'Success');
       assert.include(only.branchNames, 'codetinder/setup');
@@ -151,11 +152,11 @@ describe('the repository of a clone', () => {
 
   test('is asked for over several GitHub remotes, the tracked one first', () =>
     Effect.gen(function* () {
-      const first = yield* runWizardIn({ ...FORK, typed: ['', 'y', 'n'] });
+      const first = yield* runWizardIn({ ...FORK, typed: ['', 'n', 'y', 'n'] });
       assert.include(first.output, 'upstream (lin/kernel) (upstream)');
       assert.notInclude(first.output, 'mirror');
       assert.include(first.pullRequest?.line, '--repo github.com/lin/kernel ');
-      const second = yield* runWizardIn({ ...FORK, typed: ['down', '', 'y', 'n'] });
+      const second = yield* runWizardIn({ ...FORK, typed: ['down', '', 'n', 'y', 'n'] });
       assert.include(second.pullRequest?.line, '--repo github.com/ada/engine ');
     }));
 
@@ -165,10 +166,10 @@ describe('the repository of a clone', () => {
       const several = yield* runWizardIn({
         files: FILES,
         remotes: { fork: upstream, origin },
-        typed: ['', 'n'],
+        typed: ['', 'n', 'n'],
       });
       assert.include(several.output, 'Open this pull request on ada/engine?');
-      const only = yield* runWizardIn({ files: FILES, typed: ['n'] });
+      const only = yield* runWizardIn({ files: FILES, typed: ['n', 'n'] });
       assert.notInclude(only.output, 'Which GitHub repository?');
     }));
 });
@@ -211,7 +212,7 @@ describe('a clone that has not fetched the default branch', () => {
       const setUp = yield* runWizardIn({
         ...UNFETCHED,
         files: FILES,
-        typed: ['down', '', 'y', 'n'],
+        typed: ['down', '', 'n', 'y', 'n'],
       });
       assert.include(setUp.output, 'Set up CodeTinder on ada/engine');
       assert.include(setUp.branchNames, 'codetinder/setup');
@@ -229,14 +230,15 @@ describe('a clone that has not fetched the default branch', () => {
 describe('a repository without CodeTinder', () => {
   test('is set up at once, then given an agent with the key it just got', () =>
     Effect.gen(function* () {
-      // Yes to the pull request, then Enter alone connects an agent.
-      const outcome = yield* runWizardIn({ files: FILES, typed: ['y', '', ...CONNECT] });
+      // Keep guessed settings, yes to the pull request, then Enter alone connects an agent.
+      const outcome = yield* runWizardIn({ files: FILES, typed: ['n', 'y', '', ...CONNECT] });
       assert.include(outcome.output, "origin/main doesn't have CodeTinder yet");
       assert.notInclude(outcome.output, MENU);
       assert.include(outcome.output, '(Y/n)');
       const [privateKey = ''] = outcome.savedKeys;
       const { publicKey } = yield* outcome.readConfig('codetinder/setup');
       assert.include(outcome.output, `Public key:  ${publicKey} (new, on codetinder/setup)`);
+      assert.include(outcome.output, CODETINDER_GITHUB_APP_URL);
       yield* assertConnected(outcome, { privateKey });
     }));
 

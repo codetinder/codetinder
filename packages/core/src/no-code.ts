@@ -1,4 +1,4 @@
-/** Extensions of files that hold no code: prose and images. */
+/** Extensions of files that hold no code: prose, images, and config/data files. */
 const NOT_CODE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.md',
   '.mdx',
@@ -13,6 +13,11 @@ const NOT_CODE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.svg',
   '.webp',
   '.ico',
+  '.json',
+  '.jsonc',
+  '.yaml',
+  '.yml',
+  '.toml',
 ]);
 
 const LOCKFILES: ReadonlySet<string> = new Set([
@@ -30,8 +35,8 @@ const LOCKFILES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether a changed file clearly holds no code. A merge request whose files all do has no function
- * to rewrite, so the flow stops before the agent, which is billed per call.
+ * Whether a changed file clearly holds no code. A pull or merge request whose files all do has no
+ * function to rewrite, so the run stops before calling the agent, which is billed per call.
  */
 export const isNotCode = (path: string): boolean => {
   const name = path.split('/').at(-1) ?? path;

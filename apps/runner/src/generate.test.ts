@@ -209,8 +209,19 @@ describe('generate', () => {
 
       assert.strictEqual(prompts.length, 1);
       assert.include(prompts[0], { mode: 'read-only' });
+      assert.include(prompts[0]?.prompt ?? '', 'pull request #7');
+      assert.notInclude((prompts[0]?.prompt ?? '').toLowerCase(), 'merge request');
       assert.include(prompts[0]?.prompt ?? '', '+export function grade(score) {');
       assert.include(output, `https://codetinder.dev/rounds/${ROUND_ID}`);
+
+      const firstHeader = output.indexOf('Testing card 1/4 (Operation first)…');
+      const firstResult = output.indexOf('card 1 (Operation first): passed');
+      const brokenHeader = output.indexOf('Testing card 4/4 (Operation broken)…');
+      const brokenResult = output.indexOf('card 4 (Operation broken): exit 1');
+      assert.isAtLeast(firstHeader, 0);
+      assert.isAbove(firstResult, firstHeader);
+      assert.isAbove(brokenHeader, firstResult);
+      assert.isAbove(brokenResult, brokenHeader);
     }),
   );
 
@@ -374,6 +385,25 @@ describe('generate', () => {
         change: {
           '.codetinder/config.json': JSON.stringify(CONFIG),
           'docs/guide.md': '# Guide\n',
+        },
+      });
+      assert.strictEqual(prompts.length, 0);
+      const [skip] = server.bodiesOf('POST /api/ci/rounds/skip');
+      assert.include(skip, { reason: 'this pull request changes no code' });
+    }),
+  );
+
+  it.live('skips a config-only pull request before asking the agent', () =>
+    Effect.gen(function* () {
+      const { server, prompts } = yield* runGenerate({
+        base: { '.codetinder/config.json': JSON.stringify(CONFIG) },
+        change: {
+          '.codetinder/config.json': JSON.stringify(CONFIG),
+          'package.json': '{"name":"demo"}\n',
+          'tsconfig.jsonc': '{ /* comment */ }\n',
+          'config.yaml': 'port: 8080\n',
+          '.github/workflows/ci.yml': 'name: CI\n',
+          'pyproject.toml': '[project]\nname = "demo"\n',
         },
       });
       assert.strictEqual(prompts.length, 0);

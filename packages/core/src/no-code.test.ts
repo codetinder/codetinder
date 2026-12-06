@@ -14,6 +14,13 @@ describe('isNotCode', () => {
     'apps/web/package-lock.json',
     'Cargo.lock',
     'go.sum',
+    'package.json',
+    'DATA.JSON',
+    'tsconfig.jsonc',
+    'config.yaml',
+    '.github/workflows/ci.yml',
+    'Cargo.toml',
+    'pyproject.TOML',
   ])('is true for %s', path => {
     expect(isNotCode(path)).toBe(true);
   });
@@ -21,11 +28,11 @@ describe('isNotCode', () => {
   it.each([
     'src/index.ts',
     'script.py',
-    'package.json',
-    'config.yaml',
     'Makefile',
     '.md',
+    '.json',
     'docs/readme.md.ts',
+    'config.json.ts',
     'lock',
   ])('is false for %s', path => {
     expect(isNotCode(path)).toBe(false);

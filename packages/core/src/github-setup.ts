@@ -8,10 +8,13 @@ import {
   ProjectConfigSchema,
   type RepoPublicKey,
 } from './project-config';
-import type { RepoFile, SetupFile, SetupPlan, Toolchain } from './setup';
+import type { RepoFile, SetupFile, SetupPlan, Toolchain, WorkspacePackageManager } from './setup';
 
 export const CODETINDER_WORKFLOW_PATH = '.github/workflows/codetinder.yml';
 export const CODETINDER_ACTION_REF = 'codetinder/codetinder@v0';
+export const CODETINDER_GITHUB_APP_URL = 'https://github.com/apps/codetinder';
+export const PROJECT_TEST_HELPER_PATH = '.codetinder/test.mjs';
+export const PROJECT_TEST_HELPER_COMMAND = `node ${PROJECT_TEST_HELPER_PATH}`;
 export const WIZARD_COMMAND = 'npx @codetinder/wizard@latest';
 export const SETUP_PR_BRANCH = 'codetinder/setup';
 export const SETUP_PR_TITLE = 'Add CodeTinder 💘';
@@ -20,7 +23,27 @@ export const REMOVAL_PR_TITLE = 'Remove CodeTinder 💔';
 export const ROTATE_KEY_PR_BRANCH = 'codetinder/rotate-key';
 export const ROTATE_KEY_PR_TITLE = 'Rotate CodeTinder repository key';
 
-export type GitHubRepoFile = RepoFile | { readonly _tag: 'Symlink' };
+export type GitHubRepoFile = RepoFile | { readonly _tag: 'Symlink'; readonly target?: string };
+
+export type GitHubProposalMode = 'pull-request' | 'push';
+
+export type GitHubProjectSettings = {
+  readonly install: string;
+  readonly test: string;
+  readonly proposal: GitHubProposalMode;
+  readonly tone: ProjectConfig['tone'];
+};
+
+export const defaultGitHubProjectSettings = ({
+  install,
+  test,
+  workspaceManager,
+}: Toolchain): GitHubProjectSettings => ({
+  install,
+  test: workspaceManager === undefined ? test : PROJECT_TEST_HELPER_COMMAND,
+  proposal: 'pull-request',
+  tone: 'mischievous',
+});
 
 export type GitHubAgentInstructionFile = {
   readonly path: string;
@@ -73,10 +96,10 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch') ||
       (github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.event.pull_request.head.ref, 'codetinder/')) ||
-      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) && contains(github.event.comment.body, 'round'))
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) && (contains(github.event.comment.body, '@codetinder round') || contains(github.event.comment.body, '@codetinder[bot] round') || contains(github.event.comment.body, '/codetinder round')))
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -92,15 +115,189 @@ const ProjectConfigJsonSchema = Schema.fromJsonString(ProjectConfigSchema, { spa
 const formatProjectConfig = (config: ProjectConfig): string =>
   `${Schema.encodeSync(ProjectConfigJsonSchema)(config)}\n`;
 
-const renderGitHubProjectConfig = (toolchain: Toolchain, publicKey?: RepoPublicKey): string =>
+const WORKSPACE_TEST_COMMANDS: Readonly<
+  Record<WorkspacePackageManager, { readonly binary: string; readonly filterFlag: string }>
+> = {
+  pnpm: { binary: 'pnpm', filterFlag: '--filter' },
+  npm: { binary: 'npm', filterFlag: '--workspace' },
+  yarn: { binary: 'yarn', filterFlag: 'workspace' },
+};
+
+/** Zero-dependency Node script that scopes monorepo tests to packages holding target files. */
+export const renderWorkspaceTestHelper = (workspaceManager: WorkspacePackageManager): string => {
+  const { binary, filterFlag } = WORKSPACE_TEST_COMMANDS[workspaceManager];
+  return `// Runs tests only for the workspace package(s) holding CODETINDER_TARGET_FILES /
+// CODETINDER_TARGET_FILE, falling back to the full test command when no target files are given.
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const FULL_TEST_COMMAND = ['${binary}', ['test']];
+const packageTestCommand = packageName => ['${binary}', ['${filterFlag}', packageName, 'test']];
+
+const readManifest = directory => {
+  const manifestPath = join(directory, 'package.json');
+  if (!existsSync(manifestPath)) return undefined;
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    return typeof manifest === 'object' && manifest !== null && !Array.isArray(manifest)
+      ? manifest
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const hasTestScript = manifest => {
+  const { scripts } = manifest;
+  return (
+    typeof scripts === 'object' &&
+    scripts !== null &&
+    typeof scripts.test === 'string' &&
+    scripts.test.trim() !== ''
+  );
+};
+
+const readNamedPackage = directory => {
+  const manifest = readManifest(directory);
+  if (manifest === undefined) return undefined;
+  if (typeof manifest.name !== 'string' || manifest.name.trim() === '') return undefined;
+  return { name: manifest.name, hasTestScript: hasTestScript(manifest) };
+};
+
+const findNearestPackage = (directory, repoRoot) => {
+  if (directory === repoRoot || dirname(directory) === directory) return undefined;
+  return readNamedPackage(directory) ?? findNearestPackage(dirname(directory), repoRoot);
+};
+
+export const resolveTargets = (files, repoRoot) => {
+  const root = resolve(repoRoot);
+  const packagesByName = new Map();
+  const rootFiles = new Set();
+  for (const file of files) {
+    if (file === '') continue;
+    const absolutePath = resolve(root, file);
+    const fromRoot = relative(root, absolutePath);
+    if (fromRoot === '' || fromRoot === '..' || fromRoot.startsWith(\`..\${sep}\`)) continue;
+    const nearestPackage = findNearestPackage(dirname(absolutePath), root);
+    if (nearestPackage === undefined) {
+      rootFiles.add(fromRoot);
+      continue;
+    }
+    if (!packagesByName.has(nearestPackage.name)) {
+      packagesByName.set(nearestPackage.name, nearestPackage);
+    }
+  }
+  return { packages: [...packagesByName.values()], rootFiles: [...rootFiles] };
+};
+
+const parseFileList = rawValue => {
+  const parsed = (() => {
+    try {
+      return JSON.parse(rawValue);
+    } catch {
+      return rawValue.split(/\\r?\\n/).filter(line => line !== '');
+    }
+  })();
+  if (!Array.isArray(parsed) || !parsed.every(entry => typeof entry === 'string')) {
+    throw new Error('CODETINDER_TARGET_FILES must be a JSON array of paths, or one path per line');
+  }
+  return parsed;
+};
+
+export const readTargetFiles = ({
+  CODETINDER_TARGET_FILE: targetFile,
+  CODETINDER_TARGET_FILES: targetFileList,
+}) => [
+  ...(targetFile ? [targetFile] : []),
+  ...(targetFileList ? parseFileList(targetFileList) : []),
+];
+
+const runCommand = ([command, args], cwd) => {
+  const outcome = spawnSync(command, args, { cwd, stdio: 'inherit' });
+  if (outcome.error !== undefined) {
+    process.stderr.write(\`Failed to run \${command}: \${outcome.error.message}\\n\`);
+    process.exit(1);
+  }
+  if (outcome.status !== 0) {
+    process.exit(outcome.status ?? 1);
+  }
+};
+
+const scriptPath = fileURLToPath(import.meta.url);
+const isMain =
+  import.meta.main ?? (process.argv[1] !== undefined && resolve(process.argv[1]) === scriptPath);
+
+if (isMain) {
+  const repoRoot = resolve(dirname(scriptPath), '..');
+  const targetFiles = readTargetFiles(process.env);
+  if (targetFiles.length === 0) {
+    runCommand(FULL_TEST_COMMAND, repoRoot);
+    process.exit(0);
+  }
+
+  const { packages, rootFiles } = resolveTargets(targetFiles, repoRoot);
+  if (rootFiles.length > 0) {
+    const rootManifest = readManifest(repoRoot);
+    if (rootManifest !== undefined && hasTestScript(rootManifest)) {
+      runCommand(FULL_TEST_COMMAND, repoRoot);
+      process.exit(0);
+    }
+    process.stdout.write(
+      \`No tests to run: \${rootFiles.length} file(s) outside workspace packages and root package.json has no test script.\\n\`,
+    );
+  } else if (packages.length === 0) {
+    process.stdout.write('No tests to run: no workspace package holds the target file(s).\\n');
+  }
+
+  for (const { name, hasTestScript: hasTests } of packages) {
+    if (!hasTests) {
+      process.stdout.write(\`No tests to run: \${name} has no test script.\\n\`);
+      continue;
+    }
+    runCommand(packageTestCommand(name), repoRoot);
+  }
+}
+`;
+};
+
+const renderGitHubProjectConfig = (
+  { install, test, proposal, tone }: GitHubProjectSettings,
+  publicKey?: RepoPublicKey,
+): string =>
   formatProjectConfig({
     version: 1,
-    install: toolchain.install,
-    test: toolchain.test,
-    proposal: 'pull-request',
-    tone: 'mischievous',
-    ...(publicKey === undefined ? {} : { publicKey }),
+    install,
+    test,
+    proposal,
+    tone,
+    ...(publicKey !== undefined && { publicKey }),
   });
+
+/** Resolves a relative POSIX symlink target within the repo root, or `undefined` if it escapes. */
+const resolveRepoSymlinkTarget = (linkPath: string, rawTarget: string): string | undefined => {
+  if (
+    rawTarget === '' ||
+    rawTarget.startsWith('/') ||
+    rawTarget.endsWith('/') ||
+    rawTarget.includes('\0') ||
+    rawTarget.includes('\\')
+  ) {
+    return undefined;
+  }
+  const resolvedSegments = linkPath.split('/').slice(0, -1);
+  for (const segment of rawTarget.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') {
+      if (resolvedSegments.length === 0) return undefined;
+      resolvedSegments.pop();
+      continue;
+    }
+    resolvedSegments.push(segment);
+  }
+  return resolvedSegments.length === 0 ? undefined : resolvedSegments.join('/');
+};
 
 const tryDecodeProjectConfig = (content: string): ProjectConfig | undefined => {
   try {
@@ -134,17 +331,21 @@ export const setupGitHubPlan = ({
   existingWorkflow,
   existingConfig,
   existingPrinciples,
+  existingTestHelper = { _tag: 'Missing' },
   agentInstructions,
   actionRef = CODETINDER_ACTION_REF,
   publicKey,
+  settings,
 }: {
   readonly toolchain: Toolchain;
   readonly existingWorkflow: GitHubRepoFile;
   readonly existingConfig: GitHubRepoFile;
   readonly existingPrinciples: GitHubRepoFile;
+  readonly existingTestHelper?: GitHubRepoFile;
   readonly agentInstructions: readonly GitHubAgentInstructionFile[];
   readonly actionRef?: string;
   readonly publicKey?: RepoPublicKey;
+  readonly settings?: GitHubProjectSettings;
 }): SetupPlan => {
   const files: SetupFile[] = [];
   const untouched: { readonly path: string; readonly reason: string; readonly advice: string }[] =
@@ -171,11 +372,32 @@ export const setupGitHubPlan = ({
   }
 
   if (existingConfig._tag === 'Missing') {
+    const projectSettings = settings ?? defaultGitHubProjectSettings(toolchain);
     files.push({
       path: PROJECT_CONFIG_PATH,
       action: 'create',
-      content: renderGitHubProjectConfig(toolchain, publicKey),
+      content: renderGitHubProjectConfig(projectSettings, publicKey),
     });
+    if (
+      toolchain.workspaceManager !== undefined &&
+      projectSettings.test.includes(PROJECT_TEST_HELPER_PATH)
+    ) {
+      if (existingTestHelper._tag === 'Missing') {
+        files.push({
+          path: PROJECT_TEST_HELPER_PATH,
+          action: 'create',
+          content: renderWorkspaceTestHelper(toolchain.workspaceManager),
+        });
+      } else if (existingTestHelper._tag === 'Text') {
+        notices.push(`Existing \`${PROJECT_TEST_HELPER_PATH}\` is kept as is.`);
+      } else {
+        untouched.push({
+          path: PROJECT_TEST_HELPER_PATH,
+          reason: existingTestHelper._tag === 'Symlink' ? IS_SYMLINK : NOT_UTF8,
+          advice: `Create \`${PROJECT_TEST_HELPER_PATH}\` manually.`,
+        });
+      }
+    }
   } else if (existingConfig._tag === 'Text') {
     if (publicKey !== undefined) {
       const parsed = tryDecodeProjectConfig(existingConfig.content);
@@ -211,34 +433,49 @@ export const setupGitHubPlan = ({
     notices.push(`Existing \`${PRINCIPLES_PATH}\` is kept as is.`);
   }
 
-  const realTextInstructions = agentInstructions.filter(
-    (
-      entry,
-    ): entry is {
-      readonly path: string;
-      readonly file: { readonly _tag: 'Text'; readonly content: string };
-    } => entry.file._tag === 'Text',
-  );
-  if (realTextInstructions.length === 0 && agentInstructions.length === 0) {
+  if (agentInstructions.length === 0) {
     files.push({ path: 'AGENTS.md', action: 'create', content: newAgentsFile() });
   } else {
+    const updatedInstructionPaths = new Set<string>();
+    const alreadyPointedInstructionPaths = new Set<string>();
     for (const { path, file } of agentInstructions) {
-      if (file._tag !== 'Text') {
-        untouched.push({
-          path,
-          reason: file._tag === 'Symlink' ? IS_SYMLINK : NOT_UTF8,
-          advice: `Point your agents at \`${PRINCIPLES_PATH}\` there yourself.`,
-        });
+      if (file._tag !== 'Text') continue;
+      const updated = withPointer(file.content);
+      if (updated === undefined) {
+        alreadyPointedInstructionPaths.add(path);
         continue;
       }
-      const updated = withPointer(file.content);
-      if (updated === undefined) continue;
+      updatedInstructionPaths.add(path);
       files.push({
         path,
         action: 'update',
         content: updated,
         added: pointerSection(),
         summary: 'adds a section',
+      });
+    }
+    for (const { path, file } of agentInstructions) {
+      if (file._tag === 'Text') continue;
+      const resolvedTarget =
+        file._tag === 'Symlink' && file.target !== undefined
+          ? resolveRepoSymlinkTarget(path, file.target)
+          : undefined;
+      if (resolvedTarget !== undefined && updatedInstructionPaths.has(resolvedTarget)) {
+        notices.push(
+          `\`${path}\` is a symlink to \`${resolvedTarget}\`, which this pull request updates.`,
+        );
+        continue;
+      }
+      if (resolvedTarget !== undefined && alreadyPointedInstructionPaths.has(resolvedTarget)) {
+        notices.push(
+          `\`${path}\` is a symlink to \`${resolvedTarget}\`, which already points to \`${PRINCIPLES_PATH}\`.`,
+        );
+        continue;
+      }
+      untouched.push({
+        path,
+        reason: file._tag === 'Symlink' ? IS_SYMLINK : NOT_UTF8,
+        advice: `Point your agents at \`${PRINCIPLES_PATH}\` there yourself.`,
       });
     }
   }
@@ -251,6 +488,8 @@ const GITHUB_FILE_PURPOSE: Readonly<Record<string, string>> = {
     'GitHub Actions workflow that runs CodeTinder on pull requests (and `@codetinder round` comments) and learns from your swipes when you press **Done**',
   [PROJECT_CONFIG_PATH]:
     'project settings (install command, test command, proposal mode, tone, and repository public key; commands are guessed, review and tweak if needed)',
+  [PROJECT_TEST_HELPER_PATH]:
+    'workspace test helper that runs only the `test` script of the package(s) holding `CODETINDER_TARGET_FILES` (falling back to the full test command when no target files are given)',
   [PRINCIPLES_PATH]: 'your coding principles document, updated after each swiped round',
 };
 
@@ -274,15 +513,16 @@ ${[
   ),
 ].join('\n')}
 ${notices.map(notice => `\nℹ️ ${notice}\n`).join('')}
-### Next step (one time)
+### Next steps (one time)
 
-Connect your coding agent if you haven't already in the wizard (your credential is encrypted locally with this repository's public key; \`${REPO_PRIVATE_KEY_SECRET_NAME}\` lives only in GitHub Secrets, so \`codetinder.dev\` stores only ciphertext):
+1. Install the [CodeTinder GitHub App](${CODETINDER_GITHUB_APP_URL}) on this repository if it isn't installed already (it does not request \`secrets\` or \`workflows\` write access).
+2. Connect your coding agent if you haven't already in the wizard (your credential is encrypted locally with this repository's public key; \`${REPO_PRIVATE_KEY_SECRET_NAME}\` lives only in GitHub Secrets, so \`codetinder.dev\` stores only ciphertext):
 
 \`\`\`sh
 ${WIZARD_COMMAND}
 \`\`\`
 
-Once this PR is merged and \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is set, every new pull request (or any \`@codetinder round\` comment) will deal cards to swipe!
+Once this PR is merged, the [CodeTinder GitHub App](${CODETINDER_GITHUB_APP_URL}) is installed, and \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is set, every new pull request (or any \`@codetinder round\` comment) will deal cards to swipe!
 `;
 
 /** Pull request description for rotating `publicKey` in `.codetinder/config.json` without touching workflow files. */
@@ -301,13 +541,16 @@ export type RemovalGitHubPlan = {
 export const removalGitHubPlan = ({
   hasWorkflow,
   hasConfig,
+  hasTestHelper = false,
 }: {
   readonly hasWorkflow: boolean;
   readonly hasConfig: boolean;
+  readonly hasTestHelper?: boolean;
 }): RemovalGitHubPlan => ({
   filesToDelete: [
     ...(hasWorkflow ? [CODETINDER_WORKFLOW_PATH] : []),
     ...(hasConfig ? [PROJECT_CONFIG_PATH] : []),
+    ...(hasTestHelper ? [PROJECT_TEST_HELPER_PATH] : []),
   ],
 });
 

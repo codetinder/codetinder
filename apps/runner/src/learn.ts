@@ -3,6 +3,7 @@ import type { CiLearnProposePayload, CiLearnStartSuccess } from '@codetinder/api
 import {
   checkoutPullRequest,
   messageOfCause,
+  readPlainFile,
   readPrinciplesDoc,
   readProjectConfig,
   readPullRequestChanges,
@@ -13,6 +14,7 @@ import {
   applyLearnAnswer,
   applyWrittenRuleEdits,
   citationsOf,
+  diagnoseFailure,
   diffPrinciples,
   type EnvironmentFailure,
   evidenceOnDoc,
@@ -190,6 +192,7 @@ const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
       diff,
       mergeRequestFiles: files,
       principles,
+      platform: 'github',
       ...(previousFailure === undefined ? {} : { previousFailure }),
     });
     const reply = yield* driver.runPrompt({
@@ -218,25 +221,90 @@ const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
       } as const;
     }
     const targetFiles = patches.map(({ path }) => path);
-    yield* Console.log(`Testing the rewrite of ${targetFiles.map(oneLine).join(', ')}`);
-    const { exitCode, outputTail } = yield* withPatches(
+    const { runFormat } = checks;
+    const originalsByPath =
+      runFormat === undefined
+        ? undefined
+        : new Map(
+            yield* Effect.forEach(targetFiles, file =>
+              readPlainFile(root, file).pipe(
+                Effect.map(
+                  read =>
+                    [
+                      file,
+                      Option.isSome(read) && read.value._tag === 'Text'
+                        ? read.value.content
+                        : undefined,
+                    ] as const,
+                ),
+              ),
+            ),
+          );
+    return yield* withPatches(
       root,
       patches,
-      checks.runTests(targetFiles),
+      Effect.gen(function* () {
+        const effectivePatches = yield* Effect.gen(function* () {
+          if (runFormat === undefined || originalsByPath === undefined) {
+            return Result.succeed(patches);
+          }
+          yield* Console.log(`Formatting the rewrite of ${targetFiles.map(oneLine).join(', ')}`);
+          const formatOutcome = yield* runFormat(targetFiles);
+          if (Option.isNone(formatOutcome)) {
+            return Result.fail('the format command timed out');
+          }
+          if (formatOutcome.value.exitCode !== 0) {
+            const reason =
+              diagnoseFailure(formatOutcome.value.outputTail)._tag === 'TimedOut'
+                ? 'the format command timed out'
+                : `the format command failed with exit code ${formatOutcome.value.exitCode}`;
+            return Result.fail(reason);
+          }
+          const reread = yield* Effect.forEach(targetFiles, file =>
+            readPlainFile(root, file).pipe(Effect.map(read => ({ file, read }))),
+          );
+          const unreadable = reread.find(
+            ({ read }) => Option.isNone(read) || read.value._tag === 'NotUtf8',
+          );
+          if (unreadable !== undefined) {
+            return Result.fail(`the format command left ${oneLine(unreadable.file)} unreadable`);
+          }
+          return Result.succeed(
+            reread.flatMap(({ file, read }) =>
+              Option.isSome(read) &&
+              read.value._tag === 'Text' &&
+              read.value.content !== originalsByPath.get(file)
+                ? [{ path: file, content: read.value.content }]
+                : [],
+            ),
+          );
+        });
+        if (Result.isFailure(effectivePatches)) {
+          return { _tag: 'Settled', rewrite: dropped(effectivePatches.failure) } as const;
+        }
+        if (effectivePatches.success.length === 0) {
+          return { _tag: 'Settled', rewrite: UNCHANGED } as const;
+        }
+        const testedFiles = effectivePatches.success.map(({ path }) => path);
+        yield* Console.log(`Testing the rewrite of ${testedFiles.map(oneLine).join(', ')}`);
+        const { exitCode, outputTail } = yield* checks.runTests(testedFiles);
+        if (exitCode !== 0) {
+          return { _tag: 'TestsFailed', targetFiles: testedFiles, outputTail } as const;
+        }
+        return {
+          _tag: 'Settled',
+          rewrite: {
+            outcome: {
+              _tag: 'Applied',
+              summary: summaryOf(reply),
+              files: testedFiles,
+              testCommand: oneLine(config.test),
+            },
+            patches: effectivePatches.success,
+          } satisfies Rewrite,
+        } as const;
+      }),
     );
-    if (exitCode !== 0) return { _tag: 'TestsFailed', targetFiles, outputTail } as const;
-    return {
-      _tag: 'Settled',
-      rewrite: {
-        outcome: {
-          _tag: 'Applied',
-          summary: summaryOf(reply),
-          files: targetFiles,
-          testCommand: oneLine(config.test),
-        },
-        patches,
-      } satisfies Rewrite,
-    } as const;
   });
 
   const first = yield* tryRewrite();

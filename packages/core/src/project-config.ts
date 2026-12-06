@@ -24,6 +24,12 @@ export const ProjectConfigSchema = Schema.Struct({
   test: Schema.NonEmptyString.annotate({
     description: "Shell command that runs the project's tests, run from the repo root",
   }),
+  format: Schema.optionalKey(
+    Schema.NonEmptyString.annotate({
+      description:
+        'Optional shell command that formats rewritten files before tests run, run from the repo root',
+    }),
+  ),
   proposal: Schema.Literals(['merge-request', 'pull-request', 'push']).annotate({
     description:
       'How learn delivers its change: a PR/MR into the branch, or a commit pushed onto it',

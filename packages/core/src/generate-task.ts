@@ -5,7 +5,12 @@ import { type Principle, principlesFor, rulesOf } from './principles';
 import type { Question } from './questions';
 import { GenerateAnswerSchema, MAX_BOUNDARY_CARDS } from './round';
 import { evidence } from './swipes';
-import { renderPrinciples, type Task } from './tasks';
+import {
+  CHANGE_REQUEST_TERMS,
+  type ChangeRequestPlatform,
+  renderPrinciples,
+  type Task,
+} from './tasks';
 
 /** A question's swipes so far, as evidence for and against its principle. */
 const renderTally = ({ supports, opposes }: Question) => {
@@ -60,13 +65,16 @@ export const generateTask = ({
   mergeRequestFiles,
   principles: allPrinciples,
   questions,
+  platform = 'gitlab',
 }: {
   mergeRequestIid: number;
   diff: string;
   mergeRequestFiles: readonly string[];
   principles: readonly Principle[];
   questions: readonly Question[];
+  platform?: ChangeRequestPlatform;
 }): Task<typeof GenerateAnswerSchema> => {
+  const { noun, refPrefix, sourceBranch } = CHANGE_REQUEST_TERMS[platform];
   const principles = principlesFor(allPrinciples, languagesOf(mergeRequestFiles));
   const settledIds = new Set(rulesOf(allPrinciples).map(({ id }) => id));
   const restingQuestions = questions.filter(({ roundsSinceJudged }) =>
@@ -76,10 +84,10 @@ export const generateTask = ({
     ({ id, roundsSinceJudged }) => !settledIds.has(id) && !isResting(roundsSinceJudged),
   );
   return {
-    instructions: `# Generate a CodeTinder round for merge request !${mergeRequestIid}
+    instructions: `# Generate a CodeTinder round for ${noun} ${refPrefix}${mergeRequestIid}
 
-CodeTinder learns a developer's code taste from swipes. A round is one function from this merge
-request, shown as cards: each card is the function with one small change, and the developer
+CodeTinder learns a developer's code taste from swipes. A round is one function from this ${noun},
+shown as cards: each card is the function with one small change, and the developer
 swipes like ("I prefer the after") or dislike ("I prefer the original"). They judge the code
 alone: the principle behind a card is never shown to them.
 
@@ -87,12 +95,12 @@ So each card is a controlled experiment on one question of taste. A card that ch
 can't tell which one the developer reacted to; a card nobody could hold an opinion on wastes a
 swipe; a card that changes behaviour is a bug.
 
-The merge request's source branch is checked out.
+The ${noun}'s ${sourceBranch} is checked out.
 
 ## Pick the function
 
-1. Read the merge request's diff below.
-2. Pick ONE function the merge request adds or changes whose style is open to taste (branching,
+1. Read the ${noun}'s diff below.
+2. Pick ONE function the ${noun} adds or changes whose style is open to taste (branching,
    naming, data flow, error handling) and with room for at least 4 different changes. Skip
    trivial functions and generated code. Among those, prefer the function whose changes can ask
    worthwhile, varied questions that are not resting (see the questions below): a function that

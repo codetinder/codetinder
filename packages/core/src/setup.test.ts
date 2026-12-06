@@ -79,11 +79,72 @@ describe('guessToolchain', () => {
       ['yarn.lock'],
       ['bun.lock'],
       ['go.mod'],
-    ].map(guessToolchain);
+    ].map(fileNames => guessToolchain(fileNames));
     for (const { install, test } of toolchains) {
       expect(`${install}\n${test}`).not.toMatch(/^\w+=|\/tmp|--store-dir|--cache-folder/m);
     }
     expect(guessToolchain(['pnpm-lock.yaml']).test).toBe('pnpm test');
+  });
+
+  it('detects pnpm workspaces from pnpm-workspace.yaml only when pnpm is selected', () => {
+    expect(guessToolchain(['pnpm-lock.yaml', 'pnpm-workspace.yaml'])).toEqual({
+      ...PNPM_COMMANDS,
+      allowedDomains: ['registry.npmjs.org'],
+      workspaceManager: 'pnpm',
+    });
+    expect(guessToolchain(['package-lock.json', 'pnpm-workspace.yaml'])).toEqual({
+      install: 'npm ci',
+      test: 'npm test',
+      allowedDomains: ['registry.npmjs.org'],
+    });
+  });
+
+  it('detects npm and yarn workspaces from package.json workspaces', () => {
+    expect(
+      guessToolchain(['package-lock.json', 'package.json'], {
+        packageJson: JSON.stringify({ workspaces: ['packages/*'] }),
+      }),
+    ).toEqual({
+      install: 'npm ci',
+      test: 'npm test',
+      allowedDomains: ['registry.npmjs.org'],
+      workspaceManager: 'npm',
+    });
+    expect(
+      guessToolchain(['yarn.lock', 'package.json'], {
+        packageJson: JSON.stringify({ workspaces: { packages: ['apps/*'] } }),
+      }),
+    ).toEqual({
+      install: 'yarn install --frozen-lockfile',
+      test: 'yarn test',
+      allowedDomains: ['registry.yarnpkg.com', 'repo.yarnpkg.com', 'registry.npmjs.org'],
+      workspaceManager: 'yarn',
+    });
+    expect(
+      guessToolchain(['package-lock.json', 'package.json'], {
+        packageJson: JSON.stringify({ workspaces: [] }),
+      }),
+    ).toEqual({
+      install: 'npm ci',
+      test: 'npm test',
+      allowedDomains: ['registry.npmjs.org'],
+    });
+    expect(
+      guessToolchain(['package-lock.json', 'package.json'], { packageJson: '{not json' }),
+    ).toEqual({
+      install: 'npm ci',
+      test: 'npm test',
+      allowedDomains: ['registry.npmjs.org'],
+    });
+    // pnpm ignores package.json workspaces and requires pnpm-workspace.yaml.
+    expect(
+      guessToolchain(['pnpm-lock.yaml', 'package.json'], {
+        packageJson: JSON.stringify({ workspaces: ['packages/*'] }),
+      }),
+    ).toEqual({
+      ...PNPM_COMMANDS,
+      allowedDomains: ['registry.npmjs.org'],
+    });
   });
 });
 

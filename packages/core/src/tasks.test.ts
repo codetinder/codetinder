@@ -28,6 +28,25 @@ describe('rewriteTask', () => {
     expect(printed).toContain('## The diff');
     expect(printed).toContain(sampleDiff);
     expect(printed).toContain('- early-returns (strong): Return early.');
+    expect(printed).toContain('# Rewrite merge request !3');
+  });
+
+  it('uses pull request wording and #N reference on GitHub', () => {
+    const printed = renderTask(
+      rewriteTask({
+        mergeRequestIid: 9,
+        diff: sampleDiff,
+        mergeRequestFiles,
+        principles,
+        platform: 'github',
+      }),
+    );
+    expect(printed).toContain('# Rewrite pull request #9');
+    expect(printed).toContain("The pull request's head branch is checked out.");
+    expect(printed).toContain('Touch only code the pull request adds or changes');
+    expect(printed).toContain('reports the result in the pull request comment.');
+    expect(printed.toLowerCase()).not.toContain('merge request');
+    expect(printed).not.toContain('!9');
   });
 
   it("shows only the General principles and the sections of the merge request's languages", () => {

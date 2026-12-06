@@ -5,12 +5,29 @@ import * as Atom from 'effect/reactivity/Atom';
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const location = vi.hoisted(() => {
+const { location, storageEntries } = vi.hoisted(() => {
+  const entries = new Map<string, string>();
+  const localStorage: Storage = {
+    get length() {
+      return entries.size;
+    },
+    clear: () => entries.clear(),
+    getItem: key => entries.get(key) ?? null,
+    key: index => [...entries.keys()][index] ?? null,
+    removeItem: key => {
+      entries.delete(key);
+    },
+    setItem: (key, value) => {
+      entries.set(key, value);
+    },
+  };
   const stub = { origin: 'https://codetinder.test', assign: vi.fn() };
-  vi.stubGlobal('window', { location: stub });
-  return stub;
+  vi.stubGlobal('window', { location: stub, localStorage });
+  return { location: stub, storageEntries: entries };
 });
 
+import { makeRepo } from '../test-support';
+import { readCachedRepos, reconcileCacheUser, writeCachedRepos } from './repoCache';
 import { logoutAtom, signInUrl, startSignIn } from './session';
 import { toastManager } from './toasts';
 
@@ -29,12 +46,23 @@ const logout = async () => {
 beforeEach(() => {
   vi.restoreAllMocks();
   location.assign.mockReset();
+  storageEntries.clear();
 });
+
+const seedCache = () => {
+  reconcileCacheUser('gh:1');
+  writeCachedRepos('gh:1', {
+    appInstallUrl: 'https://github.com/apps/codetinder/installations/new',
+    repos: [makeRepo()],
+  });
+};
 
 describe('startSignIn', () => {
   it("leaves for the Worker's sign-in, to come back to the page it began on", () => {
+    seedCache();
     startSignIn('/rounds/AAAAbbbb1234');
 
+    expect(storageEntries.size).toBe(0);
     expect(location.assign).toHaveBeenCalledExactlyOnceWith(
       '/auth/github/start?returnTo=%2Frounds%2FAAAAbbbb1234',
     );
@@ -48,22 +76,28 @@ describe('startSignIn', () => {
 });
 
 describe('logoutAtom', () => {
-  it('leaves for the landing page once signed out', async () => {
+  it('leaves for the landing page once signed out and clears cached repos', async () => {
+    seedCache();
     respond = () => new Response(null, { status: 204 });
     await logout();
+    expect(storageEntries.size).toBe(0);
     expect(location.assign).toHaveBeenCalledOnce();
   });
 
-  it('counts a session that already ended as signed out', async () => {
+  it('counts a session that already ended as signed out and clears cached repos', async () => {
+    seedCache();
     respond = () => Response.json({ code: 'UnauthorizedError', message: 'gone' }, { status: 401 });
     await logout();
+    expect(storageEntries.size).toBe(0);
     expect(location.assign).toHaveBeenCalledOnce();
   });
 
-  it('stays, and says so, when the sign-out was not answered', async () => {
+  it('stays, keeps the cache, and says so when the sign-out was not answered', async () => {
+    seedCache();
     const addToast = vi.spyOn(toastManager, 'add').mockReturnValue('toast');
     respond = () => new Response('down', { status: 503 });
     await logout();
+    expect(readCachedRepos('gh:1')).toBeDefined();
     expect(location.assign).not.toHaveBeenCalled();
     expect(addToast).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ title: "Couldn't sign you out" }),

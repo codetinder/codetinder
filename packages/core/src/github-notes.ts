@@ -8,6 +8,7 @@ import { PRINCIPLES_PATH, type Rule, rulesOf } from './principles';
 import type { ProjectConfig } from './project-config';
 import type { Round } from './round';
 import type { EnvironmentFailure } from './sandbox-diagnosis';
+import { tallyVerdicts, type Verdicts } from './swipes';
 
 export const roundCommentMarker = (roundId: string): string =>
   `<!-- codetinder:round:${roundId} -->`;
@@ -16,11 +17,21 @@ export const learnCommentMarker = (askId: string): string => `<!-- codetinder:le
 
 export const skipCommentMarker = (headSha: string): string => `<!-- codetinder:skip:${headSha} -->`;
 
-const formatSentence = (sentence: string): string => {
-  const trimmed = sentence.trim();
+const formatSentence = (rawSentence: string): string => {
+  const trimmed = rawSentence.trim();
   const capitalized = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
   return /[.!?…]$/.test(capitalized) ? capitalized : `${capitalized}.`;
 };
+
+const formatClause = (rawClause: string): string => {
+  const withoutTrailingPunctuation = rawClause.trim().replace(/[.!?…]+$/u, '');
+  return /^[A-Z][a-z]/u.test(withoutTrailingPunctuation)
+    ? withoutTrailingPunctuation.charAt(0).toLowerCase() + withoutTrailingPunctuation.slice(1)
+    : withoutTrailingPunctuation;
+};
+
+export const roundNoteTone = (commentBody: string): ProjectConfig['tone'] =>
+  commentBody.split('\n')[1]?.startsWith('💘') === true ? 'mischievous' : 'plain';
 
 export const githubRoundNote = ({
   tone,
@@ -78,6 +89,62 @@ Or scan to open it on your phone:
 ${qr}
 
 After swiping, press **Done**: CodeTinder learns from the swipes and proposes a rewrite of this pull request in that style. For a fresh round on the latest commit, comment ${command}.`;
+};
+
+export const githubCompletedRoundNote = ({
+  tone,
+  round,
+  roundId,
+  url,
+  swipes,
+  delivery,
+}: {
+  readonly tone: ProjectConfig['tone'];
+  readonly round: Pick<Round, 'target' | 'cards'>;
+  readonly roundId: string;
+  readonly url: string;
+  readonly swipes: readonly { readonly verdicts: Verdicts }[];
+  readonly delivery?: GitHubDelivery;
+}): string => {
+  const plural = (count: number, singular: string) =>
+    `${count} ${count === 1 ? singular : `${singular}s`}`;
+  const symbol = code(round.target.symbol);
+  const file = code(round.target.file);
+  const command = code('@codetinder round');
+  const tallies = tallyVerdicts(round, swipes);
+  const swipedCards = tallies.filter(({ likes, dislikes }) => likes + dislikes > 0).length;
+  const totalLikes = tallies.reduce((sum, { likes }) => sum + likes, 0);
+  const totalDislikes = tallies.reduce((sum, { dislikes }) => sum + dislikes, 0);
+  const swipeSummary =
+    swipedCards === 0
+      ? `${plural(round.cards.length, 'card')} (no swipes recorded).`
+      : `${swipedCards}/${round.cards.length} ${round.cards.length === 1 ? 'card' : 'cards'} swiped (${plural(totalLikes, 'like')}, ${plural(totalDislikes, 'dislike')}).`;
+  const statusLine = (() => {
+    if (delivery === undefined) {
+      return tone === 'mischievous'
+        ? 'No changes needed — your code and principles already matched.'
+        : 'No changes needed; principles and code already matched.';
+    }
+    if (delivery._tag === 'PullRequest') {
+      return `Proposed changes in **[#${delivery.number}](${delivery.url})**.`;
+    }
+    return `Pushed changes as ${code(delivery.sha.slice(0, 7))}.`;
+  })();
+  const heading =
+    tone === 'mischievous'
+      ? `💘 **Round learned: ${symbol}** · ${file}`
+      : `**CodeTinder round learned: ${symbol}** · ${file}`;
+  const footer =
+    tone === 'mischievous'
+      ? `[View round →](${url}) · Want another go? Comment ${command} for fresh cards.`
+      : `[View round →](${url}) · Comment ${command} for a fresh round.`;
+
+  return `${roundCommentMarker(roundId)}
+${heading}
+
+${swipeSummary} ${statusLine}
+
+${footer}`;
 };
 
 const URL_CREDENTIALS = /(\/\/)[^\s/@]+:[^\s/@]*@/g;
@@ -190,18 +257,22 @@ const writtenRuleLines = (updates: readonly WrittenRuleUpdate[]): string => {
 const rewriteSection = (tone: ProjectConfig['tone'], rewrite: RewriteOutcome): string => {
   if (rewrite._tag === 'Applied') {
     const fileList = rewrite.files.map(code).join(', ');
-    return tone === 'mischievous'
-      ? `Rewrote ${fileList} to match (${plain(rewrite.summary)}). Verified with ${code(rewrite.testCommand)}.`
-      : `Rewrote ${fileList}: ${plain(rewrite.summary)}. Passed ${code(rewrite.testCommand)}.`;
+    if (tone === 'mischievous') {
+      const clause = formatClause(plain(rewrite.summary));
+      const detail = clause === '' ? '' : ` (${clause})`;
+      return `Rewrote ${fileList} to match${detail}. Verified with ${code(rewrite.testCommand)}.`;
+    }
+    return `Rewrote ${fileList}: ${formatSentence(plain(rewrite.summary))} Passed ${code(rewrite.testCommand)}.`;
   }
   if (rewrite._tag === 'Unchanged') {
     return tone === 'mischievous'
       ? 'Your changed code already fits your principles. Nothing to rewrite.'
       : 'No code changes were needed to match the principles.';
   }
+  const reason = formatClause(plain(rewrite.reason));
   return tone === 'mischievous'
-    ? `Skipped the code rewrite (${plain(rewrite.reason)}), but kept your learned principles.`
-    : `Code rewrite was dropped (${plain(rewrite.reason)}); principles update was kept.`;
+    ? `Skipped the code rewrite (${reason}), but kept your learned principles.`
+    : `Code rewrite was dropped (${reason}); principles update was kept.`;
 };
 
 export type GitHubDelivery =

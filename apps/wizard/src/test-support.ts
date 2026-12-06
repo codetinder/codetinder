@@ -16,21 +16,73 @@ import {
   REPO_PRIVATE_KEY_SECRET_NAME,
 } from '@codetinder/core';
 import { assert } from '@effect/vitest';
+import type * as Cause from 'effect/Cause';
 import * as Command from 'effect/cli/Command';
 import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as FetchHttpClient from 'effect/http/FetchHttpClient';
 import * as Layer from 'effect/Layer';
+import * as Option from 'effect/Option';
 import * as Path from 'effect/Path';
 import * as ChildProcess from 'effect/process/ChildProcess';
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
+import * as Queue from 'effect/Queue';
 import * as Schema from 'effect/Schema';
 import * as Stdio from 'effect/Stdio';
 import * as Stream from 'effect/Stream';
+import * as Terminal from 'effect/Terminal';
 import { WizardLayer, wizard } from './app';
 import { ApprovalPollInterval } from './approval';
 
+const ESC = String.fromCodePoint(0x1b);
+const ERASE_LINE_TOKENS = new RegExp(`(\\n|\\r${ESC}\\[2K|${ESC}\\[2K\\r)`);
+
+/** Applies CR + erase-line escapes so assertions check what remains visible on exit. */
+export const renderVisibleScreen = (raw: string): string => {
+  const lines = [''];
+  for (const token of raw.split(ERASE_LINE_TOKENS)) {
+    if (token === '\n') {
+      lines.push('');
+    } else if (token === `\r${ESC}[2K` || token === `${ESC}[2K\r`) {
+      lines[lines.length - 1] = '';
+    } else {
+      lines[lines.length - 1] = `${lines.at(-1) ?? ''}${token}`;
+    }
+  }
+  return lines.join('\n');
+};
+
+const CTRL_U: Terminal.UserInput = {
+  input: Option.none(),
+  key: { name: 'u', ctrl: true, meta: false, shift: false },
+};
+
+const wizardTerminal = Effect.fn(function* (typed: readonly string[]) {
+  if (!typed.includes('ctrl+u')) return yield* typingTerminal(typed);
+  const key = (input: string, name: string): Terminal.UserInput => ({
+    input: Option.some(input),
+    key: { name, ctrl: false, meta: false, shift: false },
+  });
+  const inputs = typed.flatMap((token): readonly Terminal.UserInput[] => {
+    if (token === 'ctrl+u') return [CTRL_U];
+    if (token === 'down') return [key('', 'down')];
+    if (token === 'y' || token === 'n') return [key(token, token)];
+    return [...[...token].map(letter => key(letter, letter)), key('', 'return')];
+  });
+  const keys = yield* Queue.make<Terminal.UserInput, Cause.Done>();
+  yield* Queue.offerAll(keys, inputs);
+  yield* Queue.end(keys);
+  const screen: string[] = [];
+  const terminal = Terminal.make({
+    columns: Effect.succeed(200),
+    rows: Effect.succeed(50),
+    readInput: Effect.succeed(keys),
+    readLine: Effect.fail(new Terminal.QuitError({})),
+    display: text => Effect.sync(() => void screen.push(text)),
+  });
+  return { layer: Layer.succeed(Terminal.Terminal, terminal), screen };
+});
 export const ORIGIN_URL = 'git@github.com:ada/engine.git';
 export const SECRETS_URL = 'https://github.com/ada/engine/settings/secrets/actions';
 export const SAVE_KEY_LINE = `gh secret set ${REPO_PRIVATE_KEY_SECRET_NAME} --repo github.com/ada/engine`;
@@ -231,7 +283,9 @@ export const runWizardIn = Effect.fn(function* ({
   yield* git(dir, ['init', '--quiet', '--bare', `--initial-branch=${defaultBranch}`, bare]);
   yield* git(dir, ['init', '--quiet', `--initial-branch=${defaultBranch}`, checkout]);
   yield* Effect.forEach(Object.entries(symlinks), ([name, target]) =>
-    fs.symlink(target, path.join(checkout, name)),
+    fs
+      .makeDirectory(path.dirname(path.join(checkout, name)), { recursive: true })
+      .pipe(Effect.andThen(fs.symlink(target, path.join(checkout, name)))),
   );
   yield* Effect.forEach(Object.entries(remotes), ([name, url]) =>
     git(checkout, ['remote', 'add', name, url]),
@@ -329,7 +383,7 @@ export const runWizardIn = Effect.fn(function* ({
   });
 
   const before = yield* snapshot(checkout);
-  const { layer: terminalLayer, screen } = yield* typingTerminal(typed);
+  const { layer: terminalLayer, screen } = yield* wizardTerminal(typed);
   const { requests, layer: codeTinderLayer } = fakeCodeTinder();
   const exit = yield* Command.runWith(wizard, { version: 'test' })([]).pipe(
     Effect.provide(
@@ -347,7 +401,11 @@ export const runWizardIn = Effect.fn(function* ({
     ),
     Effect.exit,
   );
-  const output = `${yield* consoleText}\n${screen.join('')}`;
+  const logged = yield* consoleText;
+  const rawScreen = screen.join('');
+  const output = `${logged}\n${rawScreen}`;
+  assert.notMatch(logged, /[\u2800-\u28ff]/u);
+  assert.notMatch(renderVisibleScreen(rawScreen), /[\u2800-\u28ff]/u);
 
   // Whatever was asked for, the developer's own checkout is as it was. Only a fetch they chose
   // changes its `.git`.
@@ -371,6 +429,7 @@ export const runWizardIn = Effect.fn(function* ({
     exit,
     failure: JSON.stringify(exit),
     output,
+    rawScreen,
     ran,
     requests,
     branchNames: (yield* bareGit('for-each-ref', '--format=%(refname:short)')).split('\n'),

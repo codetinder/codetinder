@@ -54,10 +54,37 @@ export const renderPrinciples = (principles: readonly Principle[]) =>
         )
         .join('\n\n');
 
+export type ChangeRequestPlatform = 'gitlab' | 'github';
+
+export const CHANGE_REQUEST_TERMS: Readonly<
+  Record<
+    ChangeRequestPlatform,
+    {
+      readonly noun: string;
+      readonly refPrefix: '!' | '#';
+      readonly sourceBranch: string;
+      readonly note: string;
+    }
+  >
+> = {
+  gitlab: {
+    noun: 'merge request',
+    refPrefix: '!',
+    sourceBranch: 'source branch',
+    note: 'merge request note',
+  },
+  github: {
+    noun: 'pull request',
+    refPrefix: '#',
+    sourceBranch: 'head branch',
+    note: 'pull request comment',
+  },
+};
+
 export const RewriteAnswerSchema = Schema.Struct({
   summary: Schema.NonEmptyString.annotate({
     description:
-      'What the code changes are and why, in one or two sentences, for the merge request note. Never whether tests or checks ran or passed: CodeTinder runs them after you and reports them itself',
+      'What the code changes are and why, in one or two sentences, for the review comment. Never whether tests or checks ran or passed: CodeTinder runs them after you and reports them itself',
   }),
   appliedPrincipleIds: Schema.Array(Schema.NonEmptyString).annotate({
     description: 'The ids of the principles the rewrite applied',
@@ -65,13 +92,9 @@ export const RewriteAnswerSchema = Schema.Struct({
 });
 export type RewriteAnswer = typeof RewriteAnswerSchema.Type;
 
-/**
- * What every rewrite must hold to, whatever it rewrites: change only what the principles call for,
- * keep the project compiling, and find every use of a symbol by reading before removing it. The
- * tests can't be the only check: a runner that strips types passes over a broken build, and a diff
- * or a grep's ranked snippets don't show every use of a name.
- */
-export const REWRITE_SAFETY_RULES = `- Change only what the principles call for. No unrelated tidying: don't remove an import,
+const rewriteSafetyRules = (
+  platform: ChangeRequestPlatform,
+) => `- Change only what the principles call for. No unrelated tidying: don't remove an import,
   variable or function you think is unused, and don't rename, reorder or reformat what no principle
   covers.
 - Every edit must leave the project compiling and its behaviour exactly as it was. The project's
@@ -85,7 +108,15 @@ export const REWRITE_SAFETY_RULES = `- Change only what the principles call for.
   imported or defined.
 - Your summary describes only the code changes you made and why. Never say whether tests, the
   typecheck or any other check ran or passed: you can't run them, and CodeTinder runs them itself
-  and reports the result in the merge request note.`;
+  and reports the result in the ${CHANGE_REQUEST_TERMS[platform].note}.`;
+
+/**
+ * What every rewrite must hold to, whatever it rewrites: change only what the principles call for,
+ * keep the project compiling, and find every use of a symbol by reading before removing it. The
+ * tests can't be the only check: a runner that strips types passes over a broken build, and a diff
+ * or a grep's ranked snippets don't show every use of a name.
+ */
+export const REWRITE_SAFETY_RULES = rewriteSafetyRules('gitlab');
 
 /** The retry's closing line: what to do with a rewrite whose check failed. */
 export const REWRITE_RETRY_FIX =
@@ -102,16 +133,20 @@ export const rewriteTask = ({
   mergeRequestFiles,
   principles,
   previousFailure,
+  platform = 'gitlab',
 }: {
   mergeRequestIid: number;
   diff: string;
   mergeRequestFiles: readonly string[];
   principles: readonly Principle[];
   previousFailure?: string;
-}): Task<typeof RewriteAnswerSchema> => ({
-  instructions: `# Rewrite merge request !${mergeRequestIid} in the project's style
+  platform?: ChangeRequestPlatform;
+}): Task<typeof RewriteAnswerSchema> => {
+  const { noun, refPrefix, sourceBranch } = CHANGE_REQUEST_TERMS[platform];
+  return {
+    instructions: `# Rewrite ${noun} ${refPrefix}${mergeRequestIid} in the project's style
 
-The merge request's source branch is checked out. Rewrite the code it adds or changes (the diff is
+The ${noun}'s ${sourceBranch} is checked out. Rewrite the code it adds or changes (the diff is
 below) to follow the project's coding principles.
 
 ## The diff
@@ -137,10 +172,11 @@ ${REWRITE_RETRY_FIX}
 }
 ## How to rewrite
 
-- Edit the files in place with your tools. Touch only code the merge request adds or changes,
+- Edit the files in place with your tools. Touch only code the ${noun} adds or changes,
   and never tests, test or build config, manifests or lockfiles: those edits are undone.
-${REWRITE_SAFETY_RULES}
+${rewriteSafetyRules(platform)}
 - Apply a "General" principle to every file, a language's only to that language's files.
 - Apply a "strong" principle wherever it fits, a "tentative" one only where it clearly helps.`,
-  answerSchema: RewriteAnswerSchema,
-});
+    answerSchema: RewriteAnswerSchema,
+  };
+};

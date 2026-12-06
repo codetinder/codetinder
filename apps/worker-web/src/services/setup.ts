@@ -125,13 +125,14 @@ export class Setup extends Context.Service<
       const agentAuth = yield* AgentAuth;
       const appInstallUrl = yield* AppInstallUrlConfig;
 
+      const notInstalledError = (fullName: string) =>
+        new NotFoundError({
+          message: `CodeTinder's GitHub App isn't installed on ${fullName}. Install it at ${appInstallUrl}.`,
+        });
+
       const requireInstalled = Effect.fnUntraced(function* (repo: UserRepo) {
         const token = yield* repositories.appToken(repo);
-        if (Option.isNone(token)) {
-          return yield* new NotFoundError({
-            message: `CodeTinder's GitHub App isn't installed on ${repo.fullName}. Install it at ${appInstallUrl}.`,
-          });
-        }
+        if (Option.isNone(token)) return yield* notInstalledError(repo.fullName);
         return token.value;
       });
 
@@ -196,25 +197,41 @@ export class Setup extends Context.Service<
 
         getRepo: Effect.fn('Setup.getRepo')(function* (request) {
           const repo = yield* repositories.findForUser(request);
-          yield* requireInstalled(repo);
           const { accessToken: token } = request.user;
-          const [progress, principles, recentRounds, storedAuth] = yield* Effect.all(
+          const projectId = toProjectId(repo.id);
+          const [, reads] = yield* Effect.all(
             [
-              asUserCall(github.getSetupProgress({ token, repos: [repo] })),
-              asUserCall(
-                github.readFile({
-                  token,
-                  owner: repo.owner,
-                  repo: repo.name,
-                  path: PRINCIPLES_PATH,
-                  ref: repo.defaultBranch,
-                }),
+              repositories.isInstalled(repo).pipe(
+                Effect.filterOrFail(
+                  isAppInstalled => isAppInstalled,
+                  () => notInstalledError(repo.fullName),
+                ),
               ),
-              store.listRounds(toProjectId(repo.id), RECENT_ROUNDS),
-              agentAuth.getSummary(toProjectId(repo.id)),
+              // Keep the app-installation 404 authoritative if a user-token read fails on an uninstalled repo.
+              Effect.result(
+                Effect.all(
+                  [
+                    asUserCall(github.getSetupProgress({ token, repos: [repo] })),
+                    asUserCall(
+                      github.readFile({
+                        token,
+                        owner: repo.owner,
+                        repo: repo.name,
+                        path: PRINCIPLES_PATH,
+                        ref: repo.defaultBranch,
+                      }),
+                    ),
+                    store.listRounds(projectId, RECENT_ROUNDS),
+                    agentAuth.getSummary(projectId),
+                  ],
+                  { concurrency: 'unbounded' },
+                ),
+              ),
             ],
             { concurrency: 'unbounded' },
           );
+          if (Result.isFailure(reads)) return yield* reads.failure;
+          const [progress, principles, recentRounds, storedAuth] = reads.success;
           return {
             repo: toSummary(repo, progress.get(repo.id)),
             principles: principlesView(

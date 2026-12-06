@@ -1,6 +1,9 @@
+import { Button } from '@base-ui/react/button';
+import { cn } from '@codetinder/ui';
 import { CodeHeart } from '@codetinder/ui/react';
 import { useAtom } from '@effect/atom-react';
-import type { ReactNode } from 'react';
+import { ArrowsClockwiseIcon, HeartBreakIcon } from '@phosphor-icons/react';
+import { type ReactNode, useId } from 'react';
 import { siteUrl } from '../config';
 import { logoutAtom } from '../state/session';
 
@@ -12,6 +15,66 @@ export const leadClass =
   'mt-2 mb-[clamp(1.5rem,4vw,2.25rem)] max-w-[44ch] text-[1.15rem] font-semibold text-balance text-wine';
 export const quietLinkClass =
   'inline-flex items-center gap-[0.35rem] font-semibold text-wine hover:text-lipstick hover:underline hover:underline-offset-[0.2em] [&_svg]:flex-none';
+
+export type SyncProps = {
+  readonly isRefreshing?: boolean;
+  readonly hasRefreshError?: boolean;
+  readonly onRefresh?: () => void;
+};
+
+/** Revalidates dashboard data on demand and shows when a background refresh is in flight. */
+export const RefreshControl = ({
+  isRefreshing = false,
+  onRefresh,
+  className,
+}: {
+  readonly isRefreshing?: boolean;
+  readonly onRefresh?: () => void;
+  readonly className?: string;
+}) => {
+  const labelId = useId();
+  if (onRefresh === undefined && !isRefreshing) return null;
+  return (
+    <span className={cn('inline-flex items-center', className)}>
+      <Button
+        type="button"
+        className="inline-flex min-h-11 cursor-pointer items-center gap-[0.4rem] rounded-pill bg-white/55 px-4 text-[0.95rem] font-semibold whitespace-nowrap text-wine transition-[background-color,color,scale] duration-[160ms] ease-out hover:not-data-[disabled]:bg-card hover:not-data-[disabled]:text-lipstick active:not-data-[disabled]:scale-[0.96] data-[disabled]:cursor-default data-[disabled]:opacity-75 motion-reduce:transition-none [&_svg]:size-[1.05em] [&_svg]:flex-none"
+        disabled={isRefreshing || onRefresh === undefined}
+        focusableWhenDisabled
+        aria-labelledby={labelId}
+        {...(onRefresh !== undefined && { onClick: onRefresh })}
+      >
+        <ArrowsClockwiseIcon
+          weight="bold"
+          className={cn(isRefreshing && 'motion-safe:animate-spin')}
+          aria-hidden="true"
+        />
+        <span id={labelId}>{isRefreshing ? 'Refreshing…' : 'Refresh'}</span>
+      </Button>
+      <span role="status" className="sr-only">
+        {isRefreshing ? 'Refreshing from GitHub.' : ''}
+      </span>
+    </span>
+  );
+};
+
+/** Subtle inline warning kept above cached dashboard data when background revalidation fails. */
+export const RefreshErrorNotice = ({ className }: { readonly className?: string }) => (
+  <p
+    role="status"
+    className={cn(
+      'flex items-start gap-2 rounded-[12px] border border-petal bg-petal-wash px-4 py-2.5 text-[0.95rem] font-semibold text-pretty text-wine',
+      className,
+    )}
+  >
+    <HeartBreakIcon
+      className="h-[1lh] w-4 flex-none text-lipstick"
+      weight="fill"
+      aria-hidden="true"
+    />
+    <span>GitHub didn't answer this time — showing your saved snapshot.</span>
+  </p>
+);
 
 const SignOut = () => {
   const [result, logout] = useAtom(logoutAtom);

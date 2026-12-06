@@ -128,6 +128,17 @@ export type PullRequestsMethods = {
   readonly postIdempotentComment: (
     comment: PrAccess & { readonly marker: string; readonly body: string },
   ) => Effect.Effect<{ readonly url: string }, GitHubError>;
+  /** Finds the comment of ours that carries `marker`, if one still exists. */
+  readonly findMarkedComment: (
+    comment: PrAccess & { readonly marker: string },
+  ) => Effect.Effect<
+    Option.Option<{ readonly id: number; readonly body: string; readonly url: string }>,
+    GitHubError
+  >;
+  /** Replaces an existing issue comment's body; returns none when the comment is gone. */
+  readonly updateIssueComment: (
+    comment: RepoAccess & { readonly commentId: number; readonly body: string },
+  ) => Effect.Effect<Option.Option<{ readonly url: string }>, GitHubError>;
   /** Closes an open pull request without merging it. */
   readonly closePullRequest: (pullRequest: PrAccess) => Effect.Effect<void, GitHubError>;
 };
@@ -157,128 +168,169 @@ export const findOpenPr = Effect.fnUntraced(function* (
 export const pullRequests = (
   api: GitHubApi,
   { appId }: { readonly appId: string },
-): PullRequestsMethods => ({
-  getPullRequest: Effect.fn('GitHubClient.getPullRequest')(function* ({ prNumber, ...repository }) {
-    const found = yield* missingAsNone(
-      api.json(
+): PullRequestsMethods => {
+  const findOwnMarkedComment = (repository: RepoAccess, prNumber: number, marker: string) =>
+    api
+      .pages(
         repository.token,
-        HttpClientRequest.get(`${repoPath(repository)}/pulls/${prNumber}`),
-        PullRequestSchema,
-      ),
-    );
-    if (Option.isNone(found)) return Option.none();
-    const pullRequest = found.value;
-    if (typeof pullRequest.merged_at !== 'string') {
-      return Option.some(toPullRequest(pullRequest, undefined));
-    }
-    const { data } = yield* api.json(
-      repository.token,
-      HttpClientRequest.post('/graphql').pipe(
-        HttpClientRequest.bodyJsonUnsafe({
-          query: MERGE_COMMIT_QUERY,
-          variables: { owner: repository.owner, name: repository.repo, number: prNumber },
-        }),
-      ),
-      MergeCommitAnswerSchema,
-    );
-    const mergeCommit = data?.repository?.pullRequest?.mergeCommit;
-    if (mergeCommit === undefined || mergeCommit === null) {
-      return yield* new GitHubUnavailableError({
-        message: `GitHub didn't name the commit #${prNumber} was merged as`,
-      });
-    }
-    return Option.some(toPullRequest(pullRequest, mergeCommit.oid));
-  }),
-
-  findOpenPrByBranch: Effect.fn('GitHubClient.findOpenPrByBranch')(branch =>
-    findOpenPr(api, branch),
-  ),
-
-  listPullRequestFiles: Effect.fn('GitHubClient.listPullRequestFiles')(function* ({
-    prNumber,
-    ...repository
-  }) {
-    const files = yield* api.pages(
-      repository.token,
-      HttpClientRequest.get(`${repoPath(repository)}/pulls/${prNumber}/files`),
-      ChangedFilesSchema,
-      page => page,
-    );
-    return files.filter(({ status }) => status !== 'removed').map(({ filename }) => filename);
-  }),
-
-  getIssueComment: Effect.fn('GitHubClient.getIssueComment')(function* ({
-    commentId,
-    ...repository
-  }) {
-    const comment = yield* missingAsNone(
-      api.json(
-        repository.token,
-        HttpClientRequest.get(`${repoPath(repository)}/issues/comments/${commentId}`),
-        IssueCommentSchema,
-      ),
-    );
-    return Option.map(comment, ({ issue_url, body, user }) => ({
-      issueNumber: Number(issue_url.slice(issue_url.lastIndexOf('/') + 1)),
-      body: body ?? '',
-      username: user?.login,
-    }));
-  }),
-
-  hasWritePermission: Effect.fn('GitHubClient.hasWritePermission')(function* ({
-    username,
-    ...repository
-  }) {
-    const collaborator = yield* missingAsNone(
-      api.json(
-        repository.token,
-        HttpClientRequest.get(
-          `${repoPath(repository)}/collaborators/${encodeURIComponent(username)}/permission`,
+        HttpClientRequest.get(`${repoPath(repository)}/issues/${prNumber}/comments`),
+        Schema.Array(IssueCommentSchema),
+        page => page,
+      )
+      .pipe(
+        Effect.map(comments =>
+          // Anyone can paste a marker, so only a comment this app wrote counts.
+          comments.find(
+            comment =>
+              String(comment.performed_via_github_app?.id) === appId &&
+              comment.body?.includes(marker) === true,
+          ),
         ),
-        CollaboratorPermissionSchema,
-      ),
-    );
-    return Option.exists(collaborator, ({ permission }) => WRITE_PERMISSIONS.has(permission));
-  }),
+      );
 
-  postIdempotentComment: Effect.fn('GitHubClient.postIdempotentComment')(function* ({
-    prNumber,
-    marker,
-    body,
-    ...repository
-  }) {
-    const commentsPath = `${repoPath(repository)}/issues/${prNumber}/comments`;
-    const comments = yield* api.pages(
-      repository.token,
-      HttpClientRequest.get(commentsPath),
-      Schema.Array(IssueCommentSchema),
-      page => page,
-    );
-    // Anyone can paste a marker, so only a comment this app wrote counts.
-    const posted = comments.find(
-      comment =>
-        String(comment.performed_via_github_app?.id) === appId &&
-        comment.body?.includes(marker) === true,
-    );
-    if (posted !== undefined) return { url: posted.html_url };
-    const created = yield* api.json(
-      repository.token,
-      HttpClientRequest.post(commentsPath).pipe(HttpClientRequest.bodyJsonUnsafe({ body })),
-      IssueCommentSchema,
-    );
-    return { url: created.html_url };
-  }),
+  return {
+    getPullRequest: Effect.fn('GitHubClient.getPullRequest')(function* ({
+      prNumber,
+      ...repository
+    }) {
+      const found = yield* missingAsNone(
+        api.json(
+          repository.token,
+          HttpClientRequest.get(`${repoPath(repository)}/pulls/${prNumber}`),
+          PullRequestSchema,
+        ),
+      );
+      if (Option.isNone(found)) return Option.none();
+      const pullRequest = found.value;
+      if (typeof pullRequest.merged_at !== 'string') {
+        return Option.some(toPullRequest(pullRequest, undefined));
+      }
+      const { data } = yield* api.json(
+        repository.token,
+        HttpClientRequest.post('/graphql').pipe(
+          HttpClientRequest.bodyJsonUnsafe({
+            query: MERGE_COMMIT_QUERY,
+            variables: { owner: repository.owner, name: repository.repo, number: prNumber },
+          }),
+        ),
+        MergeCommitAnswerSchema,
+      );
+      const mergeCommit = data?.repository?.pullRequest?.mergeCommit;
+      if (mergeCommit === undefined || mergeCommit === null) {
+        return yield* new GitHubUnavailableError({
+          message: `GitHub didn't name the commit #${prNumber} was merged as`,
+        });
+      }
+      return Option.some(toPullRequest(pullRequest, mergeCommit.oid));
+    }),
 
-  closePullRequest: Effect.fn('GitHubClient.closePullRequest')(function* ({
-    prNumber,
-    ...repository
-  }) {
-    yield* api.json(
-      repository.token,
-      HttpClientRequest.patch(`${repoPath(repository)}/pulls/${prNumber}`).pipe(
-        HttpClientRequest.bodyJsonUnsafe({ state: 'closed' }),
-      ),
-      PullRequestSchema,
-    );
-  }),
-});
+    findOpenPrByBranch: Effect.fn('GitHubClient.findOpenPrByBranch')(branch =>
+      findOpenPr(api, branch),
+    ),
+
+    listPullRequestFiles: Effect.fn('GitHubClient.listPullRequestFiles')(function* ({
+      prNumber,
+      ...repository
+    }) {
+      const files = yield* api.pages(
+        repository.token,
+        HttpClientRequest.get(`${repoPath(repository)}/pulls/${prNumber}/files`),
+        ChangedFilesSchema,
+        page => page,
+      );
+      return files.filter(({ status }) => status !== 'removed').map(({ filename }) => filename);
+    }),
+
+    getIssueComment: Effect.fn('GitHubClient.getIssueComment')(function* ({
+      commentId,
+      ...repository
+    }) {
+      const comment = yield* missingAsNone(
+        api.json(
+          repository.token,
+          HttpClientRequest.get(`${repoPath(repository)}/issues/comments/${commentId}`),
+          IssueCommentSchema,
+        ),
+      );
+      return Option.map(comment, ({ issue_url, body, user }) => ({
+        issueNumber: Number(issue_url.slice(issue_url.lastIndexOf('/') + 1)),
+        body: body ?? '',
+        username: user?.login,
+      }));
+    }),
+
+    hasWritePermission: Effect.fn('GitHubClient.hasWritePermission')(function* ({
+      username,
+      ...repository
+    }) {
+      const collaborator = yield* missingAsNone(
+        api.json(
+          repository.token,
+          HttpClientRequest.get(
+            `${repoPath(repository)}/collaborators/${encodeURIComponent(username)}/permission`,
+          ),
+          CollaboratorPermissionSchema,
+        ),
+      );
+      return Option.exists(collaborator, ({ permission }) => WRITE_PERMISSIONS.has(permission));
+    }),
+
+    postIdempotentComment: Effect.fn('GitHubClient.postIdempotentComment')(function* ({
+      prNumber,
+      marker,
+      body,
+      ...repository
+    }) {
+      const posted = yield* findOwnMarkedComment(repository, prNumber, marker);
+      if (posted !== undefined) return { url: posted.html_url };
+      const created = yield* api.json(
+        repository.token,
+        HttpClientRequest.post(`${repoPath(repository)}/issues/${prNumber}/comments`).pipe(
+          HttpClientRequest.bodyJsonUnsafe({ body }),
+        ),
+        IssueCommentSchema,
+      );
+      return { url: created.html_url };
+    }),
+
+    findMarkedComment: Effect.fn('GitHubClient.findMarkedComment')(function* ({
+      prNumber,
+      marker,
+      ...repository
+    }) {
+      const found = yield* findOwnMarkedComment(repository, prNumber, marker);
+      if (found === undefined) return Option.none();
+      return Option.some({ id: found.id, body: found.body ?? '', url: found.html_url });
+    }),
+
+    updateIssueComment: Effect.fn('GitHubClient.updateIssueComment')(function* ({
+      commentId,
+      body,
+      ...repository
+    }) {
+      const updated = yield* missingAsNone(
+        api.json(
+          repository.token,
+          HttpClientRequest.patch(`${repoPath(repository)}/issues/comments/${commentId}`).pipe(
+            HttpClientRequest.bodyJsonUnsafe({ body }),
+          ),
+          IssueCommentSchema,
+        ),
+      );
+      return Option.map(updated, ({ html_url }) => ({ url: html_url }));
+    }),
+
+    closePullRequest: Effect.fn('GitHubClient.closePullRequest')(function* ({
+      prNumber,
+      ...repository
+    }) {
+      yield* api.json(
+        repository.token,
+        HttpClientRequest.patch(`${repoPath(repository)}/pulls/${prNumber}`).pipe(
+          HttpClientRequest.bodyJsonUnsafe({ state: 'closed' }),
+        ),
+        PullRequestSchema,
+      );
+    }),
+  };
+};

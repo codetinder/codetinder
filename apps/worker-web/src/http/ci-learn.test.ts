@@ -68,6 +68,12 @@ const notesOn = (world: World, prNumber: number) =>
     ({ issue, body }) => issue === prNumber && body.includes('<!-- codetinder:learn:'),
   );
 
+const roundCommentOn = (world: World, prNumber: number, roundId: string) =>
+  world.github.comments.find(
+    ({ issue, body }) =>
+      issue === prNumber && body.includes(`<!-- codetinder:round:${roundId} -->`),
+  );
+
 describe('POST /api/ci/learn/start', () => {
   it('hands the run the frozen swipes and the pull request as it is now', async () => {
     const { world, ada, roundId, prNumber, headSha, askId, start, learn } = await askedWorld();
@@ -169,7 +175,8 @@ describe('POST /api/ci/learn/start', () => {
 
 describe('POST /api/ci/learn/propose', () => {
   it('opens a pull request into the pull request, and says so once', async () => {
-    const { world, prNumber, headSha, branch, start, propose, report, learn } = await askedWorld();
+    const { world, roundId, prNumber, headSha, branch, start, propose, report, learn } =
+      await askedWorld();
     await start();
     const proposed = await propose();
     expect(proposed).toMatchObject({ status: 200, body: { delivery: { _tag: 'PullRequest' } } });
@@ -184,6 +191,17 @@ describe('POST /api/ci/learn/propose', () => {
       headSha,
     ]);
     expect(notesOn(world, prNumber)).toHaveLength(1);
+    const updatedRound = roundCommentOn(world, prNumber, roundId);
+    expect(updatedRound?.body).toContain(`<!-- codetinder:round:${roundId} -->`);
+    expect(updatedRound?.body).toContain('**CodeTinder round learned: `sum`** · `src/sum.ts`');
+    expect(updatedRound?.body).toContain('1/3 cards swiped (1 like, 0 dislikes).');
+    expect(updatedRound?.body).toContain(`**[#${number}](${url})**`);
+    expect(updatedRound?.body).toContain(
+      `[View round →](https://codetinder.dev/rounds/${roundId})`,
+    );
+    expect(updatedRound?.body).toContain('`@codetinder round`');
+    expect(updatedRound?.body).not.toContain('Swipe on the round');
+    expect(updatedRound?.body).not.toContain('qr.png');
     expect(await learn()).toEqual({ _tag: 'Learned', deliveryUrl: url });
 
     // The answer lost, and the run reporting late or sending it all again: nothing more happens.
@@ -354,6 +372,70 @@ describe('POST /api/ci/learn/propose', () => {
     expect(proposed.status).toBe(200);
     expect(proposed.body).not.toHaveProperty('commentUrl');
     expect((await learn())._tag).toBe('Learned');
+  });
+
+  it('keeps the proposal when the original round comment was deleted or cannot be edited', async () => {
+    const deleted = await askedWorld();
+    await deleted.start();
+    deleted.world.github.comments.length = 0;
+    expect((await deleted.propose()).status).toBe(200);
+    expect((await deleted.learn())._tag).toBe('Learned');
+
+    const locked = await askedWorld();
+    await locked.start();
+    const commentId = roundCommentOn(locked.world, locked.prNumber, locked.roundId)?.id;
+    locked.world.github.state.interceptors.set(
+      `PATCH /repos/acme/web/issues/comments/${commentId}`,
+      () => Response.json({ message: 'locked' }, { status: 403 }),
+    );
+    expect((await locked.propose()).status).toBe(200);
+    expect((await locked.learn())._tag).toBe('Learned');
+  });
+
+  it('updates the round comment again on re-learn with mischievous tone and new swipes', async () => {
+    const { world, roundId, prNumber, press, start, propose } = await askedWorld();
+    await start();
+    await propose({ tone: 'mischievous' });
+    const firstBody = roundCommentOn(world, prNumber, roundId)?.body;
+    expect(firstBody).toContain('💘 **Round learned: `sum`** · `src/sum.ts`');
+    expect(firstBody).toContain('1/3 cards swiped (1 like, 0 dislikes).');
+
+    const nextAsk = await press({ c1: 'dislike', c2: 'like' });
+    await start(nextAsk, '9002');
+    await propose({ askId: nextAsk, tone: 'mischievous' }, '9002');
+    const secondBody = roundCommentOn(world, prNumber, roundId)?.body;
+    expect(secondBody).toContain('2/3 cards swiped (1 like, 1 dislike).');
+    expect(
+      world.github.comments.filter(({ body }) =>
+        body.includes(`<!-- codetinder:round:${roundId} -->`),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('updates the round comment on no-change finish, preserving mischievous tone, without clobbering a proposal', async () => {
+    const { world, roundId, prNumber, start, report } = await askedWorld();
+    const original = roundCommentOn(world, prNumber, roundId);
+    if (original === undefined) throw new Error('expected round comment');
+    original.body = original.body.replace('**CodeTinder round:', '💘 **');
+    await start();
+    await report('Failed', 'Transient error.');
+    expect(roundCommentOn(world, prNumber, roundId)?.body).toContain('Swipe on the round');
+
+    await start();
+    expect((await report('Finished', 'No changes needed.')).status).toBe(204);
+    const finishedBody = roundCommentOn(world, prNumber, roundId)?.body;
+    expect(finishedBody).toContain('💘 **Round learned: `sum`** · `src/sum.ts`');
+    expect(finishedBody).toContain('No changes needed — your code and principles already matched.');
+    expect(finishedBody).not.toContain('qr.png');
+
+    // A late report('Finished') after propose must not overwrite the proposal PR link.
+    const proposed = await askedWorld();
+    await proposed.start();
+    const delivery = (await proposed.propose()).body.delivery;
+    await proposed.report('Finished');
+    expect(roundCommentOn(proposed.world, proposed.prNumber, proposed.roundId)?.body).toContain(
+      `**[#${delivery.number}](${delivery.url})**`,
+    );
   });
 });
 

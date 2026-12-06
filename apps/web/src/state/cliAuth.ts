@@ -2,9 +2,12 @@ import type { AgentAuthRequestId } from '@codetinder/core';
 import { faultsAsDefects } from '@internal/effect-api';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
+import * as Option from 'effect/Option';
+import * as AsyncResult from 'effect/reactivity/AsyncResult';
 import * as Atom from 'effect/reactivity/Atom';
 import * as Reactivity from 'effect/reactivity/Reactivity';
 import { ApiClient } from './client';
+import { clearCachedRepoDetails, removeCachedRepoDetail } from './repoCache';
 import { REPOS } from './repos';
 
 export type CliAuthDecision = 'approve' | 'reject';
@@ -22,6 +25,19 @@ export const cliAuthRequestAtom = Atom.family((id: AgentAuthRequestId) =>
   }).pipe(Atom.refreshOnWindowFocus),
 );
 
+const evictApprovedRepoDetail = (repoFullName: string | undefined): void => {
+  if (repoFullName === undefined) {
+    clearCachedRepoDetails();
+    return;
+  }
+  const [owner, repo] = repoFullName.split('/');
+  if (owner !== undefined && repo !== undefined && owner !== '' && repo !== '') {
+    removeCachedRepoDetail({ owner, repo });
+    return;
+  }
+  clearCachedRepoDetails();
+};
+
 /**
  * Approves or rejects the upload. Refused, the request is read again before this ends, so the page
  * shows where it really stands.
@@ -35,11 +51,21 @@ export const decideCliAuthAtom = Atom.family((id: AgentAuthRequestId) =>
           : cliAuth.rejectRequest({ params: { id } }),
       ).pipe(
         faultsAsDefects,
+        Effect.tap(() => {
+          if (decision !== 'approve') return Effect.void;
+          const current = Option.getOrUndefined(AsyncResult.value(get(cliAuthRequestAtom(id))));
+          return Effect.sync(() => evictApprovedRepoDetail(current?.repoFullName));
+        }),
         Effect.tapCause(cause =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.void
             : Reactivity.invalidate([cliAuthRequestKey(id)]).pipe(
                 Effect.andThen(get.result(cliAuthRequestAtom(id), { suspendOnWaiting: true })),
+                Effect.tap(refreshed =>
+                  refreshed.status === 'approved'
+                    ? Effect.sync(() => evictApprovedRepoDetail(refreshed.repoFullName))
+                    : Effect.void,
+                ),
                 Effect.ignoreCause,
               ),
         ),

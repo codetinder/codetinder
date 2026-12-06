@@ -20,6 +20,9 @@ describe('ProjectConfigSchema', () => {
       true,
     );
     expect(Result.isSuccess(decode({ ...config, proposal: 'push', tone: 'plain' }))).toBe(true);
+    expect(decode({ ...config, format: 'pnpm biome format --write' })).toEqual(
+      Result.succeed({ ...config, format: 'pnpm biome format --write' }),
+    );
   });
 
   it('still decodes a config from before the doc had a fixed path, ignoring its `principles`', () => {
@@ -31,6 +34,7 @@ describe('ProjectConfigSchema', () => {
     for (const invalid of [
       withoutInstall,
       { ...config, install: '' },
+      { ...config, format: '' },
       { ...config, proposal: 'apply' },
       { ...config, tone: 'corporate' },
       { ...config, version: 2 },

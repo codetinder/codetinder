@@ -251,7 +251,76 @@ describe('learn', () => {
       assert.include(learnPrompt?.prompt ?? '', '### c1: 2 like, 0 dislike');
       // The written rules are in the prompt as text, so the agent never has to open them.
       assert.include(learnPrompt?.prompt ?? '', '```\n# Rules\n\nAlways write an else branch.\n');
+      assert.include(rewritePrompt?.prompt ?? '', 'pull request #7');
+      assert.notInclude((rewritePrompt?.prompt ?? '').toLowerCase(), 'merge request');
       assert.include(rewritePrompt?.prompt ?? '', 'guard-clauses (tentative): Return early.');
+    }),
+  );
+
+  it.live('runs optional format before tests and proposes the formatted rewrite', () =>
+    Effect.gen(function* () {
+      const { result, proposal, log, fileAfter } = yield* runLearn({
+        config: {
+          format:
+            'printf "format %s %s\\n" "$CODETINDER_TARGET_FILE" "$CODETINDER_TARGET_FILES" >> "$LOG"; printf "// formatted\\n" >> src/grade.js',
+          test: 'printf "test %s\\n" "$CODETINDER_TARGET_FILES" >> "$LOG"; grep -q "// formatted" src/grade.js',
+        },
+      });
+      assert.strictEqual(result._tag, 'Success');
+      assert.deepStrictEqual(log, [
+        'install',
+        'format src/grade.js ["src/grade.js"]',
+        'test ["src/grade.js"]',
+      ]);
+      assert.deepStrictEqual(proposal.rewrittenFiles, [
+        { path: 'src/grade.js', content: `${REWRITTEN}// formatted\n` },
+      ]);
+      assert.strictEqual(proposal.rewrite._tag, 'Applied');
+      assert.strictEqual(fileAfter, FUNCTION);
+    }),
+  );
+
+  it.live('drops the rewrite cleanly when format fails or times out, keeping principles', () =>
+    Effect.gen(function* () {
+      const failed = yield* runLearn({
+        config: { format: 'echo format >> "$LOG"; exit 2' },
+      });
+      assert.strictEqual(failed.result._tag, 'Success');
+      assert.deepStrictEqual(failed.log, ['install', 'format']);
+      assert.deepStrictEqual(failed.proposal.rewrite, {
+        _tag: 'Dropped',
+        reason: 'the format command failed with exit code 2',
+      });
+      assert.deepStrictEqual(failed.proposal.rewrittenFiles, []);
+      assert.strictEqual(failed.proposal.principlesDoc, PRINCIPLES_DOC);
+      assert.strictEqual(failed.fileAfter, FUNCTION);
+
+      const timedOut = yield* runLearn({
+        config: { format: 'echo "format timed out" >&2; exit 124' },
+      });
+      assert.strictEqual(timedOut.result._tag, 'Success');
+      assert.deepStrictEqual(timedOut.proposal.rewrite, {
+        _tag: 'Dropped',
+        reason: 'the format command timed out',
+      });
+      assert.deepStrictEqual(timedOut.proposal.rewrittenFiles, []);
+      assert.strictEqual(timedOut.fileAfter, FUNCTION);
+    }),
+  );
+
+  it.live('treats the rewrite as unchanged when format reverts it to the original', () =>
+    Effect.gen(function* () {
+      const originalBase64 = Buffer.from(FUNCTION).toString('base64');
+      const { result, proposal, log, fileAfter } = yield* runLearn({
+        config: {
+          format: `echo format >> "$LOG"; node -e 'require("node:fs").writeFileSync("src/grade.js", Buffer.from("${originalBase64}", "base64"))'`,
+        },
+      });
+      assert.strictEqual(result._tag, 'Success');
+      assert.deepStrictEqual(log, ['install', 'format']);
+      assert.deepStrictEqual(proposal.rewrite, { _tag: 'Unchanged' });
+      assert.deepStrictEqual(proposal.rewrittenFiles, []);
+      assert.strictEqual(fileAfter, FUNCTION);
     }),
   );
 

@@ -6,7 +6,15 @@ import type { ReactNode } from 'react';
 import { useModal } from '../components/ui/useModal';
 import { AddProjectDialog } from './AddProjectDialog';
 import { ProjectList } from './ProjectList';
-import { leadClass, ProjectsLayout, quietLinkClass, titleClass } from './ProjectsLayout';
+import {
+  leadClass,
+  ProjectsLayout,
+  quietLinkClass,
+  RefreshControl,
+  RefreshErrorNotice,
+  type SyncProps,
+  titleClass,
+} from './ProjectsLayout';
 
 /** No matches: the "be mine" candy asks the question. */
 const NoMatches = ({
@@ -33,9 +41,17 @@ const NoMatches = ({
 );
 
 /** The visitor's matches: the repos with CodeTinder, and adding another. */
-export const ProjectsScreen = ({ appInstallUrl, repos }: ListReposSuccess) => {
+export const ProjectsScreen = ({
+  appInstallUrl,
+  repos,
+  isRefreshing = false,
+  hasRefreshError = false,
+  onRefresh,
+}: ListReposSuccess & SyncProps) => {
   const { isMounted, show, modal } = useModal();
   const matches = repos.filter(({ setupState }) => setupState !== 'NotAdded');
+  const shouldShowRefreshError = hasRefreshError && !isRefreshing;
+  const refreshProps = { isRefreshing, ...(onRefresh !== undefined && { onRefresh }) };
   const addLabel = (
     <>
       Add a repo
@@ -59,6 +75,8 @@ export const ProjectsScreen = ({ appInstallUrl, repos }: ListReposSuccess) => {
             Install on GitHub
             <ArrowSquareOutIcon aria-hidden="true" />
           </a>
+          {shouldShowRefreshError && <RefreshErrorNotice className="mt-5 max-w-[34ch] text-left" />}
+          <RefreshControl {...refreshProps} className="mt-4" />
         </NoMatches>
       </ProjectsLayout>
     );
@@ -98,11 +116,19 @@ export const ProjectsScreen = ({ appInstallUrl, repos }: ListReposSuccess) => {
             Manage repos on GitHub
             <ArrowSquareOutIcon aria-hidden="true" />
           </a>
+          {shouldShowRefreshError && <RefreshErrorNotice className="mt-5 max-w-[34ch] text-left" />}
+          <RefreshControl {...refreshProps} className="mt-4" />
         </NoMatches>
       ) : (
         <>
           <h1 className={titleClass}>Your matches</h1>
-          <p className={leadClass}>Where your pull requests get rounds to swipe.</p>
+          <div className="mt-2 mb-[clamp(1.5rem,4vw,2.25rem)] flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <p className="max-w-[44ch] text-[1.15rem] font-semibold text-balance text-wine">
+              Where your pull requests get rounds to swipe.
+            </p>
+            <RefreshControl {...refreshProps} />
+          </div>
+          {shouldShowRefreshError && <RefreshErrorNotice className="mb-4" />}
           <ProjectList repos={matches} />
         </>
       )}

@@ -39,9 +39,11 @@ it lives only in your GitHub Secrets.
    key once as the GitHub secret `CODETINDER_REPO_PRIVATE_KEY` (through `gh`, or via clipboard
    copy-paste). From a temporary shallow clone (never touching your working tree), it pushes a
    `codetinder/setup` branch proposing `.github/workflows/codetinder.yml`, `.codetinder/config.json`
-   (which pins the `publicKey`), `.codetinder/principles.md`, and a short pointer section in your
-   agent guide (`AGENTS.md` / `CLAUDE.md`), opens the pull request via `gh` (or gives a prefilled
-   GitHub compare URL if `gh` isn't installed), and connects your coding agent.
+   (which pins the `publicKey`, after letting you review or edit the guessed settings),
+   `.codetinder/test.mjs` in pnpm/npm/Yarn workspace monorepos, `.codetinder/principles.md`, and a
+   short pointer section in your agent guide (`AGENTS.md` / `CLAUDE.md`), opens the pull request via
+   `gh` (or gives a prefilled GitHub compare URL if `gh` isn't installed), and connects your coding
+   agent.
 
    Connecting encrypts the credential locally with that public key and gives you a page where you
    check a code and press **Approve**. It needs no `gh` and no clone, and never touches GitHub

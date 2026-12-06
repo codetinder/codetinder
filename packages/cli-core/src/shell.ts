@@ -272,7 +272,7 @@ export const runProjectBinary = Effect.fn('shell.runProjectBinary')(function* ({
   return { exitCode, output: `${stdout}${stderr}` };
 });
 
-/** The install and test commands, run on the Node and package manager the repo's root pins. */
+/** The install, test, and optional format commands, run on the Node and package manager the repo's root pins. */
 export const projectCommands = Effect.fn('shell.projectCommands')(function* (
   root: string,
   config: ProjectConfig,
@@ -294,6 +294,7 @@ export const projectCommands = Effect.fn('shell.projectCommands')(function* (
   return {
     install: pinnedCommand(config.install, pins),
     test: pinnedCommand(config.test, pins),
+    ...(config.format !== undefined && { format: pinnedCommand(config.format, pins) }),
   };
 });
 

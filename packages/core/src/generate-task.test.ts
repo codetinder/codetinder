@@ -81,6 +81,24 @@ describe('renderTask', () => {
       ],
     });
   });
+
+  it('uses pull request wording and #N reference on GitHub', () => {
+    const printed = renderTask(
+      generateTask({
+        mergeRequestIid: 42,
+        diff: sampleDiff,
+        mergeRequestFiles,
+        principles: [],
+        questions: [],
+        platform: 'github',
+      }),
+    );
+    expect(printed).toContain('# Generate a CodeTinder round for pull request #42');
+    expect(printed).toContain("The pull request's head branch is checked out.");
+    expect(printed).toContain("Read the pull request's diff below.");
+    expect(printed.toLowerCase()).not.toContain('merge request');
+    expect(printed).not.toContain('!42');
+  });
 });
 
 describe('generateTask', () => {

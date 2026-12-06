@@ -187,12 +187,16 @@ const passesTests = Effect.fn('generate.passesTests')(function* ({
   target,
   originalText,
   numbered,
+  index,
+  total,
   checks,
 }: {
   readonly root: string;
   readonly target: Snippet;
   readonly originalText: string;
   readonly numbered: NumberedCard;
+  readonly index: number;
+  readonly total: number;
   readonly checks: ProjectChecks;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -201,6 +205,7 @@ const passesTests = Effect.fn('generate.passesTests')(function* ({
   const swapped = yield* Effect.fromResult(
     swapSnippet(originalText, target, numbered.card.after),
   ).pipe(Effect.orDie);
+  yield* Console.log(`Testing card ${index + 1}/${total} (${oneLine(numbered.card.operation)})…`);
   const { exitCode } = yield* Effect.acquireUseRelease(
     fs.writeFileString(file, swapped).pipe(Effect.orDie),
     () => checks.runTests([target.file]),
@@ -237,7 +242,8 @@ const testCandidate = Effect.fn('generate.testCandidate')(function* ({
   }
   const passing = yield* Effect.filter(
     cards,
-    numbered => passesTests({ root, target, originalText, numbered, checks }),
+    (numbered, index) =>
+      passesTests({ root, target, originalText, numbered, index, total: cards.length, checks }),
     // One at a time: they share the checkout.
     { concurrency: 1 },
   );
@@ -326,6 +332,7 @@ const makeRound = Effect.fn('generate.makeRound')(function* ({
       mergeRequestFiles: files,
       principles: yield* readPrinciplesToTest(root),
       questions: knownQuestions,
+      platform: 'github',
     }),
     check: text => checkAnswer({ root, text, changedFiles, questions: knownQuestions, checks }),
   });

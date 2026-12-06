@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as Schema from 'effect/Schema';
-import { makeProjectSandbox, OUTPUT_TAIL, runProjectCommand } from './shell';
+import { makeProjectSandbox, OUTPUT_TAIL, projectCommands, runProjectCommand } from './shell';
 import { JOB_SECRETS, testLayer } from './testing';
 
 const EnvSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
@@ -85,6 +85,31 @@ describe('runProjectCommand', () => {
       assert.strictEqual(lines.length, OUTPUT_TAIL.lines);
       assert.isTrue(lines.every(line => /^(?:line \d+|last)$/.test(line)));
       assert.include(lines, 'line 19999');
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+});
+
+describe('projectCommands', () => {
+  const baseConfig = {
+    version: 1 as const,
+    install: 'pnpm install --frozen-lockfile',
+    test: 'pnpm test',
+    proposal: 'pull-request' as const,
+    tone: 'plain' as const,
+  };
+
+  it.live('pins optional format when configured and omits it otherwise', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(`${root}/pnpm-lock.yaml`, '');
+      const withoutFormat = yield* projectCommands(root, baseConfig);
+      assert.isUndefined(withoutFormat.format);
+      const withFormat = yield* projectCommands(root, {
+        ...baseConfig,
+        format: 'pnpm biome format --write',
+      });
+      assert.include(withFormat.format ?? '', 'pnpm biome format --write');
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 });

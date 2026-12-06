@@ -390,6 +390,57 @@ describe('pull requests', () => {
       expect(github.bodies('POST /repos/acme/web/issues/5/comments')).toHaveLength(1);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect('finds only our own marked comment and updates an issue comment when present', () => {
+    const marker = '<!-- codetinder:round:r1 -->';
+    const comments = [
+      commentJson(1, { body: `${marker}\nspoofed` }),
+      commentJson(2, {
+        body: `${marker}\noriginal`,
+        performed_via_github_app: { id: 1234 },
+      }),
+    ];
+    const { github, layer } = withClient({
+      'GET /repos/acme/web/issues/5/comments': paged(comments),
+      'PATCH /repos/acme/web/issues/comments/2': ({ body }) => ({
+        json: commentJson(2, {
+          body: (JSON.parse(body) as { body: string }).body,
+          performed_via_github_app: { id: 1234 },
+        }),
+      }),
+      'PATCH /repos/acme/web/issues/comments/99': { status: 404, json: { message: 'Not Found' } },
+    });
+    return Effect.gen(function* () {
+      const client = yield* GitHubClient;
+      expect(yield* client.findMarkedComment({ ...repository, prNumber: 5, marker })).toEqual(
+        Option.some({
+          id: 2,
+          body: `${marker}\noriginal`,
+          url: 'https://github.com/acme/web/pull/5#issuecomment-2',
+        }),
+      );
+      expect(
+        yield* client.findMarkedComment({
+          ...repository,
+          prNumber: 5,
+          marker: '<!-- codetinder:round:missing -->',
+        }),
+      ).toEqual(Option.none());
+      expect(
+        yield* client.updateIssueComment({
+          ...repository,
+          commentId: 2,
+          body: `${marker}\nupdated`,
+        }),
+      ).toEqual(Option.some({ url: 'https://github.com/acme/web/pull/5#issuecomment-2' }));
+      expect(github.bodies('PATCH /repos/acme/web/issues/comments/2')).toEqual([
+        { body: `${marker}\nupdated` },
+      ]);
+      expect(
+        yield* client.updateIssueComment({ ...repository, commentId: 99, body: 'gone' }),
+      ).toEqual(Option.none());
+    }).pipe(Effect.provide(layer));
+  });
 });
 
 const commitRoutes = {

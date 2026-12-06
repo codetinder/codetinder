@@ -35,8 +35,13 @@ repository it leads to.
 ## Set up
 
 The wizard opens a pull request that adds CodeTinder's GitHub Actions workflow, its settings
-(`.codetinder/config.json`), an empty principles document, and a pointer to that document in your
-agents' instruction files.
+(`.codetinder/config.json`), a workspace test helper (`.codetinder/test.mjs`) in pnpm, npm, or Yarn
+monorepos so each card runs only the affected package's tests, an empty principles document, and a
+pointer to that document in your agents' instruction files. Before opening the pull request, it
+shows the guessed `install`, `test`, `proposal`, and `tone` values so you can keep or edit them.
+
+Install the [CodeTinder GitHub App](https://github.com/apps/codetinder) on the repository as well so
+CodeTinder can comment with round links and open proposal pull requests.
 
 It also makes the repository's X25519 key pair on your computer. The public key is `publicKey` in
 `.codetinder/config.json`, safe to commit. The private key is saved once, as the GitHub Actions secret
@@ -90,9 +95,9 @@ leaked, also revoke or renew your agent's token.
 
 ## Remove CodeTinder
 
-The wizard opens a pull request that removes the workflow and the settings. Your
-`.codetinder/principles.md` stays. Delete the secret `CODETINDER_REPO_PRIVATE_KEY` in the repository's
-settings yourself.
+The wizard opens a pull request that removes the workflow, the settings, and `.codetinder/test.mjs`
+if present. Your `.codetinder/principles.md` stays. Delete the secret `CODETINDER_REPO_PRIVATE_KEY`
+in the repository's settings yourself.
 
 ## License
 

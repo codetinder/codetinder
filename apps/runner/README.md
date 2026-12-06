@@ -62,6 +62,21 @@ The package's bin is `codetinder-runner`. The action runs these:
 `generate` reads the pull request from the job's event. `--pr`, `--head-sha`, `--event` and
 `--comment-id` name it instead.
 
+## Configuration
+
+The runner reads `.codetinder/config.json` from the repository root:
+
+| Key | Required | What it is |
+| --- | --- | --- |
+| `version` | yes | config schema version (`1`) |
+| `install` | yes | shell command that installs dependencies, run from the repository root |
+| `test` | yes | shell command that runs tests, run from the repository root |
+| `format` | no | shell command run after `learn` rewrites files and before `test`, with `CODETINDER_TARGET_FILES` / `CODETINDER_TARGET_FILE` set |
+| `proposal` | yes | how `learn` delivers changes: `pull-request`, `merge-request`, or `push` |
+| `tone` | yes | comment voice: `mischievous` or `plain` |
+| `agent` | no | default agent CLI run through `acpx` (`claude`, `codex`, `grok`, or `agy`) |
+| `publicKey` | no | versioned X25519 public key used to seal repository credentials locally |
+
 ## Isolation and credentials
 
 - **Sealed to your repository.** Your agent's credential is stored on codetinder.dev as ciphertext,
@@ -78,8 +93,8 @@ The package's bin is `codetinder-runner`. The action runs these:
 - **The agent is confined.** It runs through [acpx](https://github.com/openclaw/acpx) in a home of its
   own and a copy of the pull request without its agent configuration. It may read the copy, and edit it
   for a rewrite, but is refused commands. It gets its own credential and no other secret of the job.
-- **Your commands get no secrets.** Your install and test commands run from the repository's root with
-  no credential, GitHub token or OIDC variable. The files under test are in `CODETINDER_TARGET_FILES`
+- **Your commands get no secrets.** Your install, format and test commands run from the repository's root with
+  no credential, GitHub token or OIDC variable. The files under format or test are in `CODETINDER_TARGET_FILES`
   (a JSON array) and, when there is one, its path is in `CODETINDER_TARGET_FILE`.
 
 ## License

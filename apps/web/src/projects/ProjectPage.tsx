@@ -1,5 +1,5 @@
 import { type RepoDetailSuccess, RepoSegmentSchema } from '@codetinder/api/github';
-import { useAtomValue } from '@effect/atom-react';
+import { useAtomRefresh, useAtomValue } from '@effect/atom-react';
 import { Navigate, useNavigate } from '@tanstack/react-router';
 import * as Option from 'effect/Option';
 import * as AsyncResult from 'effect/reactivity/AsyncResult';
@@ -7,8 +7,9 @@ import * as Schema from 'effect/Schema';
 import { Failure } from '../Failure';
 import { PageNotice } from '../PageNotice';
 import { SignInNotice } from '../SignInNotice';
-import { type RepoName, repoAtom } from '../state/repos';
+import { cachedRepoAtom, type RepoName } from '../state/repos';
 import { ProjectScreen } from './ProjectScreen';
+import type { SyncProps } from './ProjectsLayout';
 
 const isRepoSegment = Schema.is(RepoSegmentSchema);
 
@@ -26,13 +27,15 @@ const NoMatch = ({ owner, repo }: RepoName) => {
 };
 
 /** A match; one CodeTinder isn't in (its setup PR just closed by Remove, say) is back on the list. */
-const LoadedProject = ({ detail }: { readonly detail: RepoDetailSuccess }) => {
+const LoadedProject = ({ detail, ...sync }: { readonly detail: RepoDetailSuccess } & SyncProps) => {
   if (detail.repo.setupState === 'NotAdded') return <Navigate to="/projects" replace />;
-  return <ProjectScreen detail={detail} />;
+  return <ProjectScreen detail={detail} {...sync} />;
 };
 
 const ProjectRead = ({ owner, repo }: RepoName) => {
-  const result = useAtomValue(repoAtom({ owner, repo }));
+  const atom = cachedRepoAtom({ owner, repo });
+  const result = useAtomValue(atom);
+  const refresh = useAtomRefresh(atom);
   // Read again and unanswered, the last answer stays up, with whatever dialog is open over it.
   const latest = Option.getOrUndefined(AsyncResult.value(result));
   return AsyncResult.builder(result)
@@ -44,7 +47,9 @@ const ProjectRead = ({ owner, repo }: RepoName) => {
       </SignInNotice>
     ))
     .onErrorTag(['ForbiddenError', 'NotFoundError'], () => <NoMatch owner={owner} repo={repo} />)
-    .onSuccess(detail => <LoadedProject detail={detail} />)
+    .onSuccess(detail => (
+      <LoadedProject detail={detail} isRefreshing={result.waiting} onRefresh={refresh} />
+    ))
     .onFailure(cause =>
       latest === undefined ? (
         <Failure cause={cause}>
@@ -56,7 +61,12 @@ const ProjectRead = ({ owner, repo }: RepoName) => {
           </PageNotice>
         </Failure>
       ) : (
-        <LoadedProject detail={latest} />
+        <LoadedProject
+          detail={latest}
+          isRefreshing={result.waiting}
+          hasRefreshError={!result.waiting}
+          onRefresh={refresh}
+        />
       ),
     )
     .render();

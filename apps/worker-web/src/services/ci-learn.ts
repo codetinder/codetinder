@@ -16,13 +16,18 @@ import {
 } from '@codetinder/api/github';
 import {
   CODETINDER_BRANCH_PREFIX,
+  githubCompletedRoundNote,
   githubLearnNote,
   githubProposalDescription,
   githubProposalTitle,
   isRewritable,
   learnCommentMarker,
   PRINCIPLES_PATH,
+  type ProjectConfig,
   parsePrinciplesDoc,
+  roundCommentMarker,
+  roundNoteTone,
+  type Verdicts,
   WRITTEN_RULES_FILES,
 } from '@codetinder/core';
 import { GitHubClient, type RepoAccess } from '@codetinder/github';
@@ -36,6 +41,7 @@ import { OriginConfig, roundUrl } from '../platform/config';
 import { proposalTarget } from './proposal-target';
 import { Repositories } from './repositories';
 import { RoundStore } from './round-store';
+import type { StoredRound } from './round-store/rounds';
 import { asAppCall } from './upstream';
 
 const MAX_REPORT_MESSAGE = 500;
@@ -167,6 +173,48 @@ export class CiLearn extends Context.Service<
               ? undefined
               : { ...ask, ended: { _tag: 'Finished', deliveryUrl: deliveryUrl(delivery, run) } },
         });
+
+      const updateRoundComment = Effect.fnUntraced(function* ({
+        access,
+        stored,
+        swipes,
+        tone,
+        delivery,
+      }: {
+        readonly access: RepoAccess;
+        readonly stored: Pick<StoredRound, 'id' | 'prNumber' | 'round'>;
+        readonly swipes: readonly { readonly verdicts: Verdicts }[];
+        readonly tone?: ProjectConfig['tone'];
+        readonly delivery?: GitHubDelivery;
+      }) {
+        const existing = yield* asAppCall(
+          github.findMarkedComment({
+            ...access,
+            prNumber: stored.prNumber,
+            marker: roundCommentMarker(stored.id),
+          }),
+        );
+        if (Option.isNone(existing)) {
+          yield* Effect.logInfo('original round comment not found; skipped update').pipe(
+            Effect.annotateLogs({ roundId: stored.id, prNumber: stored.prNumber }),
+          );
+          return;
+        }
+        yield* asAppCall(
+          github.updateIssueComment({
+            ...access,
+            commentId: existing.value.id,
+            body: githubCompletedRoundNote({
+              tone: tone ?? roundNoteTone(existing.value.body),
+              round: stored.round,
+              roundId: stored.id,
+              url: roundUrl(origin, stored.id),
+              swipes,
+              ...(delivery !== undefined && { delivery }),
+            }),
+          }),
+        );
+      });
 
       const requireLearnDispatch = Effect.fnUntraced(function* (
         run: OidcRun,
@@ -356,6 +404,13 @@ export class CiLearn extends Context.Service<
             delivery,
             ...(Option.isSome(comment) ? { commentUrl: comment.value.url } : {}),
           };
+          yield* updateRoundComment({
+            access,
+            stored: latest,
+            swipes: latest.learnAsk.swipes,
+            tone,
+            delivery,
+          }).pipe(Effect.ignoreCause({ log: true, message: 'failed to update round comment' }));
           yield* store.completePublication({ ...key, leaseMs, result });
           yield* finishAsk(run, payload, result);
           return result;
@@ -367,7 +422,7 @@ export class CiLearn extends Context.Service<
           if (stored.learnAsk?.id === askId) {
             yield* requireLearnDispatch(run, stored.learnAsk.workflowRunId);
           }
-          yield* store.updateLearnAsk({
+          const updated = yield* store.updateLearnAsk({
             roundId,
             askId,
             change: ask => {
@@ -384,6 +439,20 @@ export class CiLearn extends Context.Service<
               };
             },
           });
+          if (
+            outcome === 'Finished' &&
+            stored.learnAsk?.ended === undefined &&
+            Option.isSome(updated) &&
+            updated.value.ended?._tag === 'Finished' &&
+            updated.value.ended.deliveryUrl === undefined
+          ) {
+            yield* repositories.accessForRun(run).pipe(
+              Effect.flatMap(access =>
+                updateRoundComment({ access, stored, swipes: updated.value.swipes }),
+              ),
+              Effect.ignoreCause({ log: true, message: 'failed to update round comment' }),
+            );
+          }
         }),
       });
     }),

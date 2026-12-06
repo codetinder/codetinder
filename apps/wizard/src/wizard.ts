@@ -1,5 +1,6 @@
 import { decodeProjectConfig, developerGit, userError } from '@codetinder/cli-core';
 import {
+  CODETINDER_GITHUB_APP_URL,
   CODETINDER_WORKFLOW_PATH,
   PROJECT_CONFIG_PATH,
   type RepoPublicKey,
@@ -25,6 +26,7 @@ import {
   readRemotes,
 } from './remotes';
 import { propose, type SetupAction } from './setup';
+import { withSpinner } from './spinner';
 
 /** Has the developer pick what to run next, or nothing. */
 const choose = Effect.fn('wizard.choose')(function* <E, R>(
@@ -108,6 +110,9 @@ const describeLater = Effect.fn('wizard.describeLater')(function* ({
   return `Next: run \`${WIZARD_COMMAND}\` again to connect a coding agent.`;
 });
 
+const appInstallReminder = (repo: string) =>
+  `Install the CodeTinder GitHub App on ${repo} if it isn't installed yet: ${CODETINDER_GITHUB_APP_URL}`;
+
 /** Proposes a change, and goes on to connect an agent where that is what is next. */
 const proposeAndConnect = Effect.fn('wizard.proposeAndConnect')(function* (
   remote: GitHubRemote,
@@ -117,35 +122,44 @@ const proposeAndConnect = Effect.fn('wizard.proposeAndConnect')(function* (
   const { name, repoFullName: repo } = remote;
   const outcome = yield* propose(remote, action);
   if (outcome._tag === 'Declined' || action === 'uninstall') return;
+  const shouldRemindAppInstall = action === 'setup' && (outcome._tag === 'Pushed' || isFirstSetup);
   if (outcome._tag === 'BranchExists') {
-    if (!outcome.hasNewKey) return;
-    yield* Console.log(
-      `\nIf ${outcome.branch}'s private key is already saved in GitHub Secrets, you can connect a coding agent before it is merged using the publicKey in:\nhttps://github.com/${repo}/blob/${outcome.branch}/${PROJECT_CONFIG_PATH}\nOtherwise delete that branch with \`git push ${name} --delete ${outcome.branch}\` and run \`${WIZARD_COMMAND}\` again.\n`,
-    );
-    return yield* choose('What next?', [
-      {
-        title: 'Connect a coding agent now (paste publicKey)',
-        run: connectWithPastedKey(repo),
-      },
-    ]);
+    if (outcome.hasNewKey) {
+      yield* Console.log(
+        `\nIf ${outcome.branch}'s private key is already saved in GitHub Secrets, you can connect a coding agent before it is merged using the publicKey in:\nhttps://github.com/${repo}/blob/${outcome.branch}/${PROJECT_CONFIG_PATH}\nOtherwise delete that branch with \`git push ${name} --delete ${outcome.branch}\` and run \`${WIZARD_COMMAND}\` again.\n`,
+      );
+      yield* choose('What next?', [
+        {
+          title: 'Connect a coding agent now (paste publicKey)',
+          run: connectWithPastedKey(repo),
+        },
+      ]);
+    }
+    if (shouldRemindAppInstall) yield* Console.log(`\n${appInstallReminder(repo)}`);
+    return;
   }
   const { publicKey, hasNewKey, isKeyReplaced, branch, baseBranch } = outcome;
   if (publicKey === undefined) {
-    return yield* Console.log(
+    yield* Console.log(
       `\nNext: ${PROJECT_CONFIG_PATH} needs a publicKey before you can connect an agent. Make it a regular file with valid settings, then run \`${WIZARD_COMMAND}\` again.`,
     );
+    if (shouldRemindAppInstall) yield* Console.log(`\n${appInstallReminder(repo)}`);
+    return;
   }
   // An agent that is connected already stays so through an update.
-  if (!hasNewKey && !isFirstSetup) return;
-  if (!(yield* Prompt.Confirm({ message: 'Connect a coding agent now?', initial: true }))) {
-    const later = yield* describeLater({ remote, publicKey, hasNewKey, isKeyReplaced });
-    return yield* Console.log(`\n${later}`);
+  if (hasNewKey || isFirstSetup) {
+    if (!(yield* Prompt.Confirm({ message: 'Connect a coding agent now?', initial: true }))) {
+      const later = yield* describeLater({ remote, publicKey, hasNewKey, isKeyReplaced });
+      yield* Console.log(`\n${later}`);
+    } else {
+      yield* connectAgent({
+        repo,
+        publicKey,
+        publicKeySource: hasNewKey ? `new, on ${branch}` : `${name}/${baseBranch}`,
+      });
+    }
   }
-  yield* connectAgent({
-    repo,
-    publicKey,
-    publicKeySource: hasNewKey ? `new, on ${branch}` : `${name}/${baseBranch}`,
-  });
+  if (shouldRemindAppInstall) yield* Console.log(`\n${appInstallReminder(repo)}`);
 });
 
 const menuMessage = ({ repoFullName }: GitHubRemote) =>
@@ -220,14 +234,18 @@ const continueWith = Effect.fn('wizard.continueWith')(function* (
 
 const fetchAndContinue = Effect.fn('wizard.fetchAndContinue')(function* (remote: GitHubRemote) {
   const { name } = remote;
-  yield* Console.log(`Fetching ${name}…`);
-  yield* developerGit('.', ['fetch', '--', name]).pipe(
-    Effect.mapError(({ message }) =>
-      userError(`Couldn't fetch the git remote "${name}":\n\n${message}`),
-    ),
+  yield* withSpinner(
+    `Fetching ${name}…`,
+    Effect.gen(function* () {
+      yield* developerGit('.', ['fetch', '--', name]).pipe(
+        Effect.mapError(({ message }) =>
+          userError(`Couldn't fetch the git remote "${name}":\n\n${message}`),
+        ),
+      );
+      // Keep refs/remotes/<name>/HEAD aligned if the repository uses a non-main or renamed default branch.
+      yield* developerGit('.', ['remote', 'set-head', '--', name, '--auto']).pipe(Effect.ignore);
+    }),
   );
-  // Keep refs/remotes/<name>/HEAD aligned if the repository uses a non-main or renamed default branch.
-  yield* developerGit('.', ['remote', 'set-head', '--', name, '--auto']).pipe(Effect.ignore);
   const state = yield* inspectRemote(name);
   if (state._tag !== 'NotFetched') return yield* continueWith(remote, state);
   yield* Console.log(`\nGit still doesn't know the default branch of ${name}.\n`);
