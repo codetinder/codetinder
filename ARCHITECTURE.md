@@ -78,21 +78,29 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
     it became on the base branch, and proposes a pull request into that branch, never a push. A run
     the merge overtakes is refused with `PullRequestMerged` and starts the same ask again from there.
     Only a pull request closed without merging can't be learned.
-- **Setup wizard (`apps/wizard`, [`@codetinder/wizard`](apps/wizard/README.md))**: what a person
-  runs, as `npx @codetinder/wizard@latest`. It is interactive only, with no subcommands or
-  scripting flags.
-  - It checks the selected GitHub remote's fetched default branch up front, and clones only to open
-    a pull request. A repository without CodeTinder goes through setup; one that has it gets a menu:
-    connect or switch the coding agent, update the workflow and setup files, rotate the encryption
-    key, or remove CodeTinder.
-  - Setup and removal create or delete `.github/workflows/codetinder.yml` and
+- **Setup wizard (`apps/wizard`, [`@codetinder/wizard`](apps/wizard/README.md))**: bare
+  `npx @codetinder/wizard@latest` is interactive for humans; `status` and `init` are non-interactive
+  for coding agents (following [`https://codetinder.dev/install.md`](apps/site/public/install.md)),
+  and `connect-agent` jumps straight to interactive agent login and browser approval.
+  - Bare interactive mode checks the selected GitHub remote's fetched default branch up front, and
+    clones only to open a pull request. A repository without CodeTinder goes through setup; one that
+    has it gets a menu: connect or switch the coding agent, update the workflow and setup files,
+    rotate the encryption key, or remove CodeTinder.
+  - Interactive setup and removal create or delete `.github/workflows/codetinder.yml` and
     `.codetinder/config.json` in a temporary shallow clone (never touching the user's working tree
     or `.git`), push with plain `git`, and open a PR via `gh pr create` or a prefilled GitHub compare
-    URL. Setup also makes the [repository key](#agent-credentials), saves the secret through `gh` or
-    interactive clipboard copy-paste, and connects the coding agent.
-  - Connecting an agent ([agent credentials](#agent-credentials)) needs no clone and no `gh`, and
-    changes nothing until it has shown the full plan and been confirmed. Outside a clone of the
-    repository, the developer enters `owner/repo` and `publicKey`.
+    URL. Interactive setup shows a formatted diff of any agent-instruction pointer edit and asks
+    explicitly before including it. It also makes the [repository key](#agent-credentials), saves
+    the secret through `gh` or interactive clipboard copy-paste, and connects the coding agent.
+  - `status` (read-only) and `init` (working-tree scaffold + keygen piped straight over stdin to
+    `gh secret set`, never printing the private key and never editing agent rule files) let a coding
+    agent set up files, tailor settings, place the `.codetinder/principles.md` rule in the right
+    location(s) for that repository, and open a PR before handing GitHub App install and
+    `connect-agent` to a person.
+  - Connecting an agent (`connect-agent` or the bare wizard; see [agent credentials](#agent-credentials))
+    is always interactive, needs no `gh`, and changes nothing until it has shown the full plan (key
+    and source included) and been confirmed. Outside a clone, the developer enters `owner/repo` and
+    `publicKey`.
   - Before the wizard opens a link in the browser, it asks.
 - **GitHub Action ([`action.yml`](action.yml), `uses: codetinder/codetinder@v0`)**: a composite
   action, which the generated workflow calls after checking out the repository.
@@ -156,11 +164,14 @@ wizard: connect ─────── sealed to publicKey ──▶ agent_auth_r
 
 - **The repository key** is an X25519 keypair, one per repository, made once when the wizard sets the
   repository up. Each half is written `v1.<43 base64url characters>` (32 raw bytes).
-  - The public half is pinned as `publicKey` in `.codetinder/config.json`. In a clone, the wizard
-    reads it from the selected remote's default-branch ref (never from codetinder.dev or a
-    checked-out PR working tree), so neither the server nor a checked-out PR branch can substitute a
-    key of its own. Outside a clone, the developer enters it. Sealed boxes guarantee
-    confidentiality only; upload authorization rests on the browser approval step.
+  - The public half is pinned as `publicKey` in `.codetinder/config.json`. In bare interactive mode,
+    the wizard reads it only from the selected remote's default-branch ref (never from
+    codetinder.dev or a checked-out PR working tree). In `connect-agent`, it prefers the remote's
+    default-branch ref, falls back to the working tree's `.codetinder/config.json` (only when one of
+    the clone's remotes leads to the target repository, so an agent's unmerged setup branch works),
+    prompts when the two differ, and always displays the key and its source for confirmation before
+    encrypting. Outside a clone, the developer enters it. Sealed boxes guarantee confidentiality
+    only; upload authorization rests on the browser approval step.
   - The private half is the GitHub Actions secret `CODETINDER_REPO_PRIVATE_KEY`: the single secret
     for every agent and both modes (subscription or API key), with no repository variables.
   - Rotating the encryption key in the wizard replaces the pair: it saves the new secret and
@@ -572,7 +583,7 @@ packages/ui          the design both front ends share: Tailwind theme, `cn`, the
                      the round's card and deck. Live.
 packages/cli-core    what the wizard and runner share: sealed boxes, shell and git sandboxing,
                      checkout config, errors, test helpers. Private, bundled into both. Live.
-apps/wizard          `@codetinder/wizard`, the interactive setup and maintenance wizard. Live.
+apps/wizard          `@codetinder/wizard`, interactive wizard plus agent-friendly `status`, `init`, and `connect-agent`. Live.
 apps/runner          `@codetinder/runner`, the CI-only `prepare`, `generate` and `learn`. Live.
 action.yml           the composite GitHub Action `codetinder/codetinder@v0`, which runs the runner. Live.
 apps/site            the marketing site (Astro). Live.

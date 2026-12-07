@@ -1,5 +1,5 @@
 import type { RepoSummary } from '@codetinder/api/github';
-import { WIZARD_COMMAND } from '@codetinder/core';
+import { WIZARD_CONNECT_AGENT_COMMAND } from '@codetinder/core';
 import { cn } from '@codetinder/ui';
 import { useAtom } from '@effect/atom-react';
 import { HeartBreakIcon } from '@phosphor-icons/react';
@@ -52,7 +52,7 @@ export const RemoveCredentialDialog = ({
         <p className={cn(dialogChangeTextClass, 'mb-4')}>
           Deletes the encrypted credential and any pending uploads for {repo.fullName} from
           codetinder.dev. CodeTinder won't run until you reconnect an agent with{' '}
-          <code className={dialogCodeClass}>{WIZARD_COMMAND}</code>.
+          <code className={dialogCodeClass}>{WIZARD_CONNECT_AGENT_COMMAND}</code>.
         </p>
       </div>
       {failure !== null && (

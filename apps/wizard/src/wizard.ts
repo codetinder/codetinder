@@ -1,11 +1,15 @@
-import { decodeProjectConfig, developerGit, userError } from '@codetinder/cli-core';
+import { developerGit, userError } from '@codetinder/cli-core';
 import {
   CODETINDER_GITHUB_APP_URL,
+  CODETINDER_INSTALL_GUIDE_URL,
   CODETINDER_WORKFLOW_PATH,
   PROJECT_CONFIG_PATH,
   type RepoPublicKey,
   RepoPublicKeySchema,
   WIZARD_COMMAND,
+  WIZARD_CONNECT_AGENT_COMMAND,
+  WIZARD_INIT_COMMAND,
+  WIZARD_STATUS_COMMAND,
 } from '@codetinder/core';
 import * as Arr from 'effect/Array';
 import * as Console from 'effect/Console';
@@ -20,9 +24,10 @@ import {
   chooseRemote,
   type GitHubRemote,
   type GitRemote,
+  inspectRemote,
   parseRemoteUrl,
   parseRepo,
-  readRemoteConfigFile,
+  type RemoteState,
   readRemotes,
 } from './remotes';
 import { propose, type SetupAction } from './setup';
@@ -43,7 +48,7 @@ const choose = Effect.fn('wizard.choose')(function* <E, R>(
   yield* run;
 });
 
-const askForRepo = (message: string) =>
+export const askForRepo = (message: string) =>
   Prompt.String({
     message,
     validate: text =>
@@ -52,7 +57,9 @@ const askForRepo = (message: string) =>
       ),
   });
 
-const connectWithPastedKey = Effect.fn('wizard.connectWithPastedKey')(function* (repo: string) {
+export const connectWithPastedKey = Effect.fn('wizard.connectWithPastedKey')(function* (
+  repo: string,
+) {
   const publicKey = yield* Prompt.String({
     message: `Paste publicKey from ${PROJECT_CONFIG_PATH}`,
     validate: text =>
@@ -63,30 +70,8 @@ const connectWithPastedKey = Effect.fn('wizard.connectWithPastedKey')(function* 
   yield* connectAgent({ repo, publicKey, publicKeySource: 'pasted' });
 });
 
-/** What a repository's fetched default branch says of CodeTinder. The working tree has no say. */
-const inspectRemote = Effect.fn('wizard.inspectRemote')(function* (remoteName: string) {
-  const config = yield* readRemoteConfigFile(remoteName, PROJECT_CONFIG_PATH);
-  if (config._tag === 'NoRemoteRef') return { _tag: 'NotFetched' } as const;
-  const { refLabel } = config;
-  const workflow = yield* readRemoteConfigFile(remoteName, CODETINDER_WORKFLOW_PATH);
-  const hasWorkflow = workflow._tag !== 'Missing';
-  if (config._tag === 'Missing') {
-    return hasWorkflow
-      ? ({ _tag: 'Partial', refLabel, problem: 'no-config' } as const)
-      : ({ _tag: 'Fresh', refLabel } as const);
-  }
-  const settings = config._tag === 'Text' ? decodeProjectConfig(config.content) : Option.none();
-  if (Option.isNone(settings)) {
-    return { _tag: 'Partial', refLabel, problem: 'invalid-config' } as const;
-  }
-  const { publicKey } = settings.value;
-  if (publicKey === undefined) return { _tag: 'Partial', refLabel, problem: 'no-key' } as const;
-  return { _tag: 'Ready', refLabel, publicKey, hasWorkflow } as const;
-});
-
-type RepoState = Effect.Success<ReturnType<typeof inspectRemote>>;
-type PartialState = Extract<RepoState, { readonly _tag: 'Partial' }>;
-type ReadyState = Extract<RepoState, { readonly _tag: 'Ready' }>;
+type PartialState = Extract<RemoteState, { readonly _tag: 'Partial' }>;
+type ReadyState = Extract<RemoteState, { readonly _tag: 'Ready' }>;
 
 /** What to do for an agent that isn't connected now, once a key of the repository's is known. */
 const describeLater = Effect.fn('wizard.describeLater')(function* ({
@@ -102,12 +87,12 @@ const describeLater = Effect.fn('wizard.describeLater')(function* ({
 }) {
   if (isKeyReplaced) {
     const { origin } = yield* CliAuthClient;
-    return `Next: merge the pull request and run \`git fetch ${name}\`, then run \`${WIZARD_COMMAND}\` to connect your agent again (or remove the old stored credential on ${origin}/projects/${repoFullName}).`;
+    return `Next: merge the pull request and run \`git fetch ${name}\`, then run \`${WIZARD_CONNECT_AGENT_COMMAND}\` to connect your agent again (or remove the old stored credential on ${origin}/projects/${repoFullName}).`;
   }
   if (hasNewKey) {
-    return `Next: run \`${WIZARD_COMMAND}\` again to connect a coding agent. Until the pull request is merged and fetched (\`git fetch ${name}\`), paste the repository's public key there:\n\n${publicKey}`;
+    return `Next: run \`${WIZARD_CONNECT_AGENT_COMMAND}\` to connect a coding agent. Until the pull request is merged and fetched (\`git fetch ${name}\`), pass it the repository's public key:\n\n${WIZARD_CONNECT_AGENT_COMMAND} --public-key ${publicKey}`;
   }
-  return `Next: run \`${WIZARD_COMMAND}\` again to connect a coding agent.`;
+  return `Next: run \`${WIZARD_CONNECT_AGENT_COMMAND}\` to connect a coding agent.`;
 });
 
 const appInstallReminder = (repo: string) =>
@@ -224,7 +209,7 @@ const offerChanges = Effect.fn('wizard.offerChanges')(function* (
 
 const continueWith = Effect.fn('wizard.continueWith')(function* (
   remote: GitHubRemote,
-  state: Exclude<RepoState, { readonly _tag: 'NotFetched' }>,
+  state: Exclude<RemoteState, { readonly _tag: 'NotFetched' }>,
 ) {
   if (state._tag === 'Partial') return yield* offerRepair(remote, state);
   if (state._tag === 'Ready') return yield* offerChanges(remote, state);
@@ -312,14 +297,21 @@ const startElsewhere = Effect.fn('wizard.startElsewhere')(function* (
   ]);
 });
 
+const NEEDS_TERMINAL = `CodeTinder's setup wizard needs an interactive terminal. Run \`${WIZARD_COMMAND}\` in a terminal.
+
+Without one, as a coding agent, use:
+  ${WIZARD_STATUS_COMMAND} [--json]
+  ${WIZARD_INIT_COMMAND} [--install <cmd>] [--test <cmd>] [--proposal pull-request|push] [--tone mischievous|plain] [--no-key] [--force] [--json]
+Then hand this step to a person, in their terminal:
+  ${WIZARD_CONNECT_AGENT_COMMAND}
+The whole guide: ${CODETINDER_INSTALL_GUIDE_URL}`;
+
 /** The whole wizard: it looks at where it runs, and asks for the rest. */
 export const runWizard = Effect.fn('wizard.run')(
   function* () {
     const stdio = yield* Stdio.Stdio;
     if (!(yield* stdio.stdinIsTerminal) || !(yield* stdio.stdoutIsTerminal)) {
-      return yield* userError(
-        `CodeTinder's setup wizard needs an interactive terminal. Run \`${WIZARD_COMMAND}\` in a terminal.`,
-      );
+      return yield* userError(NEEDS_TERMINAL);
     }
     const { githubRemotes, otherRemotes } = yield* readRemotes();
     if (!Arr.isReadonlyArrayNonEmpty(githubRemotes)) return yield* startElsewhere(otherRemotes);

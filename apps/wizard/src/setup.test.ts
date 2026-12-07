@@ -1,13 +1,14 @@
 import { deriveRepoPublicKey } from '@codetinder/cli-core';
 import { testLayer } from '@codetinder/cli-core/testing';
 import {
+  AGENT_RULES_SNIPPET,
   CODETINDER_GITHUB_APP_URL,
   CODETINDER_WORKFLOW_PATH,
   PRINCIPLES_PATH,
   PROJECT_CONFIG_PATH,
   REPO_PRIVATE_KEY_SECRET_NAME,
   renderGitHubWorkflow,
-  WIZARD_COMMAND,
+  WIZARD_CONNECT_AGENT_COMMAND,
 } from '@codetinder/core';
 import { assert, describe, it } from '@effect/vitest';
 import type * as Cause from 'effect/Cause';
@@ -35,8 +36,8 @@ const test = (
   effect: () => Effect.Effect<void, unknown, Effect.Services<ReturnType<typeof runWizardIn>>>,
 ) => it.live(name, () => effect().pipe(Effect.scoped, Effect.provide(testLayer())), 30_000);
 
-/** Keep guessed settings, yes to the pull request, and no agent for now. */
-const PROPOSE_FRESH = ['n', 'y', 'n'];
+/** Keep guessed settings, yes to the agent-rules edit and the pull request, and no agent for now. */
+const PROPOSE_FRESH = ['n', 'y', 'y', 'n'];
 /** Yes to the pull request, and no agent for now (when config already exists). */
 const PROPOSE = ['y', 'n'];
 /** The choices of a repository that is set up. */
@@ -104,8 +105,11 @@ describe('setting a repository up', () => {
       const { publicKey } = yield* outcome.readConfig('codetinder/setup');
       assert.strictEqual(publicKey, yield* deriveRepoPublicKey(privateKey));
       assert.notInclude(outcome.output, privateKey);
-      assert.include(outcome.output, `Next: run \`${WIZARD_COMMAND}\` again`);
-      assert.include(outcome.output, `paste the repository's public key there:\n\n${publicKey}`);
+      assert.include(outcome.output, `Next: run \`${WIZARD_CONNECT_AGENT_COMMAND}\``);
+      assert.include(
+        outcome.output,
+        `pass it the repository's public key:\n\n${WIZARD_CONNECT_AGENT_COMMAND} --public-key ${publicKey}`,
+      );
       // Saved as soon as the branch is there, before anything else can stop the run.
       const lines = outcome.ran.map(({ line }) => line);
       const saveIndex = lines.indexOf(SAVE_KEY_LINE);
@@ -142,7 +146,19 @@ describe('setting a repository up', () => {
 
       const edited = yield* runWizardIn({
         files: monorepoFiles,
-        typed: ['y', 'ctrl+u', 'pnpm install', 'pnpm turbo test', 'down', '', 'down', '', 'y', 'n'],
+        typed: [
+          'y',
+          'ctrl+u',
+          'pnpm install',
+          'pnpm turbo test',
+          'down',
+          '',
+          'down',
+          '',
+          'y',
+          'y',
+          'n',
+        ],
       });
       assert.strictEqual(edited.exit._tag, 'Success');
       const editedCommit = yield* edited.readCommit('codetinder/setup');
@@ -157,7 +173,7 @@ describe('setting a repository up', () => {
 
       const pushAuto = yield* runWizardIn({
         files: monorepoFiles,
-        typed: ['y', '', '   ', 'down', '', '', 'y', 'n'],
+        typed: ['y', '', '   ', 'down', '', '', 'y', 'y', 'n'],
       });
       assert.strictEqual(pushAuto.exit._tag, 'Success');
       const pushAutoConfig = yield* pushAuto.readConfig('codetinder/setup');
@@ -227,7 +243,10 @@ describe('setting a repository up', () => {
         [['down', ''], false],
       ] as const) {
         // Keep settings, yes, how to save the key, saved, whether to open the page, no agent.
-        const outcome = yield* runWizardIn({ ...world, typed: ['n', 'y', '', '', ...choice, 'n'] });
+        const outcome = yield* runWizardIn({
+          ...world,
+          typed: ['n', 'y', 'y', '', '', ...choice, 'n'],
+        });
         assert.strictEqual(outcome.exit._tag, 'Success');
         assert.include(outcome.branchNames, 'codetinder/setup');
         assert.include(outcome.output, '(no `gh` needed)');
@@ -239,11 +258,11 @@ describe('setting a repository up', () => {
         assert.strictEqual(pages.length, isOpened ? 1 : 0);
         assert.isTrue(pages.every(url => url.startsWith(COMPARE_URL)));
         assert.isUndefined(outcome.pullRequest);
-        assert.include(outcome.output, `Next: run \`${WIZARD_COMMAND}\``);
+        assert.include(outcome.output, `Next: run \`${WIZARD_CONNECT_AGENT_COMMAND}\``);
         assert.include(outcome.output, CODETINDER_GITHUB_APP_URL);
       }
       // Stopped at that prompt, it has opened no page of its own accord.
-      const stopped = yield* runWizardIn({ ...world, typed: ['n', 'y', '', ''] });
+      const stopped = yield* runWizardIn({ ...world, typed: ['n', 'y', 'y', '', ''] });
       assert.include(stopped.output, COMPARE_URL);
       assert.include(stopped.output, 'Stopped.');
       assert.deepStrictEqual(stopped.opened, [SECRETS_URL]);
@@ -252,7 +271,7 @@ describe('setting a repository up', () => {
   test('pushes nothing when declined or stopped', () =>
     Effect.gen(function* () {
       for (const [typed, says] of [
-        [['n', 'n'], 'Nothing was pushed.'],
+        [['n', 'y', 'n'], 'Nothing was pushed.'],
         [[], 'Stopped.'],
       ] as const) {
         const outcome = yield* runWizardIn({ files: FILES, typed });
@@ -271,7 +290,7 @@ describe('setting a repository up', () => {
       const outcome = yield* runWizardIn({
         files: FILES,
         symlinks: { '.codetinder': '../outside' },
-        typed: ['y'],
+        typed: ['y', 'y'],
       });
       const { changes } = yield* outcome.readCommit('codetinder/setup');
       assert.deepStrictEqual(changes, [`A ${CODETINDER_WORKFLOW_PATH}`, 'M CLAUDE.md']);
@@ -317,8 +336,8 @@ describe('updating a repository that is set up', () => {
     Effect.gen(function* () {
       // Without gh, too: there is no new key to save.
       for (const [isGhReady, typed] of [
-        [true, [...UPDATE, 'y']],
-        [false, [...UPDATE, 'y', 'down', '']],
+        [true, [...UPDATE, 'y', 'y']],
+        [false, [...UPDATE, 'y', 'y', 'down', '']],
       ] as const) {
         const outcome = yield* runWizardIn({ files: OUTDATED, isGhReady, typed });
         assert.strictEqual(outcome.exit._tag, 'Success');
@@ -438,5 +457,93 @@ describe('removing CodeTinder', () => {
         assert.isFalse(ran.some(({ line }) => line.includes(' push ')));
         assert.notInclude(output, 'paste publicKey');
       }
+    }));
+});
+
+describe('the agent-rules edit', () => {
+  const PREVIEW_RULE = '─'.repeat(60);
+  const INCLUDE = 'Include this agent-rules edit in the pull request?';
+
+  test('is shown as lines added, with a symlink to it, and included once allowed', () =>
+    Effect.gen(function* () {
+      const { 'CLAUDE.md': _claude, ...withoutClaude } = FILES;
+      const outcome = yield* runWizardIn({
+        files: { ...withoutClaude, 'AGENTS.md': '# Agents\n' },
+        symlinks: { 'CLAUDE.md': 'AGENTS.md' },
+        typed: PROPOSE_FRESH,
+      });
+      assert.strictEqual(outcome.exit._tag, 'Success');
+      assert.include(
+        outcome.logged,
+        [
+          'AGENTS.md (appends at end of file)',
+          PREVIEW_RULE,
+          '+ <!-- codetinder:principles -->',
+          '+ ## Coding principles',
+          '+',
+          `+ Before writing or editing code, read \`${PRINCIPLES_PATH}\` and follow`,
+        ].join('\n'),
+      );
+      assert.include(outcome.logged, `+ <!-- /codetinder:principles -->\n${PREVIEW_RULE}`);
+      assert.include(
+        outcome.logged,
+        '`CLAUDE.md` is a symlink to `AGENTS.md`, which this pull request updates.',
+      );
+      assert.include(outcome.logged, '.cursor/rules/');
+      assert.include(outcome.rawScreen, INCLUDE);
+      const { changes } = yield* outcome.readCommit('codetinder/setup');
+      assert.include(changes, 'M AGENTS.md');
+    }));
+
+  test('is left out when declined, with the rule to add by hand', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runWizardIn({ files: FILES, typed: ['n', 'n', 'y', 'n'] });
+      assert.strictEqual(outcome.exit._tag, 'Success');
+      const { changes } = yield* outcome.readCommit('codetinder/setup');
+      assert.deepStrictEqual(changes, [
+        `A ${PROJECT_CONFIG_PATH}`,
+        `A ${PRINCIPLES_PATH}`,
+        `A ${CODETINDER_WORKFLOW_PATH}`,
+      ]);
+      assert.include(outcome.logged, AGENT_RULES_SNIPPET);
+      // The summary before the last question names only what is pushed.
+      const lastSummary = outcome.logged.slice(
+        outcome.logged.lastIndexOf('The pull request will:'),
+      );
+      assert.notInclude(lastSummary, 'CLAUDE.md');
+      assert.include(outcome.pullRequest?.stdin, 'Add a rule pointing your coding agents');
+    }));
+
+  test('creates AGENTS.md only when asked to, where there is no agent instruction file', () =>
+    Effect.gen(function* () {
+      const files = { 'package.json': '{}\n' };
+      // Enter alone keeps the default, which is no.
+      const declined = yield* runWizardIn({ files, typed: ['n', '', 'y', 'n'] });
+      assert.include(declined.logged, `AGENTS.md (new file)\n${PREVIEW_RULE}\n+ # Instructions`);
+      assert.include(declined.rawScreen, 'Create AGENTS.md with this coding-principles pointer?');
+      assert.notInclude((yield* declined.readCommit('codetinder/setup')).changes, 'A AGENTS.md');
+      const created = yield* runWizardIn({ files, typed: PROPOSE_FRESH });
+      assert.include((yield* created.readCommit('codetinder/setup')).changes, 'A AGENTS.md');
+    }));
+
+  test('declined, pushes nothing when it was the only change', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runWizardIn({
+        files: {
+          ...FILES,
+          [CODETINDER_WORKFLOW_PATH]: renderGitHubWorkflow(),
+          [PROJECT_CONFIG_PATH]: configWith({ publicKey: PUBLIC_KEY }),
+          [PRINCIPLES_PATH]: '# Ours\n',
+        },
+        typed: [...UPDATE, 'n'],
+      });
+      assert.strictEqual(outcome.exit._tag, 'Success');
+      assert.include(
+        outcome.logged,
+        'Nothing else to change on ada/engine, so nothing was pushed.',
+      );
+      assert.notInclude(outcome.rawScreen, 'Open this pull request');
+      assert.deepStrictEqual(outcome.branchNames, ['main']);
+      assert.deepStrictEqual(outcome.savedKeys, []);
     }));
 });

@@ -1,3 +1,4 @@
+import { cn } from '@codetinder/ui';
 import { CheckIcon, CopyIcon } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 
@@ -5,10 +6,17 @@ import { useEffect, useState } from 'react';
 const COPIED_MS = 2000;
 
 /**
- * A command to run in a terminal, with a button that copies it. Where the two don't fit side by side,
- * the button drops under the command so the command keeps the whole width.
+ * Text to take elsewhere, with a button that copies it. A command stays on one line and scrolls;
+ * with `wrap`, a prompt or a rule reads as lines, the button under them. A command that doesn't fit
+ * beside the button gets the whole width too.
  */
-export const CommandStrip = ({ command }: { readonly command: string }) => {
+export const CommandStrip = ({
+  command,
+  wrap = false,
+}: {
+  readonly command: string;
+  readonly wrap?: boolean;
+}) => {
   const [isCopied, setIsCopied] = useState(false);
   useEffect(() => {
     if (!isCopied) return;
@@ -27,7 +35,14 @@ export const CommandStrip = ({ command }: { readonly command: string }) => {
 
   return (
     <div className="flex flex-wrap items-center gap-x-2 rounded-xl border border-petal-soft bg-card py-1 pr-1 pl-4 max-sm:gap-x-1 max-sm:pl-3">
-      <code className="min-w-0 flex-auto overflow-x-auto py-2 font-mono text-[0.95rem] whitespace-nowrap text-ink max-sm:text-[0.85rem]">
+      <code
+        className={cn(
+          'min-w-0 flex-auto font-mono text-[0.95rem] text-ink max-sm:text-[0.85rem]',
+          wrap
+            ? 'basis-full pt-3 pr-3 pb-1 leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] max-sm:pr-2'
+            : 'overflow-x-auto py-2 whitespace-nowrap max-sm:overflow-x-visible max-sm:leading-[1.5] max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]',
+        )}
+      >
         {command}
       </code>
       <button

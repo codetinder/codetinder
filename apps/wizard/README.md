@@ -10,9 +10,14 @@ In a clone of your GitHub repository, with Node.js 26 or later:
 npx @codetinder/wizard@latest
 ```
 
-The wizard needs an interactive terminal. It asks for everything, so there are no subcommands, and no
-flags but `--help` and `--version`. It shows each change first and asks before making it. Ctrl+C stops
-it at any question.
+Run bare, the wizard is interactive and needs a terminal. It shows each change first and asks before
+making it. Ctrl+C stops it at any question.
+
+A coding agent, which has no terminal, sets CodeTinder up with two commands that never ask anything,
+[`status` and `init`](#commands-for-coding-agents), then hands one step to a person:
+[`connect-agent`](#connect-agent). The whole guide for agents is at
+<https://codetinder.dev/install.md>. Run bare without a terminal, the wizard lists these commands
+instead.
 
 ## What it offers
 
@@ -35,11 +40,16 @@ repository it leads to.
 ## Set up
 
 The wizard opens a pull request that adds CodeTinder's GitHub Actions workflow, its settings
-(`.codetinder/config.json`), an empty principles document, and a pointer to that document in your
-agents' instruction files. Before opening the pull request, it shows the guessed `install`,
-`proposal`, and `tone` values alongside the optional `test` override (auto by default, where the
-agent picks minimal targeted tests and your repository's CI runs full checks) so you can keep or
-edit them.
+(`.codetinder/config.json`) and an empty principles document. Before opening the pull request, it shows
+the guessed `install`, `proposal`, and `tone` values alongside the optional `test` override (auto by
+default, where the agent picks minimal targeted tests and your repository's CI runs full checks) so you
+can keep or edit them.
+
+It then shows the pointer it would add to your agents' instruction files (`AGENTS.md`, `CLAUDE.md`,
+`GEMINI.md`, `.github/copilot-instructions.md`) as the lines it appends to each, and asks before
+including it. Where the repository has none of them, it offers to create `AGENTS.md`, which is no by
+default. Declined, the pull request leaves your agent rules alone, and the wizard prints the rule to add
+wherever your agents do read rules from (such as `.cursor/rules/`, `.claude/rules/`, or a style guide).
 
 Install the [CodeTinder GitHub App](https://github.com/apps/codetinder) on the repository as well so
 CodeTinder can comment with round links and open proposal pull requests.
@@ -56,9 +66,76 @@ pull request itself. Without it, the wizard copies the key to your clipboard for
 GitHub, clears it after, and gives you a link that fills the pull request in. It prints the key only if
 you ask for that, and opens your browser only when you choose to.
 
+## Commands for coding agents
+
+`status` and `init` work with or without a terminal, and print plain text, or JSON with `--json`.
+Neither prints a secret or a remote's URL.
+
+### `status`
+
+```sh
+npx @codetinder/wizard@latest status [--json] [--remote <name>]
+```
+
+Changes nothing. It reports the GitHub remote (the only one, the one your branch tracks, or `--remote`),
+what its fetched default branch has of CodeTinder (`NotFetched`, `Fresh`, `Partial` or `Ready`, with
+its `publicKey`), the working tree's workflow, `.codetinder/config.json` and principles document
+(missing, a file, a symlink, or not UTF-8 text), the guessed install command, which agent instruction
+files there are and whether each points at `.codetinder/principles.md`, and whether `gh` is signed in.
+
+### `init`
+
+```sh
+npx @codetinder/wizard@latest init [--install <cmd>] [--test <cmd>] [--proposal pull-request|push] \
+  [--tone mischievous|plain] [--remote <name>] [--repo owner/repo] [--no-key] [--force] [--json]
+```
+
+Writes CodeTinder's files into the working tree, for the agent to review and commit:
+
+| File | `init` |
+| --- | --- |
+| `.github/workflows/codetinder.yml` | creates it; one that differs from the current workflow stays as it is (`outdated`), unless `--force` |
+| `.codetinder/config.json` | creates it from the flags over guessed settings; adds `publicKey` to one without; fails on one it can't read |
+| `.codetinder/principles.md` | creates an empty one; never overwrites one |
+
+It never clones, commits, pushes, opens a pull request, or edits an agent instruction file: it prints
+the rule for the agent to add where this repository keeps its agents' rules. It never writes through a
+symlink.
+
+For a config without a `publicKey`, with `gh` signed in, it makes the key pair and pipes the private key
+straight to `gh secret set CODETINDER_REPO_PRIVATE_KEY` over stdin. The public key is written only once
+that has worked. The key's state is `keyStatus` in the output:
+
+| `keyStatus` | Meaning |
+| --- | --- |
+| `saved` | a new key pair: the secret is saved, `publicKey` is in the config |
+| `existing` | the config has a `publicKey`, which is kept |
+| `skipped` | `--no-key` |
+| `needs-human` | `gh` isn't signed in, or there is no GitHub repository to save it to (pass `--repo`) |
+
+Over several GitHub remotes the branch doesn't track, pass `--repo` or `--remote`. Where the
+repository already has a `publicKey` on its fetched default branch or already has
+`CODETINDER_REPO_PRIVATE_KEY` in GitHub Secrets, `init` stops rather than replace it.
+
+With `--json`, the output has `files` (each `created`, `updated`, `unchanged` or `outdated`),
+`isWorkflowOutdated`, `repo`, `keyStatus`, `keyNote` (when `needs-human`), `publicKey`, `notes`,
+`agentNextSteps` and `humanNextSteps`.
+
+### `connect-agent`
+
+```sh
+npx @codetinder/wizard@latest connect-agent [--repo owner/repo] [--public-key v1....] [--remote <name>]
+```
+
+[Connects your agent](#connect-your-agent), interactively: a person runs it in their own terminal. It
+encrypts with `--public-key`, else the key on the repository's fetched default branch, else the one in
+the working tree's `.codetinder/config.json` (a setup that isn't merged yet). When those two differ, it
+asks which to use. With neither, it asks you to paste one.
+
 ## Connect your agent
 
-This works before the setup pull request is merged, and needs no GitHub CLI. The wizard:
+The bare wizard offers this, and so does `connect-agent`. It works before the setup pull request is
+merged, and needs no GitHub CLI. The wizard:
 
 1. asks which agent CodeTinder runs and how it signs in, and shows the public key it encrypts with and
    where that key is from;

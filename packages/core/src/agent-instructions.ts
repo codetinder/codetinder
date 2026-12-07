@@ -23,15 +23,27 @@ export const WrittenRulesFileSchema = Schema.Literals(WRITTEN_RULES_FILES);
 const POINTER_START = '<!-- codetinder:principles -->';
 const POINTER_END = '<!-- /codetinder:principles -->';
 
+/** Concise rule text telling coding agents to read and follow the principles doc. */
+export const AGENT_RULES_SNIPPET = `Before writing or editing code, read \`${PRINCIPLES_PATH}\` and follow its coding principles (learned by CodeTinder from this team's swipes on https://codetinder.dev). Where they conflict with another style guide in this repo, follow the principles, point out the conflict, and offer to update the conflicting guide to match.`;
+
+/** Whether a file contains CodeTinder's section markers. */
+export const hasPointerMarkers = (content: string): boolean =>
+  content.includes(POINTER_START) || content.includes(POINTER_END);
+
+/** Whether a file already points at CodeTinder's principles doc, by marker or path. */
+export const mentionsPrinciplesDoc = (content: string): boolean =>
+  hasPointerMarkers(content) || content.includes(PRINCIPLES_PATH);
+
 /** The section setup adds to an agent instruction file, pointing it at the principles doc. */
 export const pointerSection = (): string =>
   `${POINTER_START}
 ## Coding principles
 
-Follow the coding principles in \`${PRINCIPLES_PATH}\`,
-learned by CodeTinder from this team's swipes on https://codetinder.dev.
-Where they conflict with another style guide in this repo,
-the principles take precedence.
+Before writing or editing code, read \`${PRINCIPLES_PATH}\` and follow
+its coding principles, learned by CodeTinder from this team's swipes on
+https://codetinder.dev. Where they conflict with another style guide in this
+repo, follow the principles, point out the conflict, and offer to update the
+conflicting guide to match.
 ${POINTER_END}
 `;
 
@@ -55,10 +67,11 @@ const lineEndingOf = (content: string) => (content.includes('\r\n') ? '\r\n' : '
 
 /**
  * `content` with the pointer section appended after a blank line, in the file's own line ending;
- * none when it already has a section (or a marker of one), so running setup again adds nothing.
+ * none when it already points at the principles doc (by marker or path), so setup never duplicates
+ * an existing pointer.
  */
 export const withPointer = (content: string): string | undefined => {
-  if (content.includes(POINTER_START) || content.includes(POINTER_END)) return undefined;
+  if (mentionsPrinciplesDoc(content)) return undefined;
   const eol = lineEndingOf(content);
   const separator = (() => {
     if (content === '' || content.endsWith(`${eol}${eol}`)) return '';

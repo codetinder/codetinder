@@ -1,5 +1,6 @@
 import { GitHubRepoFullNameSchema } from '@codetinder/api/github';
-import { developerGit, userError } from '@codetinder/cli-core';
+import { decodeProjectConfig, developerGit, userError } from '@codetinder/cli-core';
+import { CODETINDER_WORKFLOW_PATH, PROJECT_CONFIG_PATH } from '@codetinder/core';
 import * as Arr from 'effect/Array';
 import * as Prompt from 'effect/cli/Prompt';
 import * as Effect from 'effect/Effect';
@@ -39,7 +40,7 @@ export const parseRemoteUrl = (remote: string): Option.Option<string> => {
   return parseRepo(schemeMatch?.[1] ?? scpMatch?.[1]);
 };
 
-const isSameRepo = (left: string, right: string): boolean =>
+export const isSameRepo = (left: string, right: string): boolean =>
   left.toLowerCase() === right.toLowerCase();
 
 /**
@@ -121,6 +122,61 @@ const readTrackedRemote = Effect.fn('remotes.readTracked')(function* (names: rea
   return yield* Effect.firstSuccessOf(['', 'main', 'master'].map(trackedBy)).pipe(Effect.option);
 });
 
+/**
+ * The remote a command without a terminal works with: the one `--remote` names, else the only
+ * GitHub remote, else the one the branch tracks. A remote with an SSH host alias has no repository
+ * CodeTinder can tell.
+ */
+export type ResolvedRemote =
+  | {
+      readonly _tag: 'Chosen';
+      readonly remote: GitRemote;
+      readonly repoFullName: string | undefined;
+    }
+  | { readonly _tag: 'NoGitHubRemote' }
+  | { readonly _tag: 'Ambiguous'; readonly candidates: readonly GitHubRemote[] };
+
+/** The remote `remoteName` names, and its GitHub repository when CodeTinder can tell it. */
+export const findRemote = Effect.fn('remotes.find')(function* (remoteName: string) {
+  const { githubRemotes, otherRemotes } = yield* readRemotes();
+  const github = githubRemotes.find(({ name }) => name === remoteName);
+  if (github !== undefined) {
+    const { name, url, repoFullName } = github;
+    return { remote: { name, url } satisfies GitRemote, repoFullName };
+  }
+  const other = otherRemotes.find(({ name }) => name === remoteName);
+  if (other === undefined) {
+    const looksLikeUrl = remoteName.includes('://') || remoteName.includes('@');
+    return yield* userError(
+      looksLikeUrl
+        ? 'Pass a git remote name (such as `origin`), not a URL, to `--remote`.'
+        : `There is no git remote "${remoteName}" here.`,
+    );
+  }
+  return { remote: other, repoFullName: undefined };
+});
+
+export const resolveRemote = Effect.fn('remotes.resolve')(function* (
+  remoteName: string | undefined,
+) {
+  if (remoteName !== undefined) {
+    return { _tag: 'Chosen', ...(yield* findRemote(remoteName)) } satisfies ResolvedRemote;
+  }
+  const { githubRemotes } = yield* readRemotes();
+  const [onlyRemote, ...moreRemotes] = githubRemotes;
+  if (onlyRemote === undefined) return { _tag: 'NoGitHubRemote' } satisfies ResolvedRemote;
+  const tracked = Arr.isReadonlyArrayNonEmpty(moreRemotes)
+    ? Option.flatMap(yield* readTrackedRemote(githubRemotes.map(({ name }) => name)), trackedName =>
+        Option.fromNullishOr(githubRemotes.find(({ name }) => name === trackedName)),
+      )
+    : Option.some(onlyRemote);
+  if (Option.isNone(tracked)) {
+    return { _tag: 'Ambiguous', candidates: githubRemotes } satisfies ResolvedRemote;
+  }
+  const { name, url, repoFullName } = tracked.value;
+  return { _tag: 'Chosen', remote: { name, url }, repoFullName } satisfies ResolvedRemote;
+});
+
 /** The only remote, else the one the developer picks, starting from the one their branch tracks. */
 export const chooseRemote = Effect.fn('remotes.choose')(function* (
   remotes: Arr.NonEmptyReadonlyArray<GitHubRemote>,
@@ -161,11 +217,9 @@ const resolveRemoteDefaultRef = Effect.fn('remotes.resolveRemoteDefaultRef')(fun
     ),
     Effect.option,
   );
-  const candidates = new Set([
-    ...(Option.isSome(head) ? [head.value] : []),
-    `refs/remotes/${remoteName}/main`,
-    `refs/remotes/${remoteName}/master`,
-  ]);
+  const candidates = Option.isSome(head)
+    ? [head.value]
+    : [`refs/remotes/${remoteName}/main`, `refs/remotes/${remoteName}/master`];
   for (const candidate of candidates) {
     const exists = yield* developerGit('.', [
       'rev-parse',
@@ -202,3 +256,28 @@ export const readRemoteConfigFile = Effect.fn('remotes.readRemoteConfigFile')(fu
   if (Option.isNone(content)) return { _tag: 'Missing', refLabel };
   return { _tag: 'Text', refLabel, content: content.value };
 });
+
+/** What a repository's fetched default branch says of CodeTinder. The working tree has no say. */
+export const inspectRemote = Effect.fn('remotes.inspectRemote')(function* (remoteName: string) {
+  const config = yield* readRemoteConfigFile(remoteName, PROJECT_CONFIG_PATH);
+  if (config._tag === 'NoRemoteRef') return { _tag: 'NotFetched' } as const;
+  const { refLabel } = config;
+  const workflow = yield* readRemoteConfigFile(remoteName, CODETINDER_WORKFLOW_PATH);
+  const hasWorkflow = workflow._tag === 'Text';
+  if (config._tag === 'Missing') {
+    return hasWorkflow
+      ? ({ _tag: 'Partial', refLabel, problem: 'no-config', hasWorkflow } as const)
+      : ({ _tag: 'Fresh', refLabel } as const);
+  }
+  const settings = config._tag === 'Text' ? decodeProjectConfig(config.content) : Option.none();
+  if (Option.isNone(settings)) {
+    return { _tag: 'Partial', refLabel, problem: 'invalid-config', hasWorkflow } as const;
+  }
+  const { publicKey } = settings.value;
+  if (publicKey === undefined) {
+    return { _tag: 'Partial', refLabel, problem: 'no-key', hasWorkflow } as const;
+  }
+  return { _tag: 'Ready', refLabel, publicKey, hasWorkflow } as const;
+});
+
+export type RemoteState = Effect.Success<ReturnType<typeof inspectRemote>>;

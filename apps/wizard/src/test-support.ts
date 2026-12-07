@@ -1,16 +1,18 @@
 import { CliAuthCreateRequestPayloadSchema } from '@codetinder/api/github';
-import { decryptAgentAuth, git } from '@codetinder/cli-core';
+import { decryptAgentAuth, deriveRepoPublicKey, git } from '@codetinder/cli-core';
 import {
   commitFiles,
-  consoleText,
   endedProcess,
+  REPO_PRIVATE_KEY,
   type RecordedRequest,
   type RepoFiles,
   type ScriptedAnswer,
   typingTerminal,
 } from '@codetinder/cli-core/testing';
 import {
+  AGENT_PROVIDERS,
   type AgentAuthRequestStatus,
+  CODETINDER_WORKFLOW_PATH,
   PROJECT_CONFIG_PATH,
   ProjectConfigSchema,
   REPO_PRIVATE_KEY_SECRET_NAME,
@@ -32,6 +34,7 @@ import * as Schema from 'effect/Schema';
 import * as Stdio from 'effect/Stdio';
 import * as Stream from 'effect/Stream';
 import * as Terminal from 'effect/Terminal';
+import * as TestConsole from 'effect/testing/TestConsole';
 import { WizardLayer, wizard } from './app';
 import { ApprovalPollInterval } from './approval';
 
@@ -218,9 +221,14 @@ export type World = {
   /** What is typed at the prompts in turn, then Ctrl+C (see `typingTerminal`). */
   readonly typed: readonly string[];
   readonly isGhReady?: boolean;
+  readonly existingSecrets?: readonly string[];
   readonly openPullRequests?: readonly string[];
   /** The start of a command that fails. */
   readonly failing?: string;
+  /** The command line after `codetinder-wizard`. */
+  readonly args?: readonly string[];
+  /** Whether stdin and stdout are a terminal, as they are for a person and not for an agent. */
+  readonly isTerminal?: boolean;
 };
 
 const writeFiles = Effect.fn(function* (root: string, files: RepoFiles) {
@@ -271,8 +279,11 @@ export const runWizardIn = Effect.fn(function* ({
   directory = '',
   typed,
   isGhReady = true,
+  existingSecrets = [],
   openPullRequests = [],
   failing,
+  args = [],
+  isTerminal = true,
 }: World) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -375,6 +386,11 @@ export const runWizardIn = Effect.fn(function* ({
       );
     }
     if (line.startsWith('gh auth status')) return endedProcess({ exitCode: isGhReady ? 0 : 1 });
+    if (line.startsWith('gh secret list')) {
+      return endedProcess({
+        stdout: JSON.stringify(existingSecrets.map(name => ({ name }))),
+      });
+    }
     if (line.startsWith('gh pr create')) return endedProcess({ stdout: `${PR_URL}\n` });
     if (line.startsWith('gh pr list')) {
       return endedProcess({ stdout: JSON.stringify(openPullRequests.map(url => ({ url }))) });
@@ -383,9 +399,11 @@ export const runWizardIn = Effect.fn(function* ({
   });
 
   const before = yield* snapshot(checkout);
+  // Only this run's lines: a test may run the wizard more than once.
+  const earlierLineCount = (yield* TestConsole.logLines).length;
   const { layer: terminalLayer, screen } = yield* wizardTerminal(typed);
   const { requests, layer: codeTinderLayer } = fakeCodeTinder();
-  const exit = yield* Command.runWith(wizard, { version: 'test' })([]).pipe(
+  const exit = yield* Command.runWith(wizard, { version: 'test' })(args).pipe(
     Effect.provide(
       Layer.mergeAll(
         WizardLayer,
@@ -394,27 +412,42 @@ export const runWizardIn = Effect.fn(function* ({
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.make(spawn)),
         terminalLayer,
         Stdio.layerTest({
-          stdinIsTerminal: Effect.succeed(true),
-          stdoutIsTerminal: Effect.succeed(true),
+          stdinIsTerminal: Effect.succeed(isTerminal),
+          stdoutIsTerminal: Effect.succeed(isTerminal),
         }),
       ),
     ),
     Effect.exit,
   );
-  const logged = yield* consoleText;
+  const logged = (yield* TestConsole.logLines).slice(earlierLineCount).map(String).join('\n');
   const rawScreen = screen.join('');
   const output = `${logged}\n${rawScreen}`;
   assert.notMatch(logged, /[\u2800-\u28ff]/u);
   assert.notMatch(renderVisibleScreen(rawScreen), /[\u2800-\u28ff]/u);
 
-  // Whatever was asked for, the developer's own checkout is as it was. Only a fetch they chose
-  // changes its `.git`.
+  // Whatever was asked for, the developer's own checkout is as it was, but for what `init` writes
+  // to the working tree. Only a fetch they chose changes its `.git`.
   const after = yield* snapshot(checkout);
-  if (ran.some(({ line }) => line.startsWith('git fetch'))) {
+  const isInit = args[0] === 'init';
+  if (isInit) {
+    assert.deepStrictEqual(
+      Object.keys(after)
+        .filter(name => name.startsWith('.git/'))
+        .toSorted(),
+      Object.keys(before)
+        .filter(name => name.startsWith('.git/'))
+        .toSorted(),
+    );
+  } else if (ran.some(({ line }) => line.startsWith('git fetch'))) {
     assert.deepStrictEqual(withoutGit(after), withoutGit(before));
   } else {
     assert.deepStrictEqual(after, before);
   }
+  const workingTreeChanges = Object.fromEntries(
+    Object.entries(withoutGit(after)).filter(
+      ([name, text]) => text !== 'a directory' && before[name] !== text,
+    ),
+  );
   const clones = ran.filter(({ line }) => line.startsWith('git clone'));
   for (const { line } of clones) assert.isFalse(yield* fs.exists(line.split(' ').at(-1) ?? ''));
   assert.notInclude(output, '—');
@@ -429,6 +462,8 @@ export const runWizardIn = Effect.fn(function* ({
     exit,
     failure: JSON.stringify(exit),
     output,
+    /** What this run printed, without the prompts. */
+    logged,
     rawScreen,
     ran,
     requests,
@@ -450,6 +485,8 @@ export const runWizardIn = Effect.fn(function* ({
     pullRequest: ran.find(({ line }) => line.startsWith('gh pr create')),
     opened: openedPages(ran),
     hasCloned: clones.length > 0,
+    /** The working tree's files that the run created or changed, with their text. */
+    workingTreeChanges,
     hasUsedGh: ran.some(({ line }) => line.startsWith('gh ')),
   };
 });
@@ -470,3 +507,36 @@ export const SETTINGS = {
 
 export const configWith = (fields: Readonly<Record<string, unknown>>) =>
   `${JSON.stringify({ ...SETTINGS, ...fields }, null, 2)}\n`;
+
+/** Claude, an API key, yes, the key, then "Open in browser". */
+export const CONNECT = ['', 'down', '', 'y', 'api-key-secret', ''];
+
+/** A repository that is set up, with the key `REPO_PRIVATE_KEY` opens. */
+export const readyFiles = Effect.map(deriveRepoPublicKey(REPO_PRIVATE_KEY), publicKey => ({
+  ...FILES,
+  [CODETINDER_WORKFLOW_PATH]: 'name: CodeTinder\n',
+  [PROJECT_CONFIG_PATH]: configWith({ publicKey }),
+}));
+
+type Outcome = Effect.Success<ReturnType<typeof runWizardIn>>;
+
+/** Claude is connected to `repoFullName` by an API key that `privateKey` opens. */
+export const assertConnected = Effect.fn(function* (
+  { exit, output, opened, requests }: Outcome,
+  { privateKey, repoFullName = 'ada/engine' }: { privateKey: string; repoFullName?: string },
+) {
+  assert.strictEqual(exit._tag, 'Success');
+  assert.deepStrictEqual(yield* readStored(requests, privateKey), {
+    repoFullName,
+    agent: 'claude',
+    mode: 'api-key',
+    secret: 'api-key-secret',
+  });
+  assert.include(
+    output,
+    `Approved: CodeTinder runs ${AGENT_PROVIDERS.claude.shortName} on ${repoFullName}`,
+  );
+  assert.strictEqual(opened.at(-1), APPROVE_URL);
+  assert.notInclude(output, 'api-key-secret');
+  assert.notInclude(output, privateKey);
+});

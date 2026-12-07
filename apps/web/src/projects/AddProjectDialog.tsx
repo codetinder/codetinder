@@ -1,7 +1,12 @@
 import { Collapsible } from '@base-ui/react/collapsible';
 import { Combobox } from '@base-ui/react/combobox';
 import type { RepoSummary } from '@codetinder/api/github';
-import { SETUP_PR_TITLE, WIZARD_COMMAND } from '@codetinder/core';
+import {
+  agentInstallPrompt,
+  PRINCIPLES_PATH,
+  SETUP_PR_TITLE,
+  WIZARD_COMMAND,
+} from '@codetinder/core';
 import { cn, pillVariants } from '@codetinder/ui';
 import { useAtomRefresh, useAtomValue } from '@effect/atom-react';
 import {
@@ -16,6 +21,7 @@ import { InlineCode } from '../components/InlineCode';
 import { CommandStrip } from '../components/ui/CommandStrip';
 import { Modal } from '../components/ui/Modal';
 import type { ModalControl } from '../components/ui/useModal';
+import { siteUrl } from '../config';
 import { type RepoName, reposAtom, setupPlanAtom } from '../state/repos';
 import { quietLinkClass } from './ProjectsLayout';
 
@@ -249,9 +255,16 @@ export const Change = ({
   </li>
 );
 
+const manualCaretClass =
+  'size-4 flex-none text-ink-faint [transition:rotate_220ms_var(--ease-spring)] group-data-[panel-open]:rotate-90 motion-reduce:transition-none';
+
+const manualPanelClass =
+  'h-[var(--collapsible-panel-height)] overflow-hidden [transition:height_220ms_var(--ease-out)] data-[ending-style]:h-0 data-[starting-style]:h-0 motion-reduce:transition-none';
+
 /**
- * Step two: the command that opens the setup PR from the visitor's own clone, and what that PR
- * holds. Done reads the repos again: a terminal beside the browser never hides the tab.
+ * Step two: hand setup to a coding agent via `install.md`, or expand the manual terminal wizard
+ * with its setup PR preview. Done reads the repos again: a terminal beside the browser never hides
+ * the tab.
  */
 export const SetupSteps = ({
   repo,
@@ -263,27 +276,62 @@ export const SetupSteps = ({
   readonly onDone: () => void;
 }) => {
   const refreshRepos = useAtomRefresh(reposAtom);
+  const [hasOpenedManual, setHasOpenedManual] = useState(false);
   return (
     <>
       <div className={dialogBodyClass}>
         <ul className="my-4 grid gap-5">
-          <Change title={`Run in your clone of ${repo.fullName}`}>
+          <Change title="Paste into your coding agent">
             <div className="my-2">
-              <CommandStrip command={WIZARD_COMMAND} />
+              <CommandStrip command={agentInstallPrompt(repo.fullName)} wrap />
             </div>
             <p className={dialogChangeTextClass}>
-              Leaves your working tree untouched. CodeTinder has no{' '}
-              <code className={dialogCodeClass}>workflows</code> write permission.
+              In your clone of {repo.fullName}, your agent sets up the workflow and config, wires{' '}
+              <code className={dialogCodeClass}>{PRINCIPLES_PATH}</code> into your agent rules,
+              opens a pull request, and tells you the last steps.
             </p>
-          </Change>
-          <Change title={`Opens the “${SETUP_PR_TITLE}” pull request`}>
-            <p className={dialogChangeTextClass}>
-              Check the guessed install command; targeted tests are picked automatically by default.
-              Nothing runs until you merge and connect an agent.
-            </p>
-            <SetupFiles owner={repo.owner} repo={repo.name} />
+            <a
+              className={cn(quietLinkClass, 'min-h-11 text-[0.95rem]')}
+              href={siteUrl('/install.md')}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Read install.md
+              <ArrowSquareOutIcon aria-hidden="true" />
+            </a>
           </Change>
         </ul>
+        <Collapsible.Root
+          className="mt-2 border-t border-rule pt-2"
+          onOpenChange={isOpen => {
+            if (isOpen) setHasOpenedManual(true);
+          }}
+        >
+          <Collapsible.Trigger className="group -ml-1 flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-[0.6rem] px-1 text-left text-[0.95rem] font-semibold text-ink-soft hover:text-lipstick">
+            <CaretRightIcon className={manualCaretClass} aria-hidden="true" />
+            Or set up manually in your terminal
+          </Collapsible.Trigger>
+          <Collapsible.Panel className={manualPanelClass}>
+            <ul className="my-4 grid gap-5">
+              <Change title={`Run in your clone of ${repo.fullName}`}>
+                <div className="my-2">
+                  <CommandStrip command={WIZARD_COMMAND} />
+                </div>
+                <p className={dialogChangeTextClass}>
+                  Leaves your working tree untouched. CodeTinder has no{' '}
+                  <code className={dialogCodeClass}>workflows</code> write permission.
+                </p>
+              </Change>
+              <Change title={`Opens the “${SETUP_PR_TITLE}” pull request`}>
+                <p className={dialogChangeTextClass}>
+                  The wizard asks before changing settings or agent rules. Nothing runs until you
+                  merge and connect an agent.
+                </p>
+                {hasOpenedManual && <SetupFiles owner={repo.owner} repo={repo.name} />}
+              </Change>
+            </ul>
+          </Collapsible.Panel>
+        </Collapsible.Root>
       </div>
       <div className={dialogFootClass}>
         <button type="button" className={cn(dialogGhostClass, 'mr-auto')} onClick={onBack}>

@@ -1,9 +1,19 @@
+import { Collapsible } from '@base-ui/react/collapsible';
 import type { RepoPrinciplesView } from '@codetinder/api/github';
-import { groupBySection, PRINCIPLES_PATH, type Principle, type Strength } from '@codetinder/core';
+import {
+  AGENT_RULES_SNIPPET,
+  groupBySection,
+  PRINCIPLES_PATH,
+  type Principle,
+  type Strength,
+} from '@codetinder/core';
 import { cn } from '@codetinder/ui';
 import heartNameMe from '@codetinder/ui/plates/heart-name-me.webp';
-import { ArrowSquareOutIcon, FileTextIcon, HeartIcon } from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, CaretRightIcon, FileTextIcon, HeartIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
+import { InlineCode } from '../components/InlineCode';
+import { CommandStrip } from '../components/ui/CommandStrip';
+import { collapsibleCaretClass, collapsiblePanelClass } from './AgentSetupSection';
 import { leadClass, sectionTitleClass } from './ProjectsLayout';
 
 /** How many of the chip's three hearts each strength fills. */
@@ -136,6 +146,24 @@ const LearnedBody = ({
   return <PrincipleSections principles={principles.principles} />;
 };
 
+/** The rule that points any coding agent at the doc, for places setup didn't reach. */
+const AgentRules = () => (
+  <Collapsible.Root className="border-t border-rule">
+    <Collapsible.Trigger className="group flex min-h-11 w-full cursor-pointer items-center gap-2 px-6 py-2 text-left text-[0.95rem] font-semibold text-ink-soft hover:text-lipstick focus-visible:outline-offset-[-3px] max-sm:px-5">
+      <CaretRightIcon className={collapsibleCaretClass} aria-hidden="true" />
+      Use in your agent rules
+    </Collapsible.Trigger>
+    <Collapsible.Panel className={collapsiblePanelClass}>
+      <div className="grid gap-3 px-6 pt-1 pb-5 max-sm:px-5">
+        <p className="text-[1rem] leading-normal text-pretty text-ink-soft">
+          <InlineCode markdown="Add this wherever your coding agents read rules (such as `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, or your style guide)." />
+        </p>
+        <CommandStrip command={AGENT_RULES_SNIPPET} wrap />
+      </div>
+    </Collapsible.Panel>
+  </Collapsible.Root>
+);
+
 /** The doc's strip under the card: its path, and the file on GitHub once there is one. */
 const DocFooter = ({ principles }: { readonly principles: RepoPrinciplesView }) => (
   <footer className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rule bg-card-sunk px-6 py-3 text-[0.95rem] text-ink-soft max-sm:px-5">
@@ -171,10 +199,11 @@ export const LearnedPrinciplesSection = ({
       Your taste so far
     </h2>
     <p className={leadClass}>
-      Learned from your swipes and kept in the repo, where every coding agent reads it.
+      Learned from your swipes and kept in the repo for your coding agents to read.
     </p>
     <article className="overflow-hidden rounded-[16px] bg-card shadow-lift">
       <LearnedBody principles={principles} defaultBranch={defaultBranch} />
+      <AgentRules />
       <DocFooter principles={principles} />
     </article>
   </section>

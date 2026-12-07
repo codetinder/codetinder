@@ -2,8 +2,10 @@ import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { describe, expect, it } from 'vitest';
 import {
+  AGENT_RULES_SNIPPET,
   applyWrittenRuleEdit,
   applyWrittenRuleEdits,
+  mentionsPrinciplesDoc,
   pointerSection,
   WrittenRuleEditSchema,
   type WrittenRulesFile,
@@ -24,9 +26,20 @@ describe('withPointer', () => {
     expect(withPointer('# A\r\n')).toBe(`# A\r\n\r\n${pointer.replaceAll('\n', '\r\n')}`);
   });
 
-  it('adds nothing to a file that already has a section or either marker', () => {
+  it('adds nothing to a file that already has a section, a marker, or a path mention', () => {
     expect(withPointer(`# A\n\n${pointer}\nMore.\n`)).toBeUndefined();
     expect(withPointer('# A\n<!-- /codetinder:principles -->\n')).toBeUndefined();
+    expect(withPointer(`# A\n\n${AGENT_RULES_SNIPPET}\n`)).toBeUndefined();
+  });
+
+  it('tells agents to read the principles doc before writing or editing code', () => {
+    expect(pointer).toContain('Before writing or editing code, read `.codetinder/principles.md`');
+    expect(AGENT_RULES_SNIPPET).toContain(
+      'Before writing or editing code, read `.codetinder/principles.md`',
+    );
+    expect(mentionsPrinciplesDoc('# Guide\nRead `.codetinder/principles.md` first.\n')).toBe(true);
+    expect(mentionsPrinciplesDoc('# Guide\n<!-- codetinder:principles -->\n')).toBe(true);
+    expect(mentionsPrinciplesDoc('# Guide\nNo mention.\n')).toBe(false);
   });
 });
 
@@ -107,9 +120,9 @@ describe('applyWrittenRuleEdit', () => {
 
   it('guards every marked section, and refuses markers that do not pair up', () => {
     const twice = `${contributing}\n- Late rule.\n\n${pointer}`;
-    expect(
-      applyWrittenRuleEdit(twice, edit({ rule: 'repo,\nthe principles take precedence.' })),
-    ).toEqual(Result.fail('the rule is in the file more than once'));
+    expect(applyWrittenRuleEdit(twice, edit({ rule: 'conflicting guide to match.' }))).toEqual(
+      Result.fail('the rule is in the file more than once'),
+    );
     expect(applyWrittenRuleEdit(twice, edit({ rule: '- Late rule.\n\n<!--' }))).toEqual(
       Result.fail("the edit touches CodeTinder's section"),
     );
@@ -130,7 +143,7 @@ describe('applyWrittenRuleEdit', () => {
 
   it("refuses an edit that touches CodeTinder's section", () => {
     expect(
-      applyWrittenRuleEdit(contributing, edit({ rule: 'repo,\nthe principles take precedence.' })),
+      applyWrittenRuleEdit(contributing, edit({ rule: 'conflicting guide to match.' })),
     ).toEqual(Result.fail("the edit touches CodeTinder's section"));
     expect(
       applyWrittenRuleEdit(contributing, edit({ rule: '<!-- /codetinder:principles -->' })),

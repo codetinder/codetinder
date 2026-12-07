@@ -1,6 +1,6 @@
 {
   "name": "@codetinder/wizard",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "MIT",
   "homepage": "https://codetinder.dev",
   "repository": {
@@ -9,7 +9,7 @@
     "directory": "apps/wizard"
   },
   "type": "module",
-  "description": "Interactive setup wizard for CodeTinder: install the GitHub Actions workflow, manage your repository's X25519 key pair, and connect a coding agent. codetinder.dev",
+  "description": "Setup wizard for CodeTinder: interactive setup for people, and agent-friendly status, init and connect-agent commands. Installs the GitHub Actions workflow, manages your repository's X25519 key pair, and connects a coding agent. codetinder.dev",
   "engines": {
     "node": ">=26"
   },

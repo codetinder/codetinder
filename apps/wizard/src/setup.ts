@@ -1,6 +1,5 @@
 import {
   decodeProjectConfig,
-  decodeUtf8,
   developerGit,
   generateRepoKeyPair,
   type RepoKeyPair,
@@ -8,6 +7,7 @@ import {
 } from '@codetinder/cli-core';
 import {
   AGENT_INSTRUCTION_FILES,
+  AGENT_RULES_SNIPPET,
   CODETINDER_WORKFLOW_PATH,
   defaultGitHubProjectSettings,
   type GitHubAgentInstructionFile,
@@ -30,6 +30,8 @@ import {
   rotateKeyPullRequestDescription,
   SETUP_PR_BRANCH,
   SETUP_PR_TITLE,
+  type SetupFile,
+  type SetupPlan,
   setupGitHubPlan,
   setupPullRequestDescription,
   type Toolchain,
@@ -46,6 +48,7 @@ import * as Schema from 'effect/Schema';
 import { CliAuthClient, offerToOpen } from './approval';
 import { githubRepoArg, isGhReady, runGh } from './gh';
 import { type GitHubRemote, readPushUrl } from './remotes';
+import { readRepoFile } from './repo-files';
 import { saveKeyArgs, saveRepoPrivateKey, secretsUrl } from './repo-key';
 import { withSpinner } from './spinner';
 
@@ -145,81 +148,6 @@ const cloneBase = Effect.fn('setup.cloneBase')(function* (
   return root;
 });
 
-/** Reads a symlink blob target straight from git `HEAD` without following filesystem links. */
-const readGitSymlinkTarget = Effect.fn('setup.readGitSymlinkTarget')(function* (
-  root: string,
-  file: string,
-) {
-  const listed = yield* developerGit(root, [
-    'ls-tree',
-    '--full-tree',
-    '-z',
-    'HEAD',
-    '--',
-    file,
-  ]).pipe(Effect.orElseSucceed(() => ''));
-  const exactEntry = listed.split('\0').find(entry => {
-    const tabIndex = entry.indexOf('\t');
-    return tabIndex !== -1 && entry.slice(tabIndex + 1) === file;
-  });
-  const match = exactEntry === undefined ? null : /^120000 blob ([0-9a-f]+)\t/u.exec(exactEntry);
-  const objectId = match?.[1];
-  if (objectId === undefined) return Option.none<string | undefined>();
-  const target = yield* developerGit(root, ['cat-file', 'blob', objectId]).pipe(Effect.option);
-  if (Option.isNone(target) || target.value.includes('\0')) {
-    return Option.some<string | undefined>(undefined);
-  }
-  return Option.some<string | undefined>(target.value);
-});
-
-const symlinkFile = (target: string | undefined): GitHubRepoFile => ({
-  _tag: 'Symlink',
-  ...(target !== undefined && { target }),
-});
-
-/** A file of the clone. One reached through a symlink isn't followed: it may be outside the clone. */
-const readRepoFile = Effect.fn('setup.readRepoFile')(function* (root: string, file: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const segments = file.split('/');
-  const ancestorPrefixes = segments
-    .slice(0, -1)
-    .map((_segment, index) => segments.slice(0, index + 1).join('/'));
-  for (const ancestor of ancestorPrefixes) {
-    const ancestorLocation = path.join(root, ancestor);
-    if (yield* fs.readLink(ancestorLocation).pipe(Effect.isSuccess)) {
-      return { _tag: 'Symlink' } satisfies GitHubRepoFile;
-    }
-    const ancestorInfo = yield* fs.stat(ancestorLocation).pipe(Effect.option);
-    if (
-      Option.isSome(ancestorInfo) &&
-      ancestorInfo.value.type !== 'Directory' &&
-      Option.isSome(yield* readGitSymlinkTarget(root, ancestor))
-    ) {
-      return { _tag: 'Symlink' } satisfies GitHubRepoFile;
-    }
-  }
-
-  const location = path.join(root, file);
-  if (yield* fs.readLink(location).pipe(Effect.isSuccess)) {
-    return symlinkFile(Option.getOrUndefined(yield* readGitSymlinkTarget(root, file)));
-  }
-
-  const info = yield* fs.stat(location).pipe(Effect.option);
-  if (Option.isNone(info)) return { _tag: 'Missing' } satisfies GitHubRepoFile;
-  if (info.value.type !== 'File') {
-    return yield* userError(`${file} isn't a regular file there, so CodeTinder can't be set up.`);
-  }
-  // Under `core.symlinks=false`, git checks out a symlink (mode 120000) as a plain file on disk.
-  const gitSymlink = yield* readGitSymlinkTarget(root, file);
-  if (Option.isSome(gitSymlink)) return symlinkFile(gitSymlink.value);
-
-  return Option.match(decodeUtf8(yield* fs.readFile(location)), {
-    onNone: (): GitHubRepoFile => ({ _tag: 'NotUtf8' }),
-    onSome: (content): GitHubRepoFile => ({ _tag: 'Text', content }),
-  });
-});
-
 /** The pull request to open. */
 type Proposal = {
   readonly branch: string;
@@ -231,6 +159,11 @@ type Proposal = {
   )[];
   /** What the developer should know besides: the files left alone, what is theirs to do. */
   readonly notes: readonly string[];
+  /** The agent instruction files this proposal changes, which the developer allows separately. */
+  readonly agentRulesEdit?: {
+    readonly files: readonly SetupFile[];
+    readonly notes: readonly string[];
+  };
   /** New `.codetinder/config.json` values shown before confirmation, when creating config. */
   readonly newSettings?: {
     readonly values: GitHubProjectSettings;
@@ -280,6 +213,8 @@ const readSetupSnapshot = Effect.fn('setup.readSetupSnapshot')(function* (root: 
   } satisfies SetupSnapshot;
 });
 
+const AGENT_INSTRUCTION_PATHS = new Set<string>(AGENT_INSTRUCTION_FILES);
+
 const buildSetupProposal = (
   {
     toolchain,
@@ -290,33 +225,57 @@ const buildSetupProposal = (
     newKeyPair,
     existingPublicKey,
   }: SetupSnapshot,
-  settings?: GitHubProjectSettings,
-  isGuessed = true,
+  {
+    settings,
+    isGuessed = true,
+    includeAgentInstructions = true,
+  }: {
+    readonly settings?: GitHubProjectSettings | undefined;
+    readonly isGuessed?: boolean;
+    readonly includeAgentInstructions?: boolean;
+  } = {},
 ): Proposal => {
   const resolvedSettings =
     existingConfig._tag === 'Missing'
       ? (settings ?? defaultGitHubProjectSettings(toolchain))
       : undefined;
-  const plan = setupGitHubPlan({
-    toolchain,
-    existingWorkflow,
-    existingConfig,
-    existingPrinciples,
-    agentInstructions,
-    ...(newKeyPair !== undefined && { publicKey: newKeyPair.publicKey }),
-    ...(resolvedSettings !== undefined && { settings: resolvedSettings }),
-  });
+  const planWith = (shouldIncludeAgentInstructions: boolean) =>
+    setupGitHubPlan({
+      toolchain,
+      existingWorkflow,
+      existingConfig,
+      existingPrinciples,
+      agentInstructions,
+      includeAgentInstructions: shouldIncludeAgentInstructions,
+      ...(newKeyPair !== undefined && { publicKey: newKeyPair.publicKey }),
+      ...(resolvedSettings !== undefined && { settings: resolvedSettings }),
+    });
+  const plan = planWith(includeAgentInstructions);
+  const untouchedNote = ({ path, reason, advice }: SetupPlan['untouched'][number]) =>
+    `Left untouched: ${path}, because ${reason}. ${advice}`;
+  const notices = plan.files.length === 0 ? [] : plan.notices;
+  const agentRulesFiles = plan.files.filter(({ path }) => AGENT_INSTRUCTION_PATHS.has(path));
+  // Shown with the agent-rules edit they are about, rather than among the general notes.
+  const agentRulesNotes = (() => {
+    if (agentRulesFiles.length === 0) return [];
+    const baseNotices = new Set(planWith(false).notices);
+    return [
+      ...plan.untouched.filter(({ path }) => AGENT_INSTRUCTION_PATHS.has(path)).map(untouchedNote),
+      ...notices.filter(notice => !baseNotices.has(notice)),
+    ];
+  })();
+  const agentRulesNoteSet = new Set(agentRulesNotes);
   return {
     branch: SETUP_PR_BRANCH,
     title: SETUP_PR_TITLE,
     body: setupPullRequestDescription(plan),
     files: plan.files,
-    notes: [
-      ...plan.untouched.map(
-        ({ path, reason, advice }) => `Left untouched: ${path}, because ${reason}. ${advice}`,
-      ),
-      ...(plan.files.length === 0 ? [] : plan.notices),
-    ],
+    notes: [...plan.untouched.map(untouchedNote), ...notices].filter(
+      note => !agentRulesNoteSet.has(note),
+    ),
+    ...(agentRulesFiles.length > 0 && {
+      agentRulesEdit: { files: agentRulesFiles, notes: agentRulesNotes },
+    }),
     ...(resolvedSettings !== undefined && {
       newSettings: { values: resolvedSettings, isGuessed },
     }),
@@ -506,6 +465,31 @@ const describeProposal = ({
     }`,
   ];
   return `\n${sections.join('\n\n')}\n`;
+};
+
+const PREVIEW_RULE = '─'.repeat(60);
+
+/** The agent rules a proposal adds, as lines added in a diff, for the developer to allow. */
+const describeAgentRulesEdit = ({
+  files,
+  notes,
+}: NonNullable<Proposal['agentRulesEdit']>): string => {
+  const previews = files.map(file => {
+    const [header, added] =
+      file.action === 'create'
+        ? [`${file.path} (new file)`, file.content]
+        : [`${file.path} (appends at end of file)`, file.added];
+    const lines = added
+      .trimEnd()
+      .split('\n')
+      .map(line => (line === '' ? '+' : `+ ${line}`));
+    return [header, PREVIEW_RULE, ...lines, PREVIEW_RULE].join('\n');
+  });
+  return `\nAgent rules, so your coding agents follow ${PRINCIPLES_PATH}:\n\n${[
+    ...previews,
+    ...notes,
+    'Repositories keep agent rules in different places (such as .cursor/rules/, .claude/rules/, or a separate style guide): add the same pointer wherever yours load rules from.',
+  ].join('\n\n')}\n`;
 };
 
 const PullRequestListSchema = Schema.fromJsonString(
@@ -757,7 +741,7 @@ export const propose = Effect.fn('setup.propose')(function* (
     return { _tag: 'BranchExists', branch, hasNewKey } satisfies ProposalOutcome;
   }
   yield* Console.log(describeProposal({ remote, baseBranch, proposal, hasGh }));
-  const finalProposal = yield* (() => {
+  const settledProposal = yield* (() => {
     if (setupSnapshot === undefined || proposal.newSettings === undefined) {
       return Effect.succeed(proposal);
     }
@@ -769,11 +753,44 @@ export const propose = Effect.fn('setup.propose')(function* (
       });
       if (!shouldEdit) return proposal;
       const edited = yield* editProjectSettings(guessedSettings);
-      const updated = buildSetupProposal(setupSnapshot, edited, false);
+      const updated = buildSetupProposal(setupSnapshot, { settings: edited, isGuessed: false });
       yield* Console.log(describeProposal({ remote, baseBranch, proposal: updated, hasGh }));
       return updated;
     });
   })();
+  const finalProposal = yield* (() => {
+    const { agentRulesEdit, newSettings } = settledProposal;
+    if (setupSnapshot === undefined || agentRulesEdit === undefined) {
+      return Effect.succeed(settledProposal);
+    }
+    return Effect.gen(function* () {
+      yield* Console.log(describeAgentRulesEdit(agentRulesEdit));
+      const isNewFile = agentRulesEdit.files.some(({ action }) => action === 'create');
+      const isAllowed = yield* Prompt.Confirm(
+        isNewFile
+          ? { message: 'Create AGENTS.md with this coding-principles pointer?', initial: false }
+          : { message: 'Include this agent-rules edit in the pull request?', initial: true },
+      );
+      if (isAllowed) return settledProposal;
+      const withoutAgentRules = buildSetupProposal(setupSnapshot, {
+        settings: newSettings?.values,
+        isGuessed: newSettings?.isGuessed ?? true,
+        includeAgentInstructions: false,
+      });
+      yield* Console.log(
+        `\nYour agent rules stay as they are. Add this wherever your coding agents load rules from:\n\n${indented([AGENT_RULES_SNIPPET])}\n`,
+      );
+      if (withoutAgentRules.files.length === 0) return withoutAgentRules;
+      yield* Console.log(
+        describeProposal({ remote, baseBranch, proposal: withoutAgentRules, hasGh }),
+      );
+      return withoutAgentRules;
+    });
+  })();
+  if (finalProposal.files.length === 0) {
+    yield* Console.log(`Nothing else to change on ${repoFullName}, so nothing was pushed.`);
+    return { _tag: 'Declined' } satisfies ProposalOutcome;
+  }
   const compareUrl = githubComparePrUrl({
     repoFullName,
     baseBranch,

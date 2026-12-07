@@ -1,7 +1,6 @@
 import { deriveRepoPublicKey, generateRepoKeyPair } from '@codetinder/cli-core';
 import { REPO_PRIVATE_KEY, testLayer } from '@codetinder/cli-core/testing';
 import {
-  AGENT_PROVIDERS,
   CODETINDER_GITHUB_APP_URL,
   CODETINDER_WORKFLOW_PATH,
   PRINCIPLES_PATH,
@@ -12,12 +11,13 @@ import {
 import { assert, describe, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
 import {
-  APPROVE_URL,
+  assertConnected,
+  CONNECT,
   configWith,
   FILES,
   ORIGIN_URL,
   PR_URL,
-  readStored,
+  readyFiles,
   runWizardIn,
   SETTINGS,
 } from './test-support';
@@ -27,39 +27,8 @@ const test = (
   effect: () => Effect.Effect<void, unknown, Effect.Services<ReturnType<typeof runWizardIn>>>,
 ) => it.live(name, () => effect().pipe(Effect.scoped, Effect.provide(testLayer())), 30_000);
 
-/** Claude, an API key, yes, the key, then "Open in browser". */
-const CONNECT = ['', 'down', '', 'y', 'api-key-secret', ''];
 const MENU = 'What would you like to do for ada/engine?';
 const PASTE = 'Connect a coding agent (paste publicKey)';
-
-const readyFiles = Effect.map(deriveRepoPublicKey(REPO_PRIVATE_KEY), publicKey => ({
-  ...FILES,
-  [CODETINDER_WORKFLOW_PATH]: 'name: CodeTinder\n',
-  [PROJECT_CONFIG_PATH]: configWith({ publicKey }),
-}));
-
-type Outcome = Effect.Success<ReturnType<typeof runWizardIn>>;
-
-/** Claude is connected to `repoFullName` by an API key that `privateKey` opens. */
-const assertConnected = Effect.fn(function* (
-  { exit, output, opened, requests }: Outcome,
-  { privateKey, repoFullName = 'ada/engine' }: { privateKey: string; repoFullName?: string },
-) {
-  assert.strictEqual(exit._tag, 'Success');
-  assert.deepStrictEqual(yield* readStored(requests, privateKey), {
-    repoFullName,
-    agent: 'claude',
-    mode: 'api-key',
-    secret: 'api-key-secret',
-  });
-  assert.include(
-    output,
-    `Approved: CodeTinder runs ${AGENT_PROVIDERS.claude.shortName} on ${repoFullName}`,
-  );
-  assert.strictEqual(opened.at(-1), APPROVE_URL);
-  assert.notInclude(output, 'api-key-secret');
-  assert.notInclude(output, privateKey);
-});
 
 describe('outside a clone of a GitHub repository', () => {
   test('connects an agent to a repository and a key that are typed in', () =>
@@ -88,7 +57,7 @@ describe('outside a clone of a GitHub repository', () => {
       const only = yield* runWizardIn({
         files: FILES,
         remotes: alias,
-        typed: ['down', '', 'ada/engine', 'n', 'y', 'n'],
+        typed: ['down', '', 'ada/engine', 'n', 'y', 'y', 'n'],
       });
       assert.strictEqual(only.exit._tag, 'Success');
       assert.include(only.branchNames, 'codetinder/setup');
@@ -131,11 +100,11 @@ describe('the repository of a clone', () => {
 
   test('is asked for over several GitHub remotes, the tracked one first', () =>
     Effect.gen(function* () {
-      const first = yield* runWizardIn({ ...FORK, typed: ['', 'n', 'y', 'n'] });
+      const first = yield* runWizardIn({ ...FORK, typed: ['', 'n', 'y', 'y', 'n'] });
       assert.include(first.output, 'upstream (lin/kernel) (upstream)');
       assert.notInclude(first.output, 'mirror');
       assert.include(first.pullRequest?.line, '--repo github.com/lin/kernel ');
-      const second = yield* runWizardIn({ ...FORK, typed: ['down', '', 'n', 'y', 'n'] });
+      const second = yield* runWizardIn({ ...FORK, typed: ['down', '', 'n', 'y', 'y', 'n'] });
       assert.include(second.pullRequest?.line, '--repo github.com/ada/engine ');
     }));
 });
@@ -158,7 +127,7 @@ describe('a clone that has not fetched the default branch', () => {
       const setUp = yield* runWizardIn({
         ...UNFETCHED,
         files: FILES,
-        typed: ['down', '', 'n', 'y', 'n'],
+        typed: ['down', '', 'n', 'y', 'y', 'n'],
       });
       assert.include(setUp.output, 'Set up CodeTinder on ada/engine');
       assert.include(setUp.branchNames, 'codetinder/setup');
@@ -176,8 +145,9 @@ describe('a clone that has not fetched the default branch', () => {
 describe('a repository without CodeTinder', () => {
   test('is set up at once, then given an agent with the key it just got', () =>
     Effect.gen(function* () {
-      // Keep guessed settings, yes to the pull request, then Enter alone connects an agent.
-      const outcome = yield* runWizardIn({ files: FILES, typed: ['n', 'y', '', ...CONNECT] });
+      // Keep guessed settings, yes to the agent rules and the pull request, then Enter alone
+      // connects an agent.
+      const outcome = yield* runWizardIn({ files: FILES, typed: ['n', 'y', 'y', '', ...CONNECT] });
       assert.include(outcome.output, "origin/main doesn't have CodeTinder yet");
       assert.notInclude(outcome.output, MENU);
       assert.include(outcome.output, '(Y/n)');
@@ -258,7 +228,7 @@ describe('a repository with part of CodeTinder', () => {
 
   test('can have its setup files updated, its key among them', () =>
     Effect.gen(function* () {
-      const outcome = yield* runWizardIn({ files: KEYLESS, typed: ['down', '', 'y', 'n'] });
+      const outcome = yield* runWizardIn({ files: KEYLESS, typed: ['down', '', 'y', 'y', 'n'] });
       const { changes } = yield* outcome.readCommit('codetinder/setup');
       assert.deepStrictEqual(changes, [
         `M ${PROJECT_CONFIG_PATH}`,
@@ -283,7 +253,7 @@ describe('a repository with part of CodeTinder', () => {
     Effect.gen(function* () {
       const outcome = yield* runWizardIn({
         files: { ...FILES, [PROJECT_CONFIG_PATH]: '{}\n' },
-        typed: ['', 'y'],
+        typed: ['', 'y', 'y'],
       });
       assert.strictEqual(outcome.exit._tag, 'Success');
       assert.deepStrictEqual(outcome.savedKeys, []);

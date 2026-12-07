@@ -2,7 +2,7 @@ import type { CliAuthRequestDetail } from '@codetinder/api/github';
 import {
   type AgentAuthRequestId,
   AgentAuthRequestIdSchema,
-  WIZARD_COMMAND,
+  WIZARD_CONNECT_AGENT_COMMAND,
 } from '@codetinder/core';
 import { cn, pillVariants } from '@codetinder/ui';
 import { useAtom, useAtomValue } from '@effect/atom-react';
@@ -43,7 +43,7 @@ export const NoRequest = ({ appInstallUrl }: { readonly appInstallUrl?: string }
     return (
       <DeadEnd title="No upload request here">
         <InlineCode
-          markdown={`It may have expired, or its repo is one your GitHub account or CodeTinder's GitHub App can't open. Check both, then run \`${WIZARD_COMMAND}\` again.`}
+          markdown={`It may have expired, or its repo is one your GitHub account or CodeTinder's GitHub App can't open. Check both, then run \`${WIZARD_CONNECT_AGENT_COMMAND}\` again.`}
         />
       </DeadEnd>
     );
@@ -52,7 +52,7 @@ export const NoRequest = ({ appInstallUrl }: { readonly appInstallUrl?: string }
     <NoticeFrame title="No upload request here">
       <p className="max-w-[34ch] text-[1.1rem] text-pretty text-ink-soft">
         <InlineCode
-          markdown={`It may have expired, or it may belong to a private repo without CodeTinder's GitHub App installed yet. Install the App and switch back to this tab, or run \`${WIZARD_COMMAND}\` again.`}
+          markdown={`It may have expired, or it may belong to a private repo without CodeTinder's GitHub App installed yet. Install the App and switch back to this tab, or run \`${WIZARD_CONNECT_AGENT_COMMAND}\` again.`}
         />
       </p>
       <div className="mt-2 flex flex-wrap items-center justify-center gap-3">

@@ -1,5 +1,11 @@
 import { consoleText, testLayer, typingTerminal } from '@codetinder/cli-core/testing';
-import { WIZARD_COMMAND } from '@codetinder/core';
+import {
+  CODETINDER_INSTALL_GUIDE_URL,
+  WIZARD_COMMAND,
+  WIZARD_CONNECT_AGENT_COMMAND,
+  WIZARD_INIT_COMMAND,
+  WIZARD_STATUS_COMMAND,
+} from '@codetinder/core';
 import { assert, describe, it } from '@effect/vitest';
 import * as Command from 'effect/cli/Command';
 import * as Effect from 'effect/Effect';
@@ -59,16 +65,40 @@ describe('the codetinder-wizard command', () => {
     );
   }
 
+  // An agent that runs the bare command learns the commands it can run instead.
   for (const world of [{ isStdinTerminal: false }, { isStdoutTerminal: false }]) {
-    it.effect(`says it needs a terminal, with ${JSON.stringify(world)}`, () =>
+    it.effect(
+      `says it needs a terminal and names the agent commands, with ${JSON.stringify(world)}`,
+      () =>
+        Effect.gen(function* () {
+          const { exit, failure, screen } = yield* run([], world);
+          assert.strictEqual(exit._tag, 'Failure');
+          for (const text of [
+            `Run \`${WIZARD_COMMAND}\` in a terminal.`,
+            `${WIZARD_STATUS_COMMAND} [--json]`,
+            `${WIZARD_INIT_COMMAND} [--install <cmd>] [--test <cmd>] [--proposal pull-request|push] [--tone mischievous|plain] [--no-key] [--force] [--json]`,
+            WIZARD_CONNECT_AGENT_COMMAND,
+            CODETINDER_INSTALL_GUIDE_URL,
+          ]) {
+            assert.include(failure, text);
+          }
+          assert.deepStrictEqual(screen, []);
+        }),
+    );
+  }
+
+  for (const args of [
+    ['init', '--proposal', 'merge-request'],
+    ['init', '--tone', 'rude'],
+    ['init', '--repo', 'not a repo'],
+    ['init', '--install', '  '],
+    ['connect-agent', '--public-key', 'v1.short'],
+  ]) {
+    it.effect(`rejects \`${args.join(' ')}\` before running anything`, () =>
       Effect.gen(function* () {
-        const { exit, failure, screen } = yield* run([], world);
+        const { exit, failure } = yield* run(args);
         assert.strictEqual(exit._tag, 'Failure');
-        assert.include(
-          failure,
-          `CodeTinder's setup wizard needs an interactive terminal. Run \`${WIZARD_COMMAND}\` in a terminal.`,
-        );
-        assert.deepStrictEqual(screen, []);
+        assert.notInclude(failure, 'nothing should run');
       }),
     );
   }

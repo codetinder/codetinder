@@ -3,7 +3,7 @@ import {
   AGENT_PROVIDERS,
   type AgentAuthMode,
   REPO_PRIVATE_KEY_SECRET_NAME,
-  WIZARD_COMMAND,
+  WIZARD_CONNECT_AGENT_COMMAND,
 } from '@codetinder/core';
 import { cn, pillVariants } from '@codetinder/ui';
 import { ArrowSquareOutIcon } from '@phosphor-icons/react';
@@ -37,7 +37,8 @@ const OUTCOMES: Record<
   },
   expired: {
     title: 'Request expired',
-    text: () => `Approval links last 10 minutes. Run \`${WIZARD_COMMAND}\` again for a fresh one.`,
+    text: () =>
+      `Approval links last 10 minutes. Run \`${WIZARD_CONNECT_AGENT_COMMAND}\` again for a fresh one.`,
   },
   settled: {
     title: 'Already handled',

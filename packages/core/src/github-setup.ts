@@ -1,6 +1,11 @@
 import * as Schema from 'effect/Schema';
 import { REPO_PRIVATE_KEY_SECRET_NAME } from './agent-auth';
-import { newAgentsFile, pointerSection, withPointer } from './agent-instructions';
+import {
+  hasPointerMarkers,
+  newAgentsFile,
+  pointerSection,
+  withPointer,
+} from './agent-instructions';
 import { PRINCIPLES_PATH, renderPrinciplesDoc } from './principles';
 import {
   PROJECT_CONFIG_PATH,
@@ -13,7 +18,16 @@ import type { RepoFile, SetupFile, SetupPlan, Toolchain } from './setup';
 export const CODETINDER_WORKFLOW_PATH = '.github/workflows/codetinder.yml';
 export const CODETINDER_ACTION_REF = 'codetinder/codetinder@v0';
 export const CODETINDER_GITHUB_APP_URL = 'https://github.com/apps/codetinder';
+export const CODETINDER_INSTALL_GUIDE_URL = 'https://codetinder.dev/install.md';
 export const WIZARD_COMMAND = 'npx @codetinder/wizard@latest';
+export const WIZARD_STATUS_COMMAND = `${WIZARD_COMMAND} status`;
+export const WIZARD_INIT_COMMAND = `${WIZARD_COMMAND} init`;
+export const WIZARD_CONNECT_AGENT_COMMAND = `${WIZARD_COMMAND} connect-agent`;
+export const AGENT_INSTALL_PROMPT = `Set up CodeTinder in this repository using ${CODETINDER_INSTALL_GUIDE_URL}`;
+export const agentInstallPrompt = (repoFullName?: string): string =>
+  repoFullName === undefined
+    ? AGENT_INSTALL_PROMPT
+    : `Set up CodeTinder for ${repoFullName} using ${CODETINDER_INSTALL_GUIDE_URL}`;
 export const SETUP_PR_BRANCH = 'codetinder/setup';
 export const SETUP_PR_TITLE = 'Add CodeTinder 💘';
 export const REMOVAL_PR_BRANCH = 'codetinder/remove';
@@ -108,7 +122,7 @@ const ProjectConfigJsonSchema = Schema.fromJsonString(ProjectConfigSchema, { spa
 const formatProjectConfig = (config: ProjectConfig): string =>
   `${Schema.encodeSync(ProjectConfigJsonSchema)(config)}\n`;
 
-const renderGitHubProjectConfig = (
+export const renderGitHubProjectConfig = (
   { install, test, proposal, tone }: GitHubProjectSettings,
   publicKey?: RepoPublicKey,
 ): string =>
@@ -178,6 +192,7 @@ export const setupGitHubPlan = ({
   existingConfig,
   existingPrinciples,
   agentInstructions,
+  includeAgentInstructions = true,
   actionRef = CODETINDER_ACTION_REF,
   publicKey,
   settings,
@@ -187,6 +202,7 @@ export const setupGitHubPlan = ({
   readonly existingConfig: GitHubRepoFile;
   readonly existingPrinciples: GitHubRepoFile;
   readonly agentInstructions: readonly GitHubAgentInstructionFile[];
+  readonly includeAgentInstructions?: boolean;
   readonly actionRef?: string;
   readonly publicKey?: RepoPublicKey;
   readonly settings?: GitHubProjectSettings;
@@ -257,50 +273,57 @@ export const setupGitHubPlan = ({
     notices.push(`Existing \`${PRINCIPLES_PATH}\` is kept as is.`);
   }
 
-  if (agentInstructions.length === 0) {
-    files.push({ path: 'AGENTS.md', action: 'create', content: newAgentsFile() });
-  } else {
-    const updatedInstructionPaths = new Set<string>();
-    const alreadyPointedInstructionPaths = new Set<string>();
-    for (const { path, file } of agentInstructions) {
-      if (file._tag !== 'Text') continue;
-      const updated = withPointer(file.content);
-      if (updated === undefined) {
-        alreadyPointedInstructionPaths.add(path);
-        continue;
+  if (includeAgentInstructions) {
+    if (agentInstructions.length === 0) {
+      files.push({ path: 'AGENTS.md', action: 'create', content: newAgentsFile() });
+    } else {
+      const updatedInstructionPaths = new Set<string>();
+      const alreadyPointedInstructionPaths = new Set<string>();
+      for (const { path, file } of agentInstructions) {
+        if (file._tag !== 'Text') continue;
+        const updated = withPointer(file.content);
+        if (updated === undefined) {
+          alreadyPointedInstructionPaths.add(path);
+          if (!hasPointerMarkers(file.content)) {
+            notices.push(
+              `\`${path}\` already mentions \`${PRINCIPLES_PATH}\`, so CodeTinder left it untouched. Make sure it tells coding agents to read and follow it.`,
+            );
+          }
+          continue;
+        }
+        updatedInstructionPaths.add(path);
+        files.push({
+          path,
+          action: 'update',
+          content: updated,
+          added: pointerSection(),
+          summary: 'adds a section',
+        });
       }
-      updatedInstructionPaths.add(path);
-      files.push({
-        path,
-        action: 'update',
-        content: updated,
-        added: pointerSection(),
-        summary: 'adds a section',
-      });
-    }
-    for (const { path, file } of agentInstructions) {
-      if (file._tag === 'Text') continue;
-      const resolvedTarget =
-        file._tag === 'Symlink' && file.target !== undefined
-          ? resolveRepoSymlinkTarget(path, file.target)
-          : undefined;
-      if (resolvedTarget !== undefined && updatedInstructionPaths.has(resolvedTarget)) {
-        notices.push(
-          `\`${path}\` is a symlink to \`${resolvedTarget}\`, which this pull request updates.`,
-        );
-        continue;
+      for (const { path, file } of agentInstructions) {
+        if (file._tag === 'Text') continue;
+        const resolvedTarget =
+          file._tag === 'Symlink' && file.target !== undefined
+            ? resolveRepoSymlinkTarget(path, file.target)
+            : undefined;
+        if (resolvedTarget !== undefined && updatedInstructionPaths.has(resolvedTarget)) {
+          notices.push(
+            `\`${path}\` is a symlink to \`${resolvedTarget}\`, which this pull request updates.`,
+          );
+          continue;
+        }
+        if (resolvedTarget !== undefined && alreadyPointedInstructionPaths.has(resolvedTarget)) {
+          notices.push(
+            `\`${path}\` is a symlink to \`${resolvedTarget}\`, which already points to \`${PRINCIPLES_PATH}\`.`,
+          );
+          continue;
+        }
+        untouched.push({
+          path,
+          reason: file._tag === 'Symlink' ? IS_SYMLINK : NOT_UTF8,
+          advice: `Point your agents at \`${PRINCIPLES_PATH}\` there yourself.`,
+        });
       }
-      if (resolvedTarget !== undefined && alreadyPointedInstructionPaths.has(resolvedTarget)) {
-        notices.push(
-          `\`${path}\` is a symlink to \`${resolvedTarget}\`, which already points to \`${PRINCIPLES_PATH}\`.`,
-        );
-        continue;
-      }
-      untouched.push({
-        path,
-        reason: file._tag === 'Symlink' ? IS_SYMLINK : NOT_UTF8,
-        advice: `Point your agents at \`${PRINCIPLES_PATH}\` there yourself.`,
-      });
     }
   }
 
@@ -323,8 +346,12 @@ const githubFileLine = (file: SetupFile): string => {
   return `- \`${file.path}\`: ${purpose}.`;
 };
 
-export const setupPullRequestDescription = ({ files, untouched, notices }: SetupPlan): string =>
-  `💘 **Ready to teach your agents some taste?**
+export const setupPullRequestDescription = ({ files, untouched, notices }: SetupPlan): string => {
+  const hasAgentRuleChange = files.some(({ path }) => GITHUB_FILE_PURPOSE[path] === undefined);
+  const agentRulesStep = hasAgentRuleChange
+    ? `3. If your coding agents also read another rule location (such as \`.cursor/rules/\`, \`.claude/rules/\`, or a separate style guide), add a pointer to \`${PRINCIPLES_PATH}\` there too so every agent reads it before writing code.`
+    : `3. Add a rule pointing your coding agents to \`${PRINCIPLES_PATH}\` wherever this repository keeps agent instructions (for example \`AGENTS.md\`, \`CLAUDE.md\`, \`.cursor/rules/\`, \`.claude/rules/\`, or your code-style guide), telling them to read it before writing or editing code and to flag and offer to update any conflicting style guide.`;
+  return `💘 **Ready to teach your agents some taste?**
 
 Merging this pull request connects CodeTinder to this repository. Here is what it adds:
 
@@ -341,11 +368,14 @@ ${notices.map(notice => `\nℹ️ ${notice}\n`).join('')}
 2. Connect your coding agent if you haven't already in the wizard (your credential is encrypted locally with this repository's public key; \`${REPO_PRIVATE_KEY_SECRET_NAME}\` lives only in GitHub Secrets, so \`codetinder.dev\` stores only ciphertext):
 
 \`\`\`sh
-${WIZARD_COMMAND}
+${WIZARD_CONNECT_AGENT_COMMAND}
 \`\`\`
+
+${agentRulesStep}
 
 Once this PR is merged, the [CodeTinder GitHub App](${CODETINDER_GITHUB_APP_URL}) is installed, and \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is set, every new pull request (or any \`@codetinder round\` comment) will deal cards to swipe!
 `;
+};
 
 /** Pull request description for rotating `publicKey` in `.codetinder/config.json` without touching workflow files. */
 export const rotateKeyPullRequestDescription = (publicKey: RepoPublicKey): string =>
@@ -353,7 +383,7 @@ export const rotateKeyPullRequestDescription = (publicKey: RepoPublicKey): strin
 
 Updates \`publicKey\` in \`${PROJECT_CONFIG_PATH}\` to \`${publicKey}\`.
 
-Make sure \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is updated in GitHub Secrets, then run \`${WIZARD_COMMAND}\` and reconnect your coding agent so GitHub Actions can decrypt the stored credential.
+Make sure \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is updated in GitHub Secrets, then run \`${WIZARD_CONNECT_AGENT_COMMAND}\` to reconnect your coding agent so GitHub Actions can decrypt the stored credential.
 `;
 
 export type RemovalGitHubPlan = {

@@ -3,8 +3,11 @@ import { parse as parseYaml } from 'yaml';
 import { formatRepoPublicKey, REPO_PRIVATE_KEY_SECRET_NAME } from './agent-auth';
 import { pointerSection } from './agent-instructions';
 import {
+  AGENT_INSTALL_PROMPT,
+  agentInstallPrompt,
   CODETINDER_ACTION_REF,
   CODETINDER_GITHUB_APP_URL,
+  CODETINDER_INSTALL_GUIDE_URL,
   CODETINDER_WORKFLOW_PATH,
   defaultGitHubProjectSettings,
   renderGitHubWorkflow,
@@ -12,6 +15,9 @@ import {
   setupGitHubPlan,
   setupPullRequestDescription,
   WIZARD_COMMAND,
+  WIZARD_CONNECT_AGENT_COMMAND,
+  WIZARD_INIT_COMMAND,
+  WIZARD_STATUS_COMMAND,
   withConfigPublicKey,
 } from './github-setup';
 import { PRINCIPLES_PATH } from './principles';
@@ -38,9 +44,50 @@ describe('setupGitHubPlan', () => {
     expect(plan.untouched).toEqual([]);
     const description = setupPullRequestDescription(plan);
     expect(description).toContain(WIZARD_COMMAND);
+    expect(description).toContain(WIZARD_CONNECT_AGENT_COMMAND);
     expect(description).toContain(CODETINDER_GITHUB_APP_URL);
+    expect(description).toContain('.cursor/rules/');
     expect(description).toContain(
       `Once this PR is merged, the [CodeTinder GitHub App](${CODETINDER_GITHUB_APP_URL}) is installed, and \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is set`,
+    );
+  });
+
+  it('omits agent instruction edits when includeAgentInstructions is false and explains adding the rule', () => {
+    const plan = setupGitHubPlan({
+      toolchain,
+      existingWorkflow: { _tag: 'Missing' },
+      existingConfig: { _tag: 'Missing' },
+      existingPrinciples: { _tag: 'Missing' },
+      agentInstructions: [{ path: 'AGENTS.md', file: { _tag: 'Text', content: '# Guide\n' } }],
+      includeAgentInstructions: false,
+    });
+    expect(plan.files.map(file => file.path)).toEqual([
+      CODETINDER_WORKFLOW_PATH,
+      PROJECT_CONFIG_PATH,
+      PRINCIPLES_PATH,
+    ]);
+    expect(plan.untouched).toEqual([]);
+    const description = setupPullRequestDescription(plan);
+    expect(description).toContain('Add a rule pointing your coding agents to');
+    expect(description).toContain(PRINCIPLES_PATH);
+  });
+
+  it('notes when an instruction file mentions the principles path without markers', () => {
+    const plan = setupGitHubPlan({
+      toolchain,
+      existingWorkflow: { _tag: 'Missing' },
+      existingConfig: { _tag: 'Missing' },
+      existingPrinciples: { _tag: 'Missing' },
+      agentInstructions: [
+        {
+          path: 'AGENTS.md',
+          file: { _tag: 'Text', content: `# Guide\n\nSee ${PRINCIPLES_PATH}.\n` },
+        },
+      ],
+    });
+    expect(plan.files.map(file => file.path)).not.toContain('AGENTS.md');
+    expect(plan.notices).toContain(
+      `\`AGENTS.md\` already mentions \`${PRINCIPLES_PATH}\`, so CodeTinder left it untouched. Make sure it tells coding agents to read and follow it.`,
     );
   });
 
@@ -282,6 +329,14 @@ describe('setupGitHubPlan', () => {
     });
     expect(CODETINDER_ACTION_REF).toBe('codetinder/codetinder@v0');
     expect(WIZARD_COMMAND).toBe('npx @codetinder/wizard@latest');
+    expect(WIZARD_STATUS_COMMAND).toBe('npx @codetinder/wizard@latest status');
+    expect(WIZARD_INIT_COMMAND).toBe('npx @codetinder/wizard@latest init');
+    expect(WIZARD_CONNECT_AGENT_COMMAND).toBe('npx @codetinder/wizard@latest connect-agent');
+    expect(CODETINDER_INSTALL_GUIDE_URL).toBe('https://codetinder.dev/install.md');
+    expect(AGENT_INSTALL_PROMPT).toContain(CODETINDER_INSTALL_GUIDE_URL);
+    expect(agentInstallPrompt('octo/shop')).toBe(
+      `Set up CodeTinder for octo/shop using ${CODETINDER_INSTALL_GUIDE_URL}`,
+    );
     expect(yaml).toContain('contents: read');
     expect(yaml).toContain('id-token: write');
     expect(yaml).toContain('persist-credentials: false');

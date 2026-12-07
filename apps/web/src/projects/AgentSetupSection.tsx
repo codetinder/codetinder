@@ -5,7 +5,7 @@ import {
   CODETINDER_WORKFLOW_PATH,
   PROJECT_CONFIG_PATH,
   REPO_PRIVATE_KEY_SECRET_NAME,
-  WIZARD_COMMAND,
+  WIZARD_CONNECT_AGENT_COMMAND,
 } from '@codetinder/core';
 import { cn } from '@codetinder/ui';
 import { ArrowSquareOutIcon, CaretRightIcon, CheckCircleIcon } from '@phosphor-icons/react';
@@ -22,10 +22,10 @@ const LEAD = "CodeTinder runs in your repo's GitHub Actions using your own codin
 const codeClass =
   'rounded-[6px] bg-card-sunk px-[0.3em] font-mono text-[0.88em] text-ink [overflow-wrap:anywhere]';
 
-const panelClass =
+export const collapsiblePanelClass =
   'h-[var(--collapsible-panel-height)] overflow-hidden [transition:height_220ms_var(--ease-out)] data-[ending-style]:h-0 data-[starting-style]:h-0 motion-reduce:transition-none';
 
-const caretClass =
+export const collapsibleCaretClass =
   'size-4 flex-none text-ink-faint [transition:rotate_220ms_var(--ease-spring)] group-data-[panel-open]:rotate-90 motion-reduce:transition-none';
 
 const Row = ({ label, children }: { readonly label: string; readonly children: ReactNode }) => (
@@ -79,16 +79,17 @@ const AgentSetupRows = ({ repo, agentAuth }: Pick<RepoDetailSuccess, 'repo' | 'a
     <Row label="Connect a coding agent">
       <p className={rowTextClass}>
         Encrypts your Claude, Codex, Grok, or Antigravity credential locally with this repo's public
-        key. Switching agents leaves your GitHub secret unchanged.
+        key.
+        {agentAuth !== undefined && ' Switching agents leaves your GitHub secret unchanged.'}
       </p>
-      <CommandStrip command={WIZARD_COMMAND} />
+      <CommandStrip command={WIZARD_CONNECT_AGENT_COMMAND} />
       <AgentConnection repo={repo} agentAuth={agentAuth} />
       <Collapsible.Root>
         <Collapsible.Trigger className="group -ml-1 flex min-h-11 cursor-pointer items-center gap-2 rounded-[0.6rem] px-1 text-left text-[0.95rem] font-semibold text-ink-soft hover:text-lipstick">
-          <CaretRightIcon className={caretClass} aria-hidden="true" />
+          <CaretRightIcon className={collapsibleCaretClass} aria-hidden="true" />
           What does it store?
         </Collapsible.Trigger>
-        <Collapsible.Panel className={panelClass}>
+        <Collapsible.Panel className={collapsiblePanelClass}>
           <ul className="grid list-disc gap-2 pb-2 pl-11 text-[0.95rem] leading-normal text-pretty text-ink-soft">
             <li>
               GitHub Secrets: <code className={codeClass}>{REPO_PRIVATE_KEY_SECRET_NAME}</code> (set
@@ -136,11 +137,11 @@ export const AgentSetupSection = ({
         <Collapsible.Root className="overflow-hidden rounded-[16px] bg-card shadow-card">
           <h2>
             <Collapsible.Trigger className="group flex w-full cursor-pointer items-center gap-3 bg-card-sunk px-6 py-4 text-left text-[1.05rem] font-semibold text-ink hover:text-lipstick max-sm:px-5">
-              <CaretRightIcon className={caretClass} aria-hidden="true" />
+              <CaretRightIcon className={collapsibleCaretClass} aria-hidden="true" />
               Agent setup & commands
             </Collapsible.Trigger>
           </h2>
-          <Collapsible.Panel className={panelClass}>
+          <Collapsible.Panel className={collapsiblePanelClass}>
             <p className="px-6 py-5 text-[1rem] text-pretty text-ink-soft max-sm:px-5">{LEAD}</p>
             <AgentSetupRows repo={repo} agentAuth={agentAuth} />
           </Collapsible.Panel>

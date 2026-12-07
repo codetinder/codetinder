@@ -12,3 +12,8 @@
   Cache-Control: public, max-age=31536000, immutable
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# The install guide a coding agent fetches: served as markdown, and fresh within minutes of a deploy.
+/install.md
+  Content-Type: text/markdown; charset=utf-8
+  Cache-Control: public, max-age=300
