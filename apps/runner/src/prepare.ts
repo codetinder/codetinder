@@ -1,4 +1,5 @@
 import {
+  AGY_INSTALLER_POSIX_URL,
   inheritEnv,
   isProgramInstalled,
   messageOf,
@@ -14,8 +15,6 @@ import type * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Path from 'effect/Path';
 import { AgentAuthStore } from './agent';
-
-const AGY_INSTALLER_URL = 'https://antigravity.google/cli/install.sh';
 
 /**
  * All a vendor's installer inherits. The step holds no `CODETINDER_REPO_PRIVATE_KEY`, but it does hold what
@@ -66,7 +65,7 @@ const installAgy = Effect.fn('prepare.installAgy')(function* () {
       `\`${command}\` exited with ${exitCode}: ${stderr.trim().split('\n').at(-1) ?? ''}`,
     );
   });
-  yield* run('curl', ['--proto', '=https', '-fsSL', AGY_INSTALLER_URL, '-o', script]);
+  yield* run('curl', ['--proto', '=https', '-fsSL', AGY_INSTALLER_POSIX_URL, '-o', script]);
   yield* run('bash', [script, '--dir', bin]);
 
   const githubPath = yield* Config.NonEmptyString('GITHUB_PATH').pipe(Config.option, Effect.orDie);

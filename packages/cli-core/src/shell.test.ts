@@ -1,17 +1,30 @@
 import { assert, describe, it } from '@effect/vitest';
+import * as ByteSize from 'effect/ByteSize';
+import * as ConfigProvider from 'effect/ConfigProvider';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
+import * as Layer from 'effect/Layer';
+import * as Option from 'effect/Option';
+import * as PlatformError from 'effect/PlatformError';
 import * as ChildProcess from 'effect/process/ChildProcess';
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
 import * as Schema from 'effect/Schema';
 import {
+  appendSearchDirs,
   CREDENTIAL_ENV_NAMES,
   cleanToolEnv,
+  cleanVendorToolEnv,
   developerGit,
+  findProgram,
+  isProgramInstalled,
   makeProjectSandbox,
   OUTPUT_TAIL,
+  parseWindowsPathExtensions,
+  prepareSpawnCommand,
   projectCommands,
+  runCaptured,
   runProjectCommand,
+  vendorCliInstallDirs,
 } from './shell';
 import { endedProcess, JOB_SECRETS, testLayer } from './testing';
 
@@ -192,4 +205,313 @@ describe('projectCommands', () => {
       assert.include(withBoth.format ?? '', 'pnpm biome format --write');
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
+});
+
+const fakeWindowsFs = (files: ReadonlySet<string>) => {
+  const normalizedFiles = new Set([...files].map(file => file.toLowerCase()));
+  return Layer.succeed(
+    FileSystem.FileSystem,
+    FileSystem.makeNoop({
+      stat: filePath => {
+        if (!normalizedFiles.has(filePath.toLowerCase())) {
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: 'NotFound',
+              module: 'FileSystem',
+              method: 'stat',
+              pathOrDescriptor: filePath,
+            }),
+          );
+        }
+        return Effect.succeed({
+          type: 'File',
+          mtime: Option.none(),
+          atime: Option.none(),
+          birthtime: Option.none(),
+          dev: 0,
+          ino: Option.none(),
+          mode: 0,
+          nlink: Option.none(),
+          uid: Option.none(),
+          gid: Option.none(),
+          rdev: Option.none(),
+          size: ByteSize.bytes(0),
+          blksize: Option.none(),
+          blocks: Option.none(),
+        });
+      },
+    }),
+  );
+};
+
+describe('vendorCliInstallDirs and appendSearchDirs', () => {
+  it('computes POSIX and Windows vendor install directories with env overrides', () => {
+    assert.deepStrictEqual(
+      vendorCliInstallDirs({ platform: 'linux', home: '/fallback', env: { HOME: '/host/home/' } }),
+      ['/host/home/.local/bin', '/host/home/.grok/bin'],
+    );
+    assert.deepStrictEqual(
+      vendorCliInstallDirs({
+        platform: 'linux',
+        home: '/fallback',
+        env: { HOME: 'relative/home' },
+      }),
+      [],
+    );
+    assert.deepStrictEqual(
+      vendorCliInstallDirs({
+        platform: 'win32',
+        home: 'C:\\Profile\\fallback',
+        env: { userprofile: 'C:\\Profile\\dev\\', LocalAppData: 'D:\\Local\\' },
+      }),
+      [
+        'C:\\Profile\\dev\\.local\\bin',
+        'C:\\Profile\\dev\\.grok\\bin',
+        'D:\\Local\\Programs\\OpenAI\\Codex\\bin',
+        'D:\\Local\\agy\\bin',
+      ],
+    );
+    assert.deepStrictEqual(
+      vendorCliInstallDirs({ platform: 'win32', home: 'C:\\Profile\\dev', env: {} }),
+      [
+        'C:\\Profile\\dev\\.local\\bin',
+        'C:\\Profile\\dev\\.grok\\bin',
+        'C:\\Profile\\dev\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin',
+        'C:\\Profile\\dev\\AppData\\Local\\agy\\bin',
+      ],
+    );
+  });
+
+  it('appends missing dirs after existing entries without duplicating normalized paths', () => {
+    assert.strictEqual(
+      appendSearchDirs(
+        '/usr/bin:/host/home/.local/bin/',
+        ['/host/home/.local/bin', '/opt/bin'],
+        'linux',
+      ),
+      '/usr/bin:/host/home/.local/bin/:/opt/bin',
+    );
+    assert.strictEqual(
+      appendSearchDirs(
+        'C:\\Tools;c:\\profile\\dev\\.local\\bin\\',
+        [
+          'C:\\Profile\\dev\\.local\\bin',
+          'D:\\Local\\Programs\\OpenAI\\Codex\\bin',
+          'D:\\Local\\agy\\bin',
+          'd:\\local\\agy\\bin',
+        ],
+        'win32',
+      ),
+      'C:\\Tools;c:\\profile\\dev\\.local\\bin\\;D:\\Local\\Programs\\OpenAI\\Codex\\bin;D:\\Local\\agy\\bin',
+    );
+  });
+
+  it('parses Windows PATHEXT with fallback defaults', () => {
+    assert.deepStrictEqual(parseWindowsPathExtensions(undefined), ['.COM', '.EXE', '.BAT', '.CMD']);
+    assert.deepStrictEqual(parseWindowsPathExtensions(' ; '), ['.COM', '.EXE', '.BAT', '.CMD']);
+    assert.deepStrictEqual(parseWindowsPathExtensions('.cmd;exe;.CMD'), ['.CMD', '.EXE']);
+  });
+});
+
+describe('findProgram and isProgramInstalled', () => {
+  it.live(
+    'probes POSIX execute bits, ignores node_modules/.bin, and appends vendor dirs last',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const userBin = `${root}/user-bin`;
+        const projectBin = `${root}/repo/node_modules/.bin`;
+        const home = `${root}/home`;
+        const vendorBin = `${home}/.local/bin`;
+        yield* Effect.forEach([userBin, projectBin, vendorBin], dir =>
+          fs.makeDirectory(dir, { recursive: true }),
+        );
+        yield* fs.writeFileString(`${userBin}/non-exec`, '#!/bin/sh\n', { mode: 0o644 });
+        yield* fs.writeFileString(`${projectBin}/claude`, '#!/bin/sh\n', { mode: 0o755 });
+        yield* fs.writeFileString(`${vendorBin}/claude`, '#!/bin/sh\n', { mode: 0o755 });
+        yield* fs.writeFileString(`${userBin}/codex`, '#!/bin/sh\n', { mode: 0o755 });
+        yield* fs.writeFileString(`${vendorBin}/codex`, '#!/bin/sh\n', { mode: 0o755 });
+
+        const envLayer = testLayer({ PATH: `${projectBin}:${userBin}`, HOME: home });
+        yield* Effect.gen(function* () {
+          assert.isFalse(yield* isProgramInstalled('non-exec'));
+          // Project node_modules/.bin is stripped, and vendor dirs are off by default.
+          assert.isFalse(yield* isProgramInstalled('claude'));
+          assert.deepStrictEqual(
+            yield* findProgram('claude', { includeVendorDirs: true }),
+            Option.some(`${vendorBin}/claude`),
+          );
+          // User PATH entry always beats the appended vendor directory.
+          assert.deepStrictEqual(
+            yield* findProgram('codex', { includeVendorDirs: true }),
+            Option.some(`${userBin}/codex`),
+          );
+        }).pipe(Effect.provide(envLayer));
+      }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.effect('resolves Windows .exe/.cmd via PATHEXT and vendor dirs without POSIX mode bits', () =>
+    Effect.gen(function* () {
+      const winFs = fakeWindowsFs(
+        new Set([
+          'C:\\Tools\\codex',
+          'C:\\Tools\\codex.cmd',
+          'C:\\Profile\\dev\\.local\\bin\\claude.exe',
+          'D:\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe',
+          'D:\\Local\\agy\\bin\\agy.exe',
+          'C:\\Repo\\node_modules\\.bin\\grok.cmd',
+        ]),
+      );
+      const envLayer = Layer.mergeAll(
+        Layer.succeed(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({
+            Path: 'C:\\Repo\\node_modules\\.bin;C:\\Tools',
+            USERPROFILE: 'C:\\Profile\\dev',
+            LOCALAPPDATA: 'D:\\Local',
+            PATHEXT: '.EXE;.CMD',
+          }),
+        ),
+        winFs,
+      );
+      yield* Effect.gen(function* () {
+        // User PATH (codex.cmd) beats vendor dir (codex.exe), and bare `codex` bash shim is skipped.
+        assert.deepStrictEqual(
+          yield* findProgram('codex', { platform: 'win32', includeVendorDirs: true }),
+          Option.some('C:\\Tools\\codex.cmd'),
+        );
+        // Vendor dirs locate claude.exe and agy.exe when absent from PATH.
+        assert.deepStrictEqual(
+          yield* findProgram('claude', { platform: 'win32', includeVendorDirs: true }),
+          Option.some('C:\\Profile\\dev\\.local\\bin\\claude.exe'),
+        );
+        assert.deepStrictEqual(
+          yield* findProgram('claude.exe', { platform: 'win32', includeVendorDirs: true }),
+          Option.some('C:\\Profile\\dev\\.local\\bin\\claude.exe'),
+        );
+        assert.deepStrictEqual(
+          yield* findProgram('agy', { platform: 'win32', includeVendorDirs: true }),
+          Option.some('D:\\Local\\agy\\bin\\agy.exe'),
+        );
+        // Checkout node_modules/.bin is stripped on Windows too.
+        assert.isFalse(
+          yield* isProgramInstalled('grok', { platform: 'win32', includeVendorDirs: true }),
+        );
+        // Without vendor dirs, claude is absent.
+        assert.isFalse(yield* isProgramInstalled('claude', { platform: 'win32' }));
+      }).pipe(Effect.provide(envLayer));
+    }),
+  );
+});
+
+describe('cleanVendorToolEnv', () => {
+  it.effect('scrubs credentials, strips project bins, and appends vendor install dirs', () =>
+    Effect.gen(function* () {
+      const posixEnv = yield* cleanVendorToolEnv({ EXTRA_FLAG: '1' }, { platform: 'linux' }).pipe(
+        Effect.provide(
+          testLayer({ PATH: '/repo/node_modules/.bin:/usr/bin:/bin', HOME: '/host/home' }),
+        ),
+      );
+      for (const name of CREDENTIAL_ENV_NAMES) {
+        assert.isTrue(Object.hasOwn(posixEnv, name));
+        assert.isUndefined(posixEnv[name]);
+      }
+      assert.strictEqual(posixEnv.PATH, '/usr/bin:/bin:/host/home/.local/bin:/host/home/.grok/bin');
+      assert.strictEqual(posixEnv.EXTRA_FLAG, '1');
+
+      const winEnv = yield* cleanVendorToolEnv({}, { platform: 'win32' }).pipe(
+        Effect.provide(
+          Layer.succeed(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({
+              Path: 'C:\\repo\\node_modules\\.bin;C:\\Windows\\System32',
+              USERPROFILE: 'C:\\Profile\\dev',
+              LOCALAPPDATA: 'D:\\Local',
+            }),
+          ),
+        ),
+      );
+      assert.strictEqual(
+        winEnv.PATH,
+        'C:\\Windows\\System32;C:\\Profile\\dev\\.local\\bin;C:\\Profile\\dev\\.grok\\bin;D:\\Local\\Programs\\OpenAI\\Codex\\bin;D:\\Local\\agy\\bin',
+      );
+      assert.isTrue(Object.hasOwn(winEnv, 'Path'));
+      assert.isUndefined(winEnv.Path);
+    }),
+  );
+
+  it.effect('strips checkout node_modules/.bin in runCaptured on Windows when env uses Path', () =>
+    Effect.gen(function* () {
+      const seenEnv: (Readonly<Record<string, string | undefined>> | undefined)[] = [];
+      const spawner = ChildProcessSpawner.make(command => {
+        if (ChildProcess.isStandardCommand(command)) seenEnv.push(command.options.env);
+        return Effect.succeed(endedProcess({}));
+      });
+      yield* runCaptured({
+        command: 'powershell.exe',
+        args: ['-Command', 'exit 0'],
+        cwd: 'C:\\Temp',
+        platform: 'win32',
+        inheritExcept: CREDENTIAL_ENV_NAMES,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Layer.succeed(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({
+                Path: 'C:\\repo\\node_modules\\.bin;C:\\Windows\\System32',
+              }),
+            ),
+          ),
+        ),
+      );
+      const childEnv = seenEnv[0];
+      assert.isDefined(childEnv);
+      assert.strictEqual(childEnv.PATH, 'C:\\Windows\\System32');
+      assert.isTrue(Object.hasOwn(childEnv, 'Path'));
+      assert.isUndefined(childEnv.Path);
+    }),
+  );
+});
+
+describe('prepareSpawnCommand', () => {
+  it('passes POSIX and Windows .exe commands directly and escapes Windows .cmd shims', () => {
+    assert.deepStrictEqual(
+      prepareSpawnCommand({ command: 'npx', args: ['--yes', 'codex'], platform: 'linux' }),
+      { command: 'npx', args: ['--yes', 'codex'], shell: false },
+    );
+    assert.deepStrictEqual(
+      prepareSpawnCommand({
+        command: 'claude',
+        args: ['setup-token'],
+        resolvedPath: 'C:\\Profile\\dev\\.local\\bin\\claude.exe',
+        platform: 'win32',
+      }),
+      {
+        command: 'C:\\Profile\\dev\\.local\\bin\\claude.exe',
+        args: ['setup-token'],
+        shell: false,
+      },
+    );
+    const wrapped = prepareSpawnCommand({
+      command: 'npx',
+      args: [
+        '--yes',
+        '--cache=C:\\Temp Dir\\npm',
+        '--package=@openai/codex',
+        '--',
+        'codex',
+        'login',
+      ],
+      resolvedPath: 'C:\\Program Files\\nodejs\\npx.cmd',
+      platform: 'win32',
+    });
+    assert.isTrue(wrapped.shell);
+    assert.deepStrictEqual(wrapped.args, []);
+    assert.include(wrapped.command, 'npx.cmd');
+    assert.include(wrapped.command, 'Temp^ Dir');
+    assert.include(wrapped.command, '@openai/codex');
+  });
 });

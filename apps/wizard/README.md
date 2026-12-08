@@ -163,6 +163,24 @@ Codex, Grok and Antigravity renew a subscription's login by trading its refresh 
 GitHub Actions needs a login that nothing else uses. The wizard has you sign in for it in a temporary
 home that it deletes after. The login on your computer stays as it is.
 
+The wizard looks for the agent's CLI on your `PATH`, then where its installer puts it (`~/.local/bin`
+and `~/.grok/bin`; on Windows `%USERPROFILE%\.local\bin`, `%USERPROFILE%\.grok\bin`, and the Codex
+and Antigravity folders under `%LOCALAPPDATA%`).
+When you choose your subscription and the CLI isn't there, it says so in plain words before showing the
+plan, and **Show details** prints the exact commands for your platform. Nothing runs until you confirm.
+
+- **Codex, Grok and Antigravity:** **Continue** runs a temporary copy just for this sign-in: Codex and
+  Grok through `npx` with a cache in the temporary home, and Antigravity via Google's installer into that home.
+  It is deleted with that home, and nothing is installed.
+- **Claude:** **Install Claude Code and sign in** runs Anthropic's official installer, which installs
+  `claude` for your user in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows; no sudo or
+  administrator rights), then runs `claude setup-token`. **Paste a token I already have** asks for the token instead.
+  `CODETINDER_CLAUDE_CODE_OAUTH_TOKEN`, when set, is used without looking for `claude`.
+- **Use an API key instead** switches to an API key before the plan is shown.
+
+Installers and logins run without CodeTinder credentials or your agent API keys in their
+environment.
+
 ## Rotate the encryption key
 
 For a private key that was lost or leaked. The wizard makes a new key pair, replaces

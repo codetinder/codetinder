@@ -1,9 +1,11 @@
 import { tmpdir } from 'node:os';
 import { stripVTControlCharacters } from 'node:util';
 import {
-  cleanToolEnv,
+  cleanVendorToolEnv,
   encryptAgentAuth,
+  findProgram,
   generateAgentAuthEpoch,
+  prepareSpawnCommand,
   userError,
 } from '@codetinder/cli-core';
 import {
@@ -25,8 +27,18 @@ import * as Path from 'effect/Path';
 import * as ChildProcess from 'effect/process/ChildProcess';
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
 import * as Redacted from 'effect/Redacted';
+import * as Schedule from 'effect/Schedule';
 import * as Schema from 'effect/Schema';
 import { CliAuthClient, requestApproval } from './approval';
+import {
+  type CommandSpec,
+  chooseMissingCliSetup,
+  type InstallStep,
+  installClaudeCode,
+  prepareTemporaryLogin,
+  type RotatingAgent,
+  VENDOR_LOGINS,
+} from './vendor-cli';
 
 const MODE_NAMES: Readonly<Record<AgentAuthMode, string>> = {
   subscription: 'subscription',
@@ -66,40 +78,50 @@ Your credential is encrypted on this computer with the repository's public key. 
 ${REPO_PRIVATE_KEY_SECRET_NAME} in GitHub Secrets stays unchanged.
 `;
 
-/** How each agent signs in, for the developer to run and for a login of CI's own. */
-const LOGINS: Readonly<
-  Record<
-    AgentName,
-    { readonly loginCommand: string; readonly command: string; readonly args: readonly string[] }
-  >
-> = {
-  claude: { loginCommand: 'claude setup-token', command: 'claude', args: ['setup-token'] },
-  codex: { loginCommand: 'codex login', command: 'codex', args: ['login'] },
-  grok: { loginCommand: 'grok login', command: 'grok', args: ['login'] },
-  agy: { loginCommand: 'agy acp --login', command: 'agy', args: ['acp', '--login'] },
-};
+type ClaudeSetup =
+  | { readonly kind: 'installed'; readonly path: string }
+  | { readonly kind: 'from-environment' }
+  | { readonly kind: 'install-claude' }
+  | { readonly kind: 'paste-token' };
+
+type RotatingSetup =
+  | { readonly kind: 'installed'; readonly path: string }
+  | { readonly kind: 'temporary' };
+
+type SignIn =
+  | { readonly mode: 'api-key'; readonly agent: AgentName }
+  | { readonly mode: 'subscription'; readonly agent: 'claude'; readonly setup: ClaudeSetup }
+  | { readonly mode: 'subscription'; readonly agent: RotatingAgent; readonly setup: RotatingSetup };
 
 /** Runs a vendor's own login in this terminal, with `env` over ours. */
 const runLogin = Effect.fn('auth.runLogin')(function* (
   agent: AgentName,
   {
-    args: extraArgs,
-    env,
+    program = VENDOR_LOGINS[agent],
+    args: extraArgs = [],
+    env = {},
     cwd = tmpdir(),
   }: {
-    readonly args: readonly string[];
-    readonly env: Readonly<Record<string, string>>;
+    readonly program?: CommandSpec;
+    readonly args?: readonly string[];
+    readonly env?: Readonly<Record<string, string>>;
     readonly cwd?: string;
-  } = { args: [], env: {} },
+  } = {},
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const { loginCommand, command, args } = LOGINS[agent];
+  const { loginCommand } = VENDOR_LOGINS[agent];
+  const spawn = prepareSpawnCommand({
+    command: program.command,
+    args: [...program.args, ...extraArgs],
+    ...(program.resolvedPath !== undefined && { resolvedPath: program.resolvedPath }),
+  });
   const exitCode = yield* spawner
     .exitCode(
-      ChildProcess.make(command, [...args, ...extraArgs], {
+      ChildProcess.make(spawn.command, spawn.args, {
         cwd,
-        env: yield* cleanToolEnv(env),
+        env: yield* cleanVendorToolEnv(env),
         extendEnv: true,
+        shell: spawn.shell,
         stdin: 'inherit',
         stdout: 'inherit',
         stderr: 'inherit',
@@ -107,11 +129,7 @@ const runLogin = Effect.fn('auth.runLogin')(function* (
         detached: false,
       }),
     )
-    .pipe(
-      Effect.mapError(() =>
-        userError(`Couldn't run \`${loginCommand}\`: is \`${command}\` installed?`),
-      ),
-    );
+    .pipe(Effect.mapError(() => userError(`Couldn't start \`${loginCommand}\`.`)));
   if (Number(exitCode) !== 0) return yield* userError(`\`${loginCommand}\` didn't finish.`);
 });
 
@@ -152,26 +170,36 @@ const isolateLogin = Effect.fn('auth.isolateLogin')(function* (agent: AgentName,
 /**
  * A login made for GitHub Actions and held by nothing else: the vendor's own, in a home that is
  * deleted with the scope. A renewed login voids the one before it, so one shared with this computer
- * would sign one of the two out. None when the developer would rather not start it.
+ * would sign one of the two out. Without the CLI installed, a temporary copy of it runs from that
+ * home too. None when the developer would rather not start it.
  */
-const freshSession = Effect.fn('auth.freshSession')(function* (agent: AgentName) {
+const freshSession = Effect.fn('auth.freshSession')(function* (
+  agent: RotatingAgent,
+  setup: RotatingSetup,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { localAuthRelativePath, shortName } = AGENT_PROVIDERS[agent];
-  if (localAuthRelativePath === undefined) return yield* Effect.die(`${agent} has no login file`);
-  const { loginCommand } = LOGINS[agent];
-  yield* Console.log(
-    `\nSign in to ${shortName} in your browser for GitHub Actions. Your local login stays untouched.\n`,
-  );
-  const isStarted = yield* Prompt.Confirm({
-    message: `Start \`${loginCommand}\` now?`,
-    initial: true,
-  });
-  if (!isStarted) return Option.none<Redacted.Redacted<string>>();
+  const { loginCommand } = VENDOR_LOGINS[agent];
+  const signInBanner = `\nSign in to ${shortName} in your browser for GitHub Actions. Your local login stays untouched.\n`;
+  // A temporary copy was chosen just before Connect was confirmed: asking again adds nothing.
+  if (setup.kind === 'installed') {
+    yield* Console.log(signInBanner);
+    const isStarted = yield* Prompt.Confirm({
+      message: `Start \`${loginCommand}\` now?`,
+      initial: true,
+    });
+    if (!isStarted) return Option.none<Redacted.Redacted<string>>();
+  }
 
-  const root = yield* fs
-    .makeTempDirectoryScoped({ prefix: 'codetinder-login-' })
-    .pipe(Effect.orDie);
+  // Retry cleanup briefly and ignore final errors so a lingering Windows file handle cannot fail an already-read login.
+  const root = yield* Effect.acquireRelease(
+    fs.makeTempDirectory({ prefix: 'codetinder-login-' }).pipe(Effect.orDie),
+    directory =>
+      fs
+        .remove(directory, { recursive: true, force: true })
+        .pipe(Effect.retry({ schedule: Schedule.spaced('150 millis'), times: 3 }), Effect.ignore()),
+  );
   yield* fs.chmod(root, 0o700).pipe(Effect.orDie);
   yield* Effect.forEach(
     ['.codex', '.grok', '.gemini'],
@@ -188,7 +216,18 @@ const freshSession = Effect.fn('auth.freshSession')(function* (agent: AgentName)
       )
       .pipe(Effect.orDie);
   }
-  yield* runLogin(agent, { ...(yield* isolateLogin(agent, root)), cwd: root });
+  const launch: InstallStep =
+    setup.kind === 'installed'
+      ? { ...VENDOR_LOGINS[agent], resolvedPath: setup.path, extraEnv: {} }
+      : yield* prepareTemporaryLogin(agent, root);
+  if (setup.kind !== 'installed') yield* Console.log(signInBanner);
+  const isolation = yield* isolateLogin(agent, root);
+  yield* runLogin(agent, {
+    program: launch,
+    args: isolation.args,
+    env: { ...isolation.env, ...launch.extraEnv },
+    cwd: root,
+  });
 
   const text = yield* fs
     .readFileString(path.join(root, localAuthRelativePath))
@@ -343,12 +382,21 @@ const ptyClaudeSetupCommand = (
 
 /**
  * Runs `claude setup-token` under a PTY so its interactive TUI keeps a real terminal while we
- * capture and unwrap the printed token from a scoped `0600` transcript file.
+ * capture and unwrap the printed token from a scoped `0600` transcript file. `claudePath` is used
+ * on Windows, where `script` is unavailable and `runLogin` spawns `claude` directly.
  */
-const runClaudeSetupToken = Effect.fn('auth.runClaudeSetupToken')(function* () {
+const runClaudeSetupToken = Effect.fn('auth.runClaudeSetupToken')(function* (
+  claudePath: string | undefined,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const runPlainly = runLogin('claude', {
+    program: {
+      ...VENDOR_LOGINS.claude,
+      ...(claudePath !== undefined && { resolvedPath: claudePath }),
+    },
+  }).pipe(Effect.as(Option.none<Redacted.Redacted<string>>()));
   const dir = yield* fs
     .makeTempDirectoryScoped({ prefix: 'codetinder-claude-' })
     .pipe(Effect.orDie);
@@ -358,17 +406,15 @@ const runClaudeSetupToken = Effect.fn('auth.runClaudeSetupToken')(function* () {
   yield* fs.chmod(transcript, 0o600).pipe(Effect.orDie);
 
   const pty = ptyClaudeSetupCommand(transcript);
-  if (pty === undefined) {
-    yield* runLogin('claude');
-    return Option.none<Redacted.Redacted<string>>();
-  }
+  if (pty === undefined) return yield* runPlainly;
   // ponytail: `script` restores the parent TTY on normal exit and SIGINT; an external SIGTERM can
   // leave raw mode set, and a SIGHUP skips Effect's scoped delete (file remains owner-only 0600).
   const exitCode = yield* spawner
     .exitCode(
       ChildProcess.make(pty.command, pty.args, {
         cwd: dir,
-        env: yield* cleanToolEnv(),
+        // Finds a `claude` just installed in the vendor's directory, before the shell knows it.
+        env: yield* cleanVendorToolEnv(),
         extendEnv: true,
         stdin: 'inherit',
         stdout: 'inherit',
@@ -377,25 +423,39 @@ const runClaudeSetupToken = Effect.fn('auth.runClaudeSetupToken')(function* () {
       }),
     )
     .pipe(Effect.option);
-  if (Option.isNone(exitCode)) {
-    yield* runLogin('claude');
-    return Option.none<Redacted.Redacted<string>>();
-  }
+  if (Option.isNone(exitCode)) return yield* runPlainly;
   const raw = yield* fs.readFileString(transcript).pipe(Effect.orElseSucceed(() => ''));
   if (Number(exitCode.value) !== 0) {
     // Incompatible `script` flags (e.g. BusyBox without `-e`) or missing `claude` leave an empty
     // transcript (or only a `script:` diagnostic); fall back so `runLogin` handles it directly.
-    if (raw.trim() === '' || /^script:/i.test(raw.trim())) {
-      yield* runLogin('claude');
-      return Option.none<Redacted.Redacted<string>>();
-    }
+    if (raw.trim() === '' || /^script:/i.test(raw.trim())) return yield* runPlainly;
     return yield* userError("`claude setup-token` didn't finish.");
   }
   return Option.map(extractClaudeToken(raw), Redacted.make);
 }, Effect.scoped);
 
+const pasteClaudeToken = () =>
+  Prompt.Password({ message: 'Paste the token (it stays hidden)', validate: notEmpty });
+
+/** A Claude token minted by `claude setup-token`, or pasted when it can't be read from there. */
+const mintClaudeToken = Effect.fn('auth.mintClaudeToken')(function* (
+  claudePath: string | undefined,
+) {
+  const captured = yield* runClaudeSetupToken(claudePath);
+  if (Option.isSome(captured)) {
+    yield* Console.log('Captured the token from `claude setup-token`.');
+    return captured.value;
+  }
+  yield* Console.log(
+    "Couldn't read the token automatically from `claude setup-token`; paste it below.",
+  );
+  return yield* pasteClaudeToken();
+});
+
 /** A Claude token, minted and captured from `claude setup-token`, or pasted by the developer. */
-const askForClaudeToken = Effect.fn('auth.askForClaudeToken')(function* () {
+const askForClaudeToken = Effect.fn('auth.askForClaudeToken')(function* (
+  claudePath: string | undefined,
+) {
   const shouldMint = yield* Prompt.Select({
     message: 'The Claude token for GitHub Actions',
     choices: [
@@ -403,26 +463,24 @@ const askForClaudeToken = Effect.fn('auth.askForClaudeToken')(function* () {
       { title: 'Paste one I already have', value: false },
     ],
   });
-  if (shouldMint) {
-    const captured = yield* runClaudeSetupToken();
-    if (Option.isSome(captured)) {
-      yield* Console.log('Captured the token from `claude setup-token`.');
-      return captured.value;
-    }
-    yield* Console.log(
-      "Couldn't read the token automatically from `claude setup-token`; paste it below.",
-    );
-  }
-  return yield* Prompt.Password({
-    message: 'Paste the token (it stays hidden)',
-    validate: notEmpty,
-  });
+  return yield* shouldMint ? mintClaudeToken(claudePath) : pasteClaudeToken();
+});
+
+/** A Claude subscription token, as the developer chose to get it. */
+const claudeToken = Effect.fn('auth.claudeToken')(function* (setup: ClaudeSetup) {
+  // Each was chosen just before Connect was confirmed: asking again adds nothing.
+  if (setup.kind === 'paste-token') return yield* pasteClaudeToken();
+  if (setup.kind === 'install-claude') return yield* mintClaudeToken(yield* installClaudeCode());
+  return yield* readValue(
+    AGENT_PROVIDERS.claude.secretName,
+    askForClaudeToken(setup.kind === 'installed' ? setup.path : undefined),
+  );
 });
 
 /** The agent's credential, collected before anything is uploaded; none when it was declined. */
-const gatherCredential = Effect.fn('auth.gatherCredential')(function* ({ agent, mode }: AuthPlan) {
-  const { label, secretName, apiKeySecretName, isRotating } = AGENT_PROVIDERS[agent];
-  if (mode === 'api-key') {
+const gatherCredential = Effect.fn('auth.gatherCredential')(function* (signIn: SignIn) {
+  if (signIn.mode === 'api-key') {
+    const { label, apiKeySecretName } = AGENT_PROVIDERS[signIn.agent];
     return Option.some(
       yield* readValue(
         apiKeySecretName,
@@ -433,8 +491,46 @@ const gatherCredential = Effect.fn('auth.gatherCredential')(function* ({ agent, 
       ),
     );
   }
-  if (isRotating) return yield* freshSession(agent);
-  return Option.some(yield* readValue(secretName, askForClaudeToken()));
+  if (signIn.agent === 'claude') return Option.some(yield* claudeToken(signIn.setup));
+  return yield* freshSession(signIn.agent, signIn.setup);
+});
+
+/**
+ * How the agent signs in. A subscription needs the agent's CLI, so a missing one is settled here,
+ * before the plan is shown: an API key chosen instead is the plan's mode.
+ */
+const chooseSignIn = Effect.fn('auth.chooseSignIn')(function* (agent: AgentName) {
+  const mode = yield* Prompt.Select<AgentAuthMode>({
+    message: 'How does it sign in?',
+    choices: [
+      { title: 'My subscription', value: 'subscription' },
+      { title: 'An API key', value: 'api-key' },
+    ],
+  });
+  if (mode === 'api-key') return { mode, agent } satisfies SignIn;
+  if (agent === 'claude') {
+    // A token set in the environment needs no `claude` to mint one.
+    if (Option.isSome(yield* readFromEnvironment(AGENT_PROVIDERS.claude.secretName))) {
+      return { mode, agent, setup: { kind: 'from-environment' } } satisfies SignIn;
+    }
+    const installed = yield* findProgram(VENDOR_LOGINS.claude.command, { includeVendorDirs: true });
+    if (Option.isSome(installed)) {
+      return { mode, agent, setup: { kind: 'installed', path: installed.value } } satisfies SignIn;
+    }
+    const choice = yield* chooseMissingCliSetup(agent);
+    if (choice === 'api-key') return { mode: choice, agent } satisfies SignIn;
+    if (choice === 'install-claude' || choice === 'paste-token') {
+      return { mode, agent, setup: { kind: choice } } satisfies SignIn;
+    }
+    return yield* Effect.die(`Unexpected Claude missing-CLI choice: ${choice}`);
+  }
+  const installed = yield* findProgram(VENDOR_LOGINS[agent].command, { includeVendorDirs: true });
+  if (Option.isSome(installed)) {
+    return { mode, agent, setup: { kind: 'installed', path: installed.value } } satisfies SignIn;
+  }
+  const choice = yield* chooseMissingCliSetup(agent);
+  if (choice === 'api-key') return { mode: choice, agent } satisfies SignIn;
+  return { mode, agent, setup: { kind: 'temporary' } } satisfies SignIn;
 });
 
 /**
@@ -449,22 +545,16 @@ export const connectAgent = Effect.fn('auth.connectAgent')(function* (
     message: 'Which agent should CodeTinder run?',
     choices: AGENT_NAMES.map(name => ({ title: AGENT_PROVIDERS[name].label, value: name })),
   });
-  const mode = yield* Prompt.Select<AgentAuthMode>({
-    message: 'How does it sign in?',
-    choices: [
-      { title: 'My subscription', value: 'subscription' },
-      { title: 'An API key', value: 'api-key' },
-    ],
-  });
+  const signIn = yield* chooseSignIn(agent);
+  const { mode } = signIn;
   const { origin } = yield* CliAuthClient;
-  const plan: AuthPlan = { ...destination, agent, mode, origin };
-  yield* Console.log(describePlan(plan));
+  yield* Console.log(describePlan({ ...destination, agent, mode, origin }));
   const { shortName } = AGENT_PROVIDERS[agent];
   if (!(yield* Prompt.Confirm({ message: `Connect ${shortName} to ${repo}?` }))) {
     return yield* Console.log('Nothing was set.');
   }
 
-  const secret = yield* gatherCredential(plan);
+  const secret = yield* gatherCredential(signIn);
   if (Option.isNone(secret)) return yield* Console.log('Nothing was set.');
   const epoch = yield* Effect.sync(generateAgentAuthEpoch);
   const ciphertext = yield* encryptAgentAuth({

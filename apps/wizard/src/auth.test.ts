@@ -45,32 +45,47 @@ import {
   STATUS_ROUTE,
   USER_CODE,
 } from './test-support';
+import { VENDOR_LOGINS } from './vendor-cli';
 
 const CLAUDE_TOKEN =
   'sk-ant-oat01-secret-token-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 const FRESH_SESSION = '{"refresh_token":"fresh-secret"}';
 const CLAUDE_SECRET = 'CODETINDER_CLAUDE_CODE_OAUTH_TOKEN';
-const DIRTY_PATH = '/repo/node_modules/.bin:/usr/bin:/bin';
 
 type World = Parameters<typeof fakeCodeTinder>[0] & {
   /** What is typed at the prompts in turn, then Ctrl+C (see `typingTerminal`). */
   readonly typed: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
+  /** Whether `PATH` starts with a project's `node_modules/.bin`, as under `npx`. */
+  readonly isPathDirty?: boolean;
+  /** The agent CLIs on `PATH`: all of them unless said. */
+  readonly installedClis?: readonly AgentName[];
+  /** The agent CLIs only in `~/.local/bin`, where vendor installers put them. */
+  readonly vendorInstalledClis?: readonly AgentName[];
   /** The start of a command that fails. */
   readonly failing?: string;
   /** Whether a vendor's login writes its file, as one that uses the keychain doesn't. */
   readonly isLoginFileWritten?: boolean;
+  /** Whether an installer leaves the program it installs. */
+  readonly isInstallerWritingBinary?: boolean;
   /** Raw PTY transcript text written when `script` runs `claude setup-token`. */
   readonly claudeTranscript?: string;
   readonly pollTimeout?: Duration.Duration;
 };
 
-/** Connects an agent to `ada/engine` with no real process: each command is only recorded. */
+/**
+ * Connects an agent to `ada/engine` with no real process: each command is only recorded. `HOME` and
+ * `PATH` are directories of the test's own, so no CLI installed on this machine is ever found.
+ */
 const connect = Effect.fn(function* ({
   typed,
   env = {},
+  isPathDirty = false,
+  installedClis = AGENT_NAMES,
+  vendorInstalledClis = [],
   failing,
   isLoginFileWritten = true,
+  isInstallerWritingBinary = true,
   claudeTranscript,
   pollTimeout,
   ...answers
@@ -78,31 +93,74 @@ const connect = Effect.fn(function* ({
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const ran: Ran[] = [];
+  /** An executable that does nothing, where a CLI would be. */
+  const writeProgram = (directory: string, name: string) =>
+    fs
+      .makeDirectory(directory, { recursive: true })
+      .pipe(
+        Effect.andThen(
+          fs.writeFileString(path.join(directory, name), '#!/bin/sh\n', { mode: 0o755 }),
+        ),
+      );
+  const machine = yield* fs.makeTempDirectoryScoped({ prefix: 'codetinder-machine-' });
+  const home = path.join(machine, 'home');
+  const bin = path.join(machine, 'bin');
+  const vendorBin = path.join(home, '.local', 'bin');
+  yield* fs.makeDirectory(bin, { recursive: true });
+  yield* Effect.forEach(installedClis, agent => writeProgram(bin, VENDOR_LOGINS[agent].command));
+  yield* Effect.forEach(vendorInstalledClis, agent =>
+    writeProgram(vendorBin, VENDOR_LOGINS[agent].command),
+  );
 
   /** The file a vendor's login leaves, where the isolation given to it says. */
   const loginFileOf = Effect.fn(function* ({ line, env: childEnv }: Ran) {
-    if (line === 'codex login') {
-      const home = childEnv.CODEX_HOME ?? '/nowhere';
+    // A temporary copy runs through `npx`, as the same login.
+    const login = line.replace(/^npx .*? -- /, '');
+    if (login === 'codex login') {
+      const codexHome = childEnv.CODEX_HOME ?? '/nowhere';
       const settings = yield* fs
-        .readFileString(path.join(home, 'config.toml'))
+        .readFileString(path.join(codexHome, 'config.toml'))
         .pipe(Effect.orElseSucceed(() => ''));
       // It would go to the keychain otherwise.
       return settings.includes('cli_auth_credentials_store = "file"')
-        ? path.join(home, 'auth.json')
+        ? path.join(codexHome, 'auth.json')
         : undefined;
     }
-    if (line.startsWith('grok login')) return childEnv.GROK_AUTH_PATH;
+    if (login.startsWith('grok login')) return childEnv.GROK_AUTH_PATH;
     // As the real one does: wherever GEMINI_HOME is, it writes to the flag's directory.
-    const geminiDir = /^agy acp --login --gemini-dir=(.+)$/.exec(line)?.[1];
+    const geminiDir = /(?:^|\/)agy acp --login --gemini-dir=(.+)$/.exec(login)?.[1];
     return geminiDir && path.join(geminiDir, 'antigravity-cli/antigravity-oauth-token');
   });
+  /** What an installer leaves, as the real ones do. */
+  const installedBy = ({ command, args }: ChildProcess.StandardCommand) => {
+    if (command === 'bash' && args.join(' ').includes('https://claude.ai/install.sh')) {
+      return { directory: vendorBin, name: 'claude' };
+    }
+    const [, flag, directory] = args;
+    if (command === 'bash' && flag === '--dir' && directory !== undefined) {
+      return { directory, name: 'agy' };
+    }
+    return undefined;
+  };
   const spawn = Effect.fn(function* (command: ChildProcess.Command) {
     if (command._tag === 'PipedCommand') return yield* Effect.die('no pipes expected');
     const recorded = yield* recordCommand(command);
     ran.push(recorded);
+    const isFailing = failing !== undefined && recorded.line.startsWith(failing);
     if (command.command === 'script' && claudeTranscript !== undefined) {
       const transcript = process.platform === 'linux' ? command.args.at(-1) : command.args[1];
       yield* fs.writeFileString(transcript ?? '', claudeTranscript).pipe(Effect.orDie);
+    }
+    const installed = installedBy(command);
+    if (installed !== undefined && isInstallerWritingBinary && !isFailing) {
+      yield* writeProgram(installed.directory, installed.name).pipe(Effect.orDie);
+    }
+    if (command.command === 'npx' && recorded.cwd !== undefined) {
+      // Stop npm from walking up into a shared parent dir (like /tmp/node_modules).
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(recorded.cwd, 'package.json')).pipe(Effect.orDie),
+        '{}\n',
+      );
     }
     const loginFile = yield* loginFileOf(recorded);
     if (loginFile !== undefined && isLoginFileWritten) {
@@ -110,11 +168,7 @@ const connect = Effect.fn(function* ({
         .makeDirectory(path.dirname(loginFile), { recursive: true })
         .pipe(Effect.andThen(fs.writeFileString(loginFile, FRESH_SESSION)), Effect.orDie);
     }
-    return endedProcess(
-      failing !== undefined && recorded.line.startsWith(failing)
-        ? { exitCode: 1, stderr: 'HTTP 403: not allowed\n' }
-        : {},
-    );
+    return endedProcess(isFailing ? { exitCode: 1, stderr: 'HTTP 403: not allowed\n' } : {});
   });
 
   const { layer: terminalLayer, screen } = yield* typingTerminal(typed);
@@ -133,7 +187,11 @@ const connect = Effect.fn(function* ({
             ...(pollTimeout === undefined ? [] : [Layer.succeed(ApprovalPollTimeout, pollTimeout)]),
             Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.make(spawn)),
             terminalLayer,
-            withEnv({ PATH: '/bin', ...env }),
+            withEnv({
+              PATH: isPathDirty ? `/repo/node_modules/.bin:${bin}` : bin,
+              HOME: home,
+              ...env,
+            }),
           ),
         ),
       ),
@@ -142,7 +200,18 @@ const connect = Effect.fn(function* ({
   );
   const output = `${yield* consoleText}\n${screen.join('')}`;
   assertNothingLeaked({ exit, output, ran, requests });
-  return { exit, failure: JSON.stringify(exit), ran, requests, opened: openedPages(ran), output };
+  return {
+    exit,
+    failure: JSON.stringify(exit),
+    ran,
+    requests,
+    opened: openedPages(ran),
+    output,
+    home,
+    /** `PATH` as a vendor's tool gets it: ours, with no project's bins, then vendor install dirs. */
+    toolPath: `${bin}:${vendorBin}:${path.join(home, '.grok', 'bin')}`,
+    bin,
+  };
 }, Effect.provide(testLayer()));
 
 /** No credential in anything printed or sent, in any command's arguments, or in what it inherits. */
@@ -265,14 +334,15 @@ describe('connecting an agent', () => {
 
   it.effect('opens the browser from a neutral directory, without credentials or project bins', () =>
     Effect.gen(function* () {
-      const { ran } = yield* connect({
+      const { ran, bin } = yield* connect({
         typed: [...CLAUDE, ...YES_AND_OPEN],
-        env: { [CLAUDE_SECRET]: CLAUDE_TOKEN, PATH: DIRTY_PATH },
+        env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+        isPathDirty: true,
       });
       const [opener, ...others] = ran;
       assert.deepStrictEqual(others, []);
       assert.strictEqual(opener?.cwd, tmpdir());
-      assert.strictEqual(opener?.env.PATH, '/usr/bin:/bin');
+      assert.strictEqual(opener?.env.PATH, bin);
       for (const name of [...CREDENTIAL_ENV_NAMES, 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY']) {
         assert.property(opener?.env, name);
         assert.isUndefined(opener?.env[name]);
@@ -283,10 +353,11 @@ describe('connecting an agent', () => {
   it.effect('captures a wrapped Claude token automatically', () =>
     Effect.gen(function* () {
       const half = Math.floor(CLAUDE_TOKEN.length / 2);
-      const { output, ran, requests } = yield* connect({
+      const { output, ran, requests, toolPath } = yield* connect({
         // Yes, run `claude setup-token`, open the browser: nothing is pasted.
         typed: [...CLAUDE, 'y', '', ''],
-        env: { PATH: DIRTY_PATH, OPENAI_API_KEY: 'api-key-secret' },
+        env: { OPENAI_API_KEY: 'api-key-secret' },
+        isPathDirty: true,
         claudeTranscript: [
           '✓ Long-lived authentication token created',
           '',
@@ -300,7 +371,7 @@ describe('connecting an agent', () => {
       });
       const script = ran.find(({ line }) => line.startsWith('script '));
       assert.include(script?.line, 'claude setup-token');
-      assert.strictEqual(script?.env.PATH, '/usr/bin:/bin');
+      assert.strictEqual(script?.env.PATH, toolPath);
       assert.property(script?.env, 'OPENAI_API_KEY');
       assert.isUndefined(script?.env.OPENAI_API_KEY);
       assert.include(script?.cwd, 'codetinder-claude-');
@@ -406,9 +477,9 @@ describe('connecting an agent', () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         // Yes, start the login, open the browser.
-        const { output, ran, requests } = yield* connect({
+        const { output, ran, requests, toolPath } = yield* connect({
           typed: [...pick(agent, 'subscription'), 'y', 'y', ''],
-          env: { PATH: DIRTY_PATH, HOME: '/host/home' },
+          isPathDirty: true,
         });
         const { shortName } = AGENT_PROVIDERS[agent];
         assert.include(
@@ -424,7 +495,7 @@ describe('connecting an agent', () => {
         assert.include(login?.env, envOf(root));
         // `HOME` stays the developer's, for the browser the login opens.
         assert.notProperty(login?.env, 'HOME');
-        assert.strictEqual(login?.env.PATH, '/usr/bin:/bin');
+        assert.strictEqual(login?.env.PATH, toolPath);
         for (const name of CREDENTIAL_ENV_NAMES) {
           assert.property(login?.env, name);
           assert.isUndefined(login?.env[name]);
@@ -474,6 +545,280 @@ describe('connecting an agent', () => {
       assert.include(malformed.failure, 'CODETINDER_URL is not a URL.');
     }),
   );
+});
+
+describe('an agent CLI that is not on this computer', () => {
+  const CLAUDE_TRANSCRIPT = `Your OAuth token (valid for 1 year):\n\n${CLAUDE_TOKEN}\n\nStore this token securely.\n`;
+  /** What ran besides opening the browser to approve. */
+  const ranBeforeApproval = (ran: readonly Ran[]) =>
+    ran.filter(({ line }) => !/^(?:open|xdg-open|rundll32) /.test(line));
+  const assertScrubbed = (env: Readonly<Record<string, string | undefined>> | undefined) => {
+    for (const name of CREDENTIAL_ENV_NAMES) {
+      assert.property(env, name);
+      assert.isUndefined(env?.[name]);
+    }
+  };
+
+  it.effect('is found in ~/.local/bin when PATH lacks it, and its login gets that PATH', () =>
+    Effect.gen(function* () {
+      const claude = yield* connect({
+        typed: [...CLAUDE, 'y', '', ''],
+        installedClis: [],
+        vendorInstalledClis: ['claude'],
+        claudeTranscript: CLAUDE_TRANSCRIPT,
+      });
+      assert.notInclude(claude.output, "isn't installed");
+      const script = claude.ran.find(({ line }) => line.startsWith('script '));
+      assert.strictEqual(script?.env.PATH, claude.toolPath);
+      assert.strictEqual(
+        (yield* readStored(claude.requests, REPO_PRIVATE_KEY)).secret,
+        CLAUDE_TOKEN,
+      );
+
+      const codex = yield* connect({
+        typed: [...CODEX, 'y', 'y', ''],
+        installedClis: [],
+        vendorInstalledClis: ['codex'],
+      });
+      assert.notInclude(codex.output, "isn't installed");
+      const login = codex.ran.find(({ line }) => line === 'codex login');
+      assert.strictEqual(login?.env.PATH, codex.toolPath);
+      assert.strictEqual(
+        (yield* readStored(codex.requests, REPO_PRIVATE_KEY)).secret,
+        FRESH_SESSION,
+      );
+    }),
+  );
+
+  for (const { agent, linesOf } of [
+    {
+      agent: 'codex',
+      linesOf: (root: string) => [
+        `npx --yes --cache=${root}/npm-cache --package=@openai/codex -- codex login`,
+      ],
+    },
+    {
+      agent: 'grok',
+      linesOf: (root: string) => [
+        `npx --yes --cache=${root}/npm-cache --package=@xai-official/grok@1.0.100 -- grok login --leader-socket ${root}/.grok/leader.sock`,
+      ],
+    },
+    {
+      agent: 'agy',
+      linesOf: (root: string) => [
+        `curl --proto =https -fsSL https://antigravity.google/cli/install.sh -o ${root}/agy-install/agy-install.sh`,
+        `bash ${root}/agy-install/agy-install.sh --dir ${root}/agy-install/bin`,
+        `${root}/agy-install/bin/agy acp --login --gemini-dir=${root}/.gemini`,
+      ],
+    },
+  ] as const) {
+    it.effect(`signs in to ${agent} with a temporary copy it deletes after`, () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        // Continue, connect, open the browser.
+        const { output, ran, requests, toolPath } = yield* connect({
+          typed: [...pick(agent, 'subscription'), '', 'y', ''],
+          installedClis: [],
+          isPathDirty: true,
+        });
+        const { shortName } = AGENT_PROVIDERS[agent];
+        assert.include(
+          output,
+          `${shortName} isn't installed on this computer. CodeTinder can run a temporary copy just for this sign-in and delete it afterwards.`,
+        );
+        // Plain words first: the commands only on request, and no second "start it?".
+        for (const unasked of ['npx ', 'curl ', 'Start `']) assert.notInclude(output, unasked);
+        assert.include(output, `Sign in to ${shortName} in your browser for GitHub Actions.`);
+
+        const commands = ranBeforeApproval(ran);
+        const login = commands.at(-1);
+        const root = login?.cwd ?? '';
+        assert.include(root, 'codetinder-login-');
+        assert.deepStrictEqual(
+          commands.map(({ line }) => line),
+          linesOf(root),
+        );
+        for (const installStep of commands.slice(0, -1)) {
+          // Google's installer gets a home inside the temporary folder.
+          assert.strictEqual(installStep.env.HOME, `${root}/agy-install/home`);
+          assertScrubbed(installStep.env);
+        }
+        assert.notProperty(login?.env, 'HOME');
+        assert.strictEqual(login?.env.PATH, toolPath);
+        if (agent !== 'agy') assert.strictEqual(login?.env.NPM_CONFIG_LOGS_DIR, `${root}/npm-logs`);
+        assertScrubbed(login?.env);
+        assert.isFalse(yield* fs.exists(root));
+        assert.deepStrictEqual(yield* readStored(requests, REPO_PRIVATE_KEY), {
+          repoFullName: 'ada/engine',
+          agent,
+          mode: 'subscription',
+          secret: FRESH_SESSION,
+        });
+      }).pipe(Effect.provide(testLayer())),
+    );
+  }
+
+  it.effect('installs Claude Code and captures its token, without asking again', () =>
+    Effect.gen(function* () {
+      for (const [claudeTranscript, pasted] of [
+        [CLAUDE_TRANSCRIPT, []],
+        ['Done! Check your browser.\n', [CLAUDE_TOKEN, '']],
+      ] as const) {
+        // Install, connect, (paste,) open the browser.
+        const { output, ran, requests, toolPath } = yield* connect({
+          typed: [...CLAUDE, '', 'y', ...pasted, ''],
+          installedClis: [],
+          env: { OPENAI_API_KEY: 'api-key-secret' },
+          claudeTranscript,
+        });
+        assert.include(
+          output,
+          "Claude Code isn't installed on this computer yet. CodeTinder can install it using Anthropic's official installer and sign you in.",
+        );
+        assert.notInclude(output, 'curl ');
+        assert.notInclude(output, 'Run `claude setup-token` now');
+        const [installer, script, ...others] = ranBeforeApproval(ran);
+        assert.deepStrictEqual(others, []);
+        assert.strictEqual(
+          installer?.line,
+          'bash -o pipefail -c curl -fsSL https://claude.ai/install.sh | bash',
+        );
+        // Into the developer's own ~/.local/bin, reading nothing from the keyboard.
+        assert.notProperty(installer?.env, 'HOME');
+        assert.strictEqual(installer?.stdin, '');
+        assertScrubbed(installer?.env);
+        assert.include(script?.line, 'claude setup-token');
+        assert.strictEqual(script?.env.PATH, toolPath);
+        assert.strictEqual((yield* readStored(requests, REPO_PRIVATE_KEY)).secret, CLAUDE_TOKEN);
+      }
+    }),
+  );
+
+  it.effect('shows the commands on request, then asks again without that choice', () =>
+    Effect.gen(function* () {
+      // Details, then the second choice of those left: paste a token.
+      const claude = yield* connect({
+        typed: [...CLAUDE, 'down', '', 'down', '', 'y', CLAUDE_TOKEN, ''],
+        installedClis: [],
+      });
+      assert.include(
+        claude.output,
+        'bash -o pipefail -c "curl -fsSL https://claude.ai/install.sh | bash"',
+      );
+      assert.include(claude.output, '~/.local/bin');
+      assert.deepStrictEqual(ranBeforeApproval(claude.ran), []);
+      assert.deepStrictEqual(yield* readStored(claude.requests, REPO_PRIVATE_KEY), {
+        repoFullName: 'ada/engine',
+        agent: 'claude',
+        mode: 'subscription',
+        secret: CLAUDE_TOKEN,
+      });
+
+      // Details, then the second choice of those left: an API key.
+      const codex = yield* connect({
+        typed: [...CODEX, 'down', '', 'down', '', 'y', 'api-key-secret', ''],
+        installedClis: [],
+      });
+      assert.include(
+        codex.output,
+        'npx --yes --cache=<temp-dir>/npm-cache --package=@openai/codex -- codex login',
+      );
+      assert.deepStrictEqual(ranBeforeApproval(codex.ran), []);
+      assert.strictEqual((yield* readStored(codex.requests, REPO_PRIVATE_KEY)).mode, 'api-key');
+    }),
+  );
+
+  it.effect('plans, encrypts and asks approval for an API key chosen instead', () =>
+    Effect.gen(function* () {
+      const { output, ran, requests } = yield* connect({
+        typed: [...CLAUDE, 'down', 'down', 'down', '', 'y', 'api-key-secret', ''],
+        installedClis: [],
+      });
+      assert.include(output, `Agent:       ${AGENT_PROVIDERS.claude.label}, by API key`);
+      assert.deepStrictEqual(ranBeforeApproval(ran), []);
+      // The approval request's mode and the encrypted payload's, which `readStored` checks agree.
+      assert.deepStrictEqual(yield* readStored(requests, REPO_PRIVATE_KEY), {
+        repoFullName: 'ada/engine',
+        agent: 'claude',
+        mode: 'api-key',
+        secret: 'api-key-secret',
+      });
+    }),
+  );
+
+  it.effect('is not asked about for Claude when its token is in the environment', () =>
+    Effect.gen(function* () {
+      const { output, ran, requests } = yield* connect({
+        typed: [...CLAUDE, ...YES_AND_OPEN],
+        installedClis: [],
+        env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+      });
+      assert.notInclude(output, "isn't installed");
+      assert.deepStrictEqual(ranBeforeApproval(ran), []);
+      assert.strictEqual((yield* readStored(requests, REPO_PRIVATE_KEY)).secret, CLAUDE_TOKEN);
+    }),
+  );
+
+  it.effect('installs and downloads nothing when Connect is declined', () =>
+    Effect.gen(function* () {
+      for (const agent of AGENT_NAMES) {
+        const { output, ran, requests } = yield* connect({
+          typed: [...pick(agent, 'subscription'), '', 'n'],
+          installedClis: [],
+        });
+        assert.include(output, 'Nothing was set.');
+        assert.deepStrictEqual(ran, []);
+        assert.deepStrictEqual(requests, []);
+      }
+    }),
+  );
+
+  for (const { name, agent, world, says } of [
+    {
+      name: "Claude Code's installer fails",
+      agent: 'claude',
+      world: { failing: 'bash -o pipefail' },
+      says: "Couldn't install Claude Code: `bash` exited with 1 (HTTP 403: not allowed). Nothing was set.",
+    },
+    {
+      name: "Claude Code's installer leaves no `claude`",
+      agent: 'claude',
+      world: { isInstallerWritingBinary: false },
+      says: "Claude Code's installer finished, but `claude` wasn't found in ~/.local/bin or your PATH. Nothing was set.",
+    },
+    {
+      name: "Antigravity's download fails",
+      agent: 'agy',
+      world: { failing: 'curl' },
+      says: "Couldn't download a temporary copy of Antigravity: `curl` exited with 1 (HTTP 403: not allowed). Nothing was set.",
+    },
+    {
+      name: "Antigravity's installer leaves no `agy`",
+      agent: 'agy',
+      world: { isInstallerWritingBinary: false },
+      says: "Couldn't download a temporary copy of Antigravity: its installer didn't create `agy`. Nothing was set.",
+    },
+    {
+      name: 'a temporary copy fails to sign in',
+      agent: 'codex',
+      world: { failing: 'npx' },
+      says: "`codex login` didn't finish.",
+    },
+  ] as const) {
+    it.effect(`uploads nothing when ${name}`, () =>
+      Effect.gen(function* () {
+        const { failure, output, ran, requests } = yield* connect({
+          typed: [...pick(agent, 'subscription'), '', 'y'],
+          installedClis: [],
+          ...world,
+        });
+        assert.include(failure, says);
+        if (agent === 'agy') assert.notInclude(output, 'Sign in to Antigravity in your browser');
+        assert.isFalse(ran.some(({ line }) => /setup-token|acp --login/.test(line)));
+        assert.deepStrictEqual(requests, []);
+      }),
+    );
+  }
 });
 
 describe('the approval of an upload', () => {

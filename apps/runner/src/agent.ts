@@ -8,6 +8,7 @@ import {
   decryptAgentAuth,
   deriveRepoPublicKey,
   encryptAgentAuth,
+  GROK_CLI_PACKAGE,
   inheritEnv,
   messageOf,
   runCaptured,
@@ -231,7 +232,7 @@ export const AGENT_LAUNCHES: Readonly<Record<AgentName, AgentLaunch>> = {
     runtimeEnv: {},
   },
   grok: {
-    packages: [ACPX, '@xai-official/grok@1.0.100'],
+    packages: [ACPX, GROK_CLI_PACKAGE],
     agentArgs: [AGENT_PROVIDERS.grok.acpxAgent],
     permissionArgs: EDITS_THROUGH_ACPX,
     modes: undefined,
