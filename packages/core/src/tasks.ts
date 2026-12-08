@@ -4,20 +4,6 @@ import { code, fence } from './fence';
 import { languagesOf } from './languages';
 import { groupBySection, type Principle, principlesFor } from './principles';
 
-/** The flow's LLM steps; `flow-steps task <step>` prints each one's task. */
-export const TaskStepSchema = Schema.Literals([
-  'generate',
-  'generate-retry',
-  'learn',
-  'rewrite',
-  'rewrite-retry',
-  'sweep',
-  'sweep-retry',
-  'sweep-rewrite',
-  'sweep-rewrite-retry',
-]);
-export type TaskStep = typeof TaskStepSchema.Type;
-
 /** What the agent is asked, and the schema its answer is decoded with. */
 export type Task<S extends Schema.Top> = { instructions: string; answerSchema: S };
 
@@ -207,14 +193,6 @@ const rewriteSafetyRules = (
 - Your summary describes only the code changes you made and why. Never say whether tests, the
   typecheck or any other check ran or passed: you can't run them, and CodeTinder runs them itself
   and reports the result in the ${CHANGE_REQUEST_TERMS[platform].note}.`;
-
-/**
- * What every rewrite must hold to, whatever it rewrites: change only what the principles call for,
- * keep the project compiling, and find every use of a symbol by reading before removing it. The
- * tests can't be the only check: a runner that strips types passes over a broken build, and a diff
- * or a grep's ranked snippets don't show every use of a name.
- */
-export const REWRITE_SAFETY_RULES = rewriteSafetyRules('gitlab');
 
 /** The retry's closing line: what to do with a rewrite whose check failed. */
 export const REWRITE_RETRY_FIX =

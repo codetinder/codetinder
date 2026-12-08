@@ -12,11 +12,11 @@
     "check:effect": "effect-tsgo diagnostics --project tsconfig.json --format text"
   },
   "dependencies": {
-    "effect": "catalog:",
-    "yaml": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "yaml": "catalog:"
   }
 }

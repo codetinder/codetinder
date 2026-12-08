@@ -1,19 +1,11 @@
-import * as Schema from 'effect/Schema';
 import { fence } from './fence';
 
-/**
- * Where the check that rejected an agent's answer keeps it for the one correction, outside the
- * repo. A run is a round or a sweep, never both, so one file serves the generate and sweep agents.
- */
-export const CORRECTION_STATE_FILE = '/tmp/codetinder/correction.json';
-
 /** An answer a check rejected: the task it answered, the answer as the agent wrote it, and why. */
-export const AnswerCorrectionSchema = Schema.Struct({
-  task: Schema.String,
-  answer: Schema.String,
-  error: Schema.String,
-});
-export type AnswerCorrection = typeof AnswerCorrectionSchema.Type;
+export type AnswerCorrection = {
+  readonly task: string;
+  readonly answer: string;
+  readonly error: string;
+};
 
 /**
  * The task once more, for its one correction: the answer the agent gave and the check it failed,

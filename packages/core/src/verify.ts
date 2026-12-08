@@ -1,47 +1,7 @@
 import { buildTypecheckFile, type RoundAnswer } from './round';
 
-/** A message as one line, for a verdict, a note, or a userError. */
+/** A message as one line, for a comment or error summary. */
 export const oneLine = (message: string): string => message.replaceAll(/\s+/g, ' ').trim();
-
-/** How `flow-steps verify` ended; both kinds of ending are expected, so the flow reads which. */
-export type VerifyOutcome =
-  | { readonly _tag: 'Verified' }
-  | { readonly _tag: 'Skipped'; readonly reason: string }
-  | { readonly _tag: 'Failed'; readonly reason: string };
-
-export const verified: VerifyOutcome = { _tag: 'Verified' };
-export const skipped = (reason: string): VerifyOutcome => ({ _tag: 'Skipped', reason });
-export const failed = (reason: string): VerifyOutcome => ({ _tag: 'Failed', reason });
-
-/** The last stdout line, which the flow matches: a step's exit code is invisible to it. */
-export const formatVerdict = (outcome: VerifyOutcome): string => {
-  if (outcome._tag === 'Verified') return 'verified';
-  if (outcome._tag === 'Skipped') return `skipped: ${oneLine(outcome.reason)}`;
-  return `failed: ${oneLine(outcome.reason)}`;
-};
-
-/** A path the working tree changes, and whether git tracks it. */
-export type WorkingTreeChange = { readonly path: string; readonly isUntracked: boolean };
-
-/**
- * The changes `git status --porcelain=v1 -z` reports: NUL-terminated `XY path` entries, where a
- * rename or copy is followed by its source path, itself a change. `-z` leaves paths unquoted.
- */
-export const parsePorcelainStatus = (output: string): WorkingTreeChange[] => {
-  const fields = output.split('\0');
-  const changes: WorkingTreeChange[] = [];
-  for (let index = 0; index < fields.length; index += 1) {
-    const entry = fields[index];
-    if (entry === undefined || entry === '') continue;
-    const status = entry.slice(0, 2);
-    changes.push({ path: entry.slice(3), isUntracked: status === '??' });
-    if (!/[RC]/.test(status)) continue;
-    index += 1;
-    const source = fields[index];
-    if (source !== undefined && source !== '') changes.push({ path: source, isUntracked: false });
-  }
-  return changes;
-};
 
 export const isTypeScriptFile = (file: string): boolean => /\.(ts|tsx|mts|cts)$/.test(file);
 

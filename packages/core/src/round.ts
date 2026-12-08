@@ -156,15 +156,6 @@ export const decodeGenerateAnswer = (
   return Schema.decodeUnknownResult(schema, { errors: 'all' })(answer);
 };
 
-/**
- * The generate agents' answers, saved beside `.codetinder/task.md`. Duo's
- * `create_file_with_contents` refuses a file that exists, so the correction answers to its own.
- */
-export const ROUND_RUN_FILES = {
-  answer: '.codetinder/round-answer.json',
-  retryAnswer: '.codetinder/round-retry-answer.json',
-} as const;
-
 export const CardSchema = Schema.Struct({ id: Schema.NonEmptyString, ...CardFields });
 export type Card = typeof CardSchema.Type;
 

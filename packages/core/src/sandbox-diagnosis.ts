@@ -99,7 +99,7 @@ export const diagnoseFailure = (outputTail: string): Diagnosis => {
   return { _tag: 'Unknown' };
 };
 
-/** A stage of the flow's checks that failed before any change: the install, or the tests. */
+/** A stage of the runner's checks that failed before any change: the install, or the tests. */
 export const EnvironmentFailureSchema = Schema.Struct({
   stage: Schema.Literals(['install', 'tests']),
   diagnosis: DiagnosisSchema,

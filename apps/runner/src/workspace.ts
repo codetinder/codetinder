@@ -32,7 +32,11 @@ const isStripped = (file: string): boolean =>
   file.split('/').some(segment => STRIPPED_NAMES.has(segment.toLowerCase()));
 
 /** A copied file as it was before the agent ran: what tells an edit, or a mode change, apart. */
-type CopiedFile = { readonly stamp: string; readonly mode: number };
+type CopiedFile = {
+  readonly stamp: string;
+  readonly executeBits: number;
+  readonly isReadable: boolean;
+};
 
 /** A copy of the checkout for an agent to read, and maybe edit, outside the repository. */
 export type AgentWorkspace = {
@@ -42,7 +46,8 @@ export type AgentWorkspace = {
 
 const describeFile = ({ size, mtime, mode }: FileSystem.File.Info): CopiedFile => ({
   stamp: `${size}:${Option.match(mtime, { onNone: () => '', onSome: date => date.getTime() })}`,
-  mode: mode & 0o777,
+  executeBits: mode & 0o111,
+  isReadable: (mode & 0o400) !== 0,
 });
 
 /** `git ls-files --stage -z` entries: `<mode> <object> <stage>\t<path>`. */
@@ -141,10 +146,14 @@ export const collectRewrite = Effect.fn('workspace.collectRewrite')(function* ({
     const before = copied.get(file);
     if (before === undefined) return rejected(file, 'it is a new file');
     const after = describeFile(info.value);
-    if (after.mode !== before.mode) return rejected(file, 'its mode changed');
+    if (after.executeBits !== before.executeBits || after.isReadable !== before.isReadable) {
+      return rejected(file, 'its mode changed');
+    }
     if (after.stamp === before.stamp) return [];
     if (!isRewritable(file, changedFiles)) return rejected(file, 'a rewrite may not change it');
-    const content = decodeUtf8(yield* fs.readFile(path.join(dir, file)).pipe(Effect.orDie));
+    const bytes = yield* fs.readFile(path.join(dir, file)).pipe(Effect.option);
+    if (Option.isNone(bytes)) return rejected(file, 'it is not readable');
+    const content = decodeUtf8(bytes.value);
     if (Option.isNone(content)) return rejected(file, "it isn't UTF-8 text");
     const original = yield* readPlainFile(root, file);
     if (Option.isNone(original) || original.value._tag === 'NotUtf8') {

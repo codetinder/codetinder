@@ -12,8 +12,9 @@ const STAGES: readonly Stage[] = [
     body: (
       <>
         No need to read every line. Open a pull request (or comment <code>@codetinder round</code>)
-        and GitHub Actions tries small changes on a sample of your code, one at a time. Each one
-        passes your tests before codetinder[bot] posts the round link and QR code.
+        and GitHub Actions tries small changes on a sample of your code, one at a time. Each one is
+        sanity-checked with targeted tests when available before codetinder[bot] posts the round
+        link and QR code.
       </>
     ),
     visual: <MrNoteCard />,

@@ -8,10 +8,7 @@ const PNPM_COMMANDS = {
 
 describe('guessToolchain', () => {
   it('identifies pnpm-lock.yaml ahead of lower-priority lockfiles', () => {
-    expect(guessToolchain(['package-lock.json', 'pnpm-lock.yaml', 'src'])).toEqual({
-      ...PNPM_COMMANDS,
-      allowedDomains: ['registry.npmjs.org'],
-    });
+    expect(guessToolchain(['package-lock.json', 'pnpm-lock.yaml', 'src'])).toEqual(PNPM_COMMANDS);
   });
 
   it('maps bun.lock and bun.lockb to the same toolchain', () => {
@@ -23,7 +20,6 @@ describe('guessToolchain', () => {
     expect(guessToolchain(['README.md', 'LICENSE'])).toEqual({
       install: 'echo "Set install in .codetinder/config.json" && exit 1',
       test: 'echo "Set test in .codetinder/config.json" && exit 1',
-      allowedDomains: [],
     });
   });
 

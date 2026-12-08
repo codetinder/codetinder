@@ -28,7 +28,7 @@ npx @codetinder/wizard@latest status --json
 
 Read the result before changing anything. If the person named a specific `owner/repo` (for example
 in a fork with several remotes), check that the selected remote leads to that repository; if not,
-pass `--remote <name>` or `--repo <owner/repo>` to `status` and `init`. If `defaultBranch.state` is
+pass `--remote <name>` to `status` and `init` (or `--repo <owner/repo>` to `init`). If `defaultBranch.state` is
 `Ready` and `defaultBranch.hasWorkflow` is `true` (or the working tree already has CodeTinder set
 up), tell the person what you found instead of setting it up again. If setup is partial, outdated or
 inconsistent (for example `defaultBranch.state` is `Partial` or `workingTree.workflow.isCurrent` is

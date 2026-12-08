@@ -2,8 +2,8 @@ import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
 /**
- * The versions a project's commands run on, read from its root: a Node above the default image's
- * 20, and the package manager its lockfile names. A missing field is a version Duo's image has.
+ * The versions a project's commands run on, read from its root: a Node above the baseline 20, and
+ * the package manager its lockfile names.
  */
 export type Pins = {
   readonly nodeMajor?: number;
@@ -42,7 +42,7 @@ const nodeMajorFromEngines = (range: string | undefined): number | undefined => 
 
 /**
  * The package manager a root lockfile belongs to, in the order the setup guesses the toolchain. npm
- * is in Duo's image, so it has no pin; pnpm and Yarn 1 aren't, so they default to a version.
+ * ships with Node, so it has no pin; pnpm and Yarn 1 default to a pinned major when unspecified.
  */
 const packageManagerFor = (fileNames: ReadonlySet<string>, packageManager: string | undefined) => {
   if (fileNames.has('pnpm-lock.yaml')) {
@@ -85,10 +85,7 @@ const shellQuote = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'
  * The command run on the pinned versions: `npx` puts each package's bin on PATH, and `sh -c` keeps
  * the command's own env prefixes and `&&`. Unchanged when nothing is pinned. Foreground scripts,
  * because npm otherwise hides a failing install script's output, and a package that can't run its
- * own postinstall (a Node the image lacks a library for) would fail without a word.
- *
- * ponytail: verified under `srt` with Duo's settings and environment in a container, not yet in a Duo
- * job.
+ * own postinstall would fail without a word.
  */
 export const pinnedCommand = (command: string, pins: Pins): string => {
   const packages = [

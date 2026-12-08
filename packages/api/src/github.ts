@@ -30,8 +30,7 @@ import * as HttpApiSchema from 'effect/http-api/HttpApiSchema';
 import * as HttpApiSecurity from 'effect/http-api/HttpApiSecurity';
 import type * as Redacted from 'effect/Redacted';
 import * as Schema from 'effect/Schema';
-import { CommitShaSchema, RunIdSchema } from './claims';
-import { AskIdSchema } from './learn';
+import { AskIdSchema, CommitShaSchema, RunIdSchema } from './ids';
 import { RoundIdSchema } from './round-id';
 
 export { UnauthorizedError } from '@internal/effect-api';

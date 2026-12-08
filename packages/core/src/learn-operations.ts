@@ -1,7 +1,7 @@
 import * as Num from 'effect/Number';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
-import { WrittenRuleEditSchema } from './agent-instructions';
+import type { WrittenRuleEdit } from './agent-instructions';
 import type { PrincipleEvidence } from './principle-evidence';
 import {
   type CurrentPrinciples,
@@ -9,7 +9,6 @@ import {
   type Exception,
   type Principle,
   PrincipleIdSchema,
-  PrinciplesSchema,
   rulesOf,
   SectionSchema,
   type Strength,
@@ -415,16 +414,12 @@ export const citationsOf = ({
       .map(({ ref, likes, dislikes }) => [ref, decisiveSwipes({ likes, dislikes })] as const),
   ]);
 
-/** The cards learn could cite, as `task learn` keeps them for `render`. */
-export const CitationsSchema = Schema.Record(Schema.String, Schema.Int);
-
-/** What a learn run learned, as `render` applied it: what `propose` commits and reports. */
-export const LearnedSchema = Schema.Struct({
-  principles: PrinciplesSchema,
-  skipped: Schema.Array(SkippedOperationSchema),
-  writtenRuleEdits: Schema.Array(WrittenRuleEditSchema),
-});
-export type Learned = typeof LearnedSchema.Type;
+/** What a learn run learned, after applying operations to the current doc. */
+export type Learned = {
+  readonly principles: readonly Principle[];
+  readonly skipped: readonly SkippedOperation[];
+  readonly writtenRuleEdits: readonly WrittenRuleEdit[];
+};
 
 /**
  * The learn agent's answer applied to the doc the run started from: to its principles, or to

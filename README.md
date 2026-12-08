@@ -16,8 +16,7 @@ CodeTinder won **Best Supervised Agent** and **Most Creative** at the
 ## Status: waitlist open (GitHub beta in dogfooding)
 
 The landing page at [codetinder.dev](https://codetinder.dev) is taking waitlist signups while we
-finish the auth and privacy architecture; the GitHub beta remains live for dogfooding and
-self-hosting.
+roll out private invites; the GitHub beta is live for dogfooding and self-hosting.
 
 The GitHub beta workflow runs in GitHub Actions using your own coding agent (Claude, Codex, Grok, or
 Antigravity through `acpx`). Your agent credential is encrypted on your computer with your
@@ -123,23 +122,22 @@ cloud, cookieless until consent, session replay off); the swiping app runs no th
 
 ## What is in this repository
 
-| Path | What | State | Licence |
-| --- | --- | --- | --- |
-| [`apps/site`](apps/site/) | the Astro marketing site, waitlist form, interactive swipe demo, and `/install.md` agent guide | live | AGPL-3.0 |
-| [`apps/web`](apps/web/) | the swiping app and repository dashboard (React SPA) | live | AGPL-3.0 |
-| [`apps/worker-web`](apps/worker-web/) | the Cloudflare Worker serving the site, waitlist API, app, GitHub sign-in, and round API over D1 | live | AGPL-3.0 |
-| [`apps/wizard`](apps/wizard/README.md) | `@codetinder/wizard`: interactive setup/maintenance wizard and agent-friendly `status`, `init`, and `connect-agent` commands | live | MIT |
-| [`apps/runner`](apps/runner/README.md) | `@codetinder/runner`: the CI-only `prepare`, `generate`, and `learn` commands, run by the composite GitHub Action in [`action.yml`](action.yml) | live | MIT |
-| [`packages/cli-core`](packages/cli-core/) | what the wizard and runner share: sealed-box crypto, shell and git sandboxing, checkout config, errors, and test helpers | live | MIT |
-| [`packages/github`](packages/github/) | GitHub App JWT, OAuth PKCE, OIDC JWT verification, REST/GraphQL client, QR PNG encoder | live | AGPL-3.0 |
-| [`packages/api`](packages/api/) | the Effect `HttpApi` contracts (`@codetinder/api/waitlist` and `@codetinder/api/github` live; legacy round API parked) | live and parked | MIT |
-| [`packages/core`](packages/core/) | the pure TypeScript domain (cards, principles, GitHub setup, notes, commands) | live | MIT |
-| `internal/effect-api` | Effect `HttpApi` helpers bundled by `@codetinder/api`, the wizard, and the runner | live | MIT |
-| [`packages/ui`](packages/ui/) | the shared React design system | live | AGPL-3.0 |
-| [`apps/server`](apps/server/), [`packages/gitlab`](packages/gitlab/), [`packages/flow-steps`](packages/flow-steps/), [`packages/flows`](packages/flows/), [`packages/learn-bench`](packages/learn-bench/) | the parked GitLab Duo hackathon version and learn benchmark | parked | AGPL-3.0 |
+| Path | What | Licence |
+| --- | --- | --- |
+| [`apps/site`](apps/site/) | the Astro marketing site, waitlist form, interactive swipe demo, and `/install.md` agent guide | AGPL-3.0 |
+| [`apps/web`](apps/web/) | the swiping app and repository dashboard (React SPA) | AGPL-3.0 |
+| [`apps/worker-web`](apps/worker-web/) | the Cloudflare Worker serving the site, waitlist API, app, GitHub sign-in, and round API over D1 | AGPL-3.0 |
+| [`apps/wizard`](apps/wizard/README.md) | `@codetinder/wizard`: interactive setup/maintenance wizard and agent-friendly `status`, `init`, and `connect-agent` commands | MIT |
+| [`apps/runner`](apps/runner/README.md) | `@codetinder/runner`: the CI-only `prepare`, `generate`, and `learn` commands, run by the composite GitHub Action in [`action.yml`](action.yml) | MIT |
+| [`packages/cli-core`](packages/cli-core/) | what the wizard and runner share: sealed-box crypto, shell and git sandboxing, checkout config, errors, and test helpers | MIT |
+| [`packages/github`](packages/github/) | GitHub App JWT, OAuth PKCE, OIDC JWT verification, REST/GraphQL client, QR PNG encoder | AGPL-3.0 |
+| [`packages/api`](packages/api/) | the Effect `HttpApi` contracts (`@codetinder/api/waitlist` and `@codetinder/api/github`) and shared round/run/ask IDs | MIT |
+| [`packages/core`](packages/core/) | the pure TypeScript domain (cards, principles, GitHub setup, notes, commands) | MIT |
+| `internal/effect-api` | Effect `HttpApi` helpers bundled by `@codetinder/api`, the wizard, and the runner | MIT |
+| [`packages/ui`](packages/ui/) | the shared React design system | AGPL-3.0 |
 
-**Parked** code is kept, built and tested by CI, but not deployed. [ARCHITECTURE.md](ARCHITECTURE.md)
-describes the live GitHub beta architecture and, below it, the parked hackathon design.
+[ARCHITECTURE.md](ARCHITECTURE.md) describes how the Worker, GitHub Action, agent credentials, and
+principles doc fit together.
 
 ## Run it locally
 
@@ -147,7 +145,7 @@ Needs Node 26 and pnpm.
 
 ```sh
 pnpm install
-cp projects/codetinder/apps/worker-web/.dev.vars.example projects/codetinder/apps/worker-web/.dev.vars
+cp apps/worker-web/.dev.vars.example apps/worker-web/.dev.vars
 pnpm -F @codetinder/worker-web build
 pnpm -F @codetinder/worker-web dev        # :8791: site, app, and API over local D1
 pnpm check && pnpm typecheck && pnpm test
@@ -167,5 +165,4 @@ a pull request, since a change has to be applied upstream.
 different licence declared in its manifest. The wizard (`@codetinder/wizard`), the runner
 (`@codetinder/runner`) and the packages they bundle (`packages/cli-core`, `packages/api`,
 `packages/core`, `internal/effect-api`) are [MIT](apps/wizard/LICENSE), so they can go into any
-repository or CI job; `internal/effect-worker` and
-`internal/cf-deploy` also declare MIT in their own manifests.
+repository or CI job; `internal/effect-worker`, `internal/cf-deploy`, and `internal/qr` also declare MIT in their own manifests.

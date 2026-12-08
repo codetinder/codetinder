@@ -1,27 +1,5 @@
-import type { WrittenRuleUpdate } from './agent-instructions';
-import type { SkippedOperation } from './learn-operations';
 import { type Principle, type Rule, rulesOf, type Strength, StrengthSchema } from './principles';
 import type { EnvironmentFailure } from './sandbox-diagnosis';
-import type { SandboxFixMergeRequest } from './sandbox-fix';
-
-/**
- * The learn agent's answer, saved in the repo beside `.codetinder/task.md`: Duo's file tools only
- * write there. It is never committed.
- */
-export const LEARN_RUN_FILES = {
-  principlesAnswer: '.codetinder/principles-answer.json',
-} as const;
-
-/**
- * What `flow-steps` keeps for learn's later steps, outside the repo, where the rewrite agent's file
- * tools can't reach it.
- */
-export const LEARN_STATE_FILES = {
-  // What `render` learned from the answer (`LearnedSchema`), which `propose` commits.
-  principles: '/tmp/codetinder/principles.json',
-  // The cards the learn task showed, with their swipes (`CitationsSchema`): what a narrow may cite.
-  citations: '/tmp/codetinder/learn-citations.json',
-} as const;
 
 /**
  * How one principle or exception moved between the doc as it was and the doc the learn step wrote.
@@ -84,7 +62,7 @@ export type PrinciplesUpdate =
   // The doc was edited out of CodeTinder's format, so the agent converted it back as it learned.
   | { readonly _tag: 'Converted'; readonly principles: readonly Principle[] };
 
-/** What happened to the rewrite of the merge request's code. */
+/** What happened to the rewrite of the pull request's code. */
 export type RewriteOutcome =
   | {
       readonly _tag: 'Applied';
@@ -96,44 +74,9 @@ export type RewriteOutcome =
   // The code already follows the principles, or the agent changed nothing.
   | { readonly _tag: 'Unchanged' }
   // Failed the tests twice, or never came: the principles are proposed without it. When the
-  // install or the tests failed before any change too, the sandbox is to blame, and says why.
+  // install or the tests failed before any change too, the environment is to blame, and says why.
   | {
       readonly _tag: 'Dropped';
       readonly reason: string;
       readonly environment?: EnvironmentFailure;
-      /** The MR fixing the sandbox for `environment`'s failure, when CodeTinder proposed one. */
-      readonly sandboxFix?: SandboxFixMergeRequest;
-    };
-
-/** Where the proposal landed. */
-export type Delivery =
-  | { readonly _tag: 'MergeRequest'; readonly iid: number }
-  | { readonly _tag: 'Pushed'; readonly commitUrl: string }
-  // `push` was configured, but GitLab refused it: a file changed since the run read it, say.
-  | { readonly _tag: 'MergeRequestInsteadOfPush'; readonly iid: number };
-
-/** How a learn run ended; its note says so. */
-export type LearnOutcome =
-  | {
-      readonly _tag: 'Proposed';
-      readonly principles: PrinciplesUpdate;
-      readonly skipped: readonly SkippedOperation[];
-      readonly writtenRules: readonly WrittenRuleUpdate[];
-      readonly rewrite: RewriteOutcome;
-      readonly delivery: Delivery;
-    }
-  // The swipes confirmed the principles as they are, and the code already follows them.
-  // Either way, the note names any written rule an edit couldn't change.
-  // The swipes confirmed the principles, and the rewrite changed nothing: the code already follows
-  // them, or the rewrite was dropped (a sandbox failure's fix MR included).
-  | {
-      readonly _tag: 'NothingToPropose';
-      readonly skipped: readonly SkippedOperation[];
-      readonly writtenRules: readonly WrittenRuleUpdate[];
-      readonly rewrite: Exclude<RewriteOutcome, { readonly _tag: 'Applied' }>;
-    }
-  | {
-      readonly _tag: 'Failed';
-      readonly reason: string;
-      readonly writtenRules: readonly WrittenRuleUpdate[];
     };

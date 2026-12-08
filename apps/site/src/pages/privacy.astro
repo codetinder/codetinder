@@ -3,12 +3,12 @@ import { SiteFooter } from '../components/SiteFooter';
 import SiteHeader from '../components/SiteHeader.astro';
 import Layout from '../layouts/Layout.astro';
 
-const UPDATED = '4 December 2026';
+const UPDATED = '8 December 2026';
 ---
 
 <Layout
   title="Privacy policy · CodeTinder"
-  description="How CodeTinder handles your waitlist data, GitHub account, pull request rounds, encrypted agent credentials, and site analytics."
+  description="How CodeTinder handles personal data, account sign-in, code review data, encrypted credentials, and site analytics."
 >
   <div class="relative bg-[radial-gradient(120%_70rem_at_50%_0%,var(--blush-light),var(--blush)_70%)]">
     <SiteHeader />
@@ -21,59 +21,59 @@ const UPDATED = '4 December 2026';
         class="mt-[clamp(1.5rem,3vw,2.25rem)] rounded-[2rem] bg-card p-[clamp(1.5rem,4vw,3rem)] text-[1.1rem] leading-[1.6] text-ink shadow-lift [&_a]:font-semibold [&_a]:text-wine [&_a]:underline [&_code]:text-[0.9em] [&_code]:[overflow-wrap:anywhere] [&_h2]:mt-8 [&_h2]:font-display [&_h2]:text-[1.6rem] [&_h2]:font-bold [&_h2]:leading-[1.15] [&_h2]:text-candy-red [&_li]:pl-1 [&_li::marker]:text-lipstick [&_p+p]:mt-3 [&_p]:mt-2 [&_ul]:mt-2 [&_ul]:grid [&_ul]:list-disc [&_ul]:gap-1 [&_ul]:pl-5"
       >
         <p class="!mt-0">
-          CodeTinder is operated by Fishball Ltd, registered in England and Wales. This policy covers how we handle personal data on <code>codetinder.dev</code>.
+          CodeTinder is operated by Fishball Ltd, registered in England and Wales (company number 16287336), with its registered office at 66 Paul Street, London, EC2A 4NA. This policy covers how we handle personal data across <code>codetinder.dev</code> and its related tools.
         </p>
 
         <h2>What we collect</h2>
         <ul>
-          <li><strong>Waitlist:</strong> your email address, optional platform choice, the consent wording shown, and signup time. We do not store IP addresses with waitlist signups.</li>
-          <li><strong>GitHub sign-in:</strong> your GitHub user ID, username, and encrypted session tokens paired with a browser session cookie.</li>
-          <li><strong>Review rounds:</strong> code snippets, context, and variant diffs submitted by your repository's workflow, plus each reviewer's swipes linked to their GitHub user ID.</li>
-          <li><strong>Encrypted agent credentials:</strong> credentials encrypted locally on your device before upload, along with the metadata needed to associate them with your repository and chosen agent, and short-lived upload requests while you approve setup.</li>
+          <li><strong>Waitlist:</strong> your email address, any optional preferences you share, consent details, and signup time. We do not store IP addresses with waitlist signups.</li>
+          <li><strong>Account sign-in:</strong> your account ID and username from your code host (such as GitHub), along with encrypted authentication tokens needed to act on your behalf.</li>
+          <li><strong>Code review data:</strong> code snippets, diffs, and related repository metadata submitted by your workflows, plus reviewer responses linked to their account.</li>
+          <li><strong>Encrypted credentials:</strong> credentials encrypted on your device before upload, basic metadata linking them to your repository, and temporary setup records while you connect a tool.</li>
         </ul>
         <p>
-          <strong>What we never receive:</strong> plaintext coding agent tokens, API keys, or the decryption key stored in your repository's secrets. Credentials are only decrypted inside your own CI runners. For exact encryption details and current GitHub App permissions, see our <a href="https://github.com/codetinder/codetinder">source repository</a> and GitHub's installation screen.
+          <strong>What we never receive:</strong> plaintext coding agent tokens, API keys, or the decryption key stored in your repository's secrets. Credentials are only decrypted inside your own CI runners. For exact encryption details and current permissions, see our <a href="https://github.com/codetinder/codetinder">source repository</a> and your code host's installation screen.
         </p>
 
         <h2>How we use it</h2>
         <ul>
           <li><strong>Waitlist:</strong> to email you once when CodeTinder is ready (legal basis: consent).</li>
-          <li><strong>Running the service:</strong> to sign you in, verify repository permissions, display and sync review rounds, interact with GitHub as authorised by your installation, and return encrypted credentials only to your repository's own workflow runs (legal basis: performing the service you requested, and our legitimate interest in enforcing repository access controls).</li>
-          <li><strong>Analytics:</strong> to measure site visits and basic feature/demo usage (legal basis: consent for optional cookies; legitimate interest for cookieless visit counts; email <a href="mailto:yo@fishball.app">yo@fishball.app</a> to object).</li>
+          <li><strong>Running the service:</strong> to authenticate you, verify repository permissions, run code review workflows, interact with your connected code host as authorised, and return encrypted credentials only to your repository's workflows (legal basis: performing the service you requested, and our legitimate interest in enforcing repository access controls and preventing abuse).</li>
+          <li><strong>Analytics:</strong> to measure site visits and general usage (legal basis: consent for optional analytics cookies; legitimate interest for cookieless visit counts; email <a href="mailto:yo@fishball.app">yo@fishball.app</a> to object).</li>
         </ul>
 
         <h2>Third-party services</h2>
         <ul>
-          <li><strong>Cloudflare</strong> hosts <code>codetinder.dev</code>, stores application data in the EU, and provides abuse and rate-limit protection (receiving IP addresses as our network provider). <a href="https://www.cloudflare.com/privacypolicy/">Privacy policy</a>.</li>
-          <li><strong>GitHub</strong> provides sign-in, repository access checks, pull requests, and CI runners. <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">Privacy statement</a>.</li>
-          <li><strong>PostHog</strong> provides analytics on EU servers. IP addresses are discarded on ingest, session replay is off, and no email addresses, usernames, or repository code are sent to PostHog. <a href="https://posthog.com/privacy">Privacy policy</a>.</li>
+          <li><strong>Cloudflare</strong> hosts <code>codetinder.dev</code>, stores application data in the EU, and provides network security and rate limiting (receiving IP addresses as our host). <a href="https://www.cloudflare.com/privacypolicy/">Privacy policy</a>.</li>
+          <li><strong>GitHub</strong> provides sign-in, repository access checks, pull requests, and CI runners when you connect a GitHub repository. <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">Privacy statement</a>.</li>
+          <li><strong>PostHog</strong> provides site analytics on EU servers. IP addresses are discarded on ingest, session replay is off, and no email addresses, usernames, or repository code are sent to PostHog. <a href="https://posthog.com/privacy">Privacy policy</a>.</li>
         </ul>
 
         <h2>Where data is stored</h2>
         <p>
-          Application data and analytics are stored in the European Union.
+          Application data and analytics are stored in the European Union. Some service providers may process data outside the UK or EEA under recognised transfer safeguards (such as the UK–US Data Privacy Framework or Standard Contractual Clauses).
         </p>
 
         <h2>How long we keep it</h2>
         <ul>
-          <li><strong>Sessions:</strong> while you are signed in (up to 30 days), or until you sign out or revoke GitHub access.</li>
-          <li><strong>Rounds and verdicts:</strong> until you ask us to erase them. Removing CodeTinder from a repository stops new rounds.</li>
-          <li><strong>Encrypted agent credentials:</strong> until removed, replaced, or erased on request. Deleting your decryption key in GitHub makes stored ciphertext permanently unreadable. Temporary upload requests expire shortly after creation and are cleaned up automatically.</li>
+          <li><strong>Sessions:</strong> until they expire, you sign out, or you revoke access.</li>
+          <li><strong>Code review data:</strong> until deleted or until you ask us to erase it. Removing CodeTinder from a repository stops new data from being sent.</li>
+          <li><strong>Encrypted credentials:</strong> until removed, replaced, or erased on request. Deleting your decryption key makes stored ciphertext permanently unreadable. Temporary setup records expire automatically.</li>
           <li><strong>Waitlist:</strong> until the launch email is sent, or until you ask us to remove it.</li>
         </ul>
         <p>Email <a href="mailto:yo@fishball.app">yo@fishball.app</a> to request deletion of any data.</p>
 
-        <h2>Cookies and analytics</h2>
+        <h2>Cookies, browser storage, and analytics</h2>
         <p>
-          <strong>Session cookie (strictly necessary):</strong> set only when you sign in with GitHub to keep your session active (up to 30 days). Not used for tracking.
+          <strong>Essential cookies and browser storage (strictly necessary):</strong> used only to keep you signed in, secure authentication flows, remember your preferences, and cache app data locally in your browser. Not used for tracking.
         </p>
         <p>
-          <strong>Analytics:</strong> <a href="https://posthog.com/privacy">PostHog</a> counts visits and button clicks anonymously without cookies by default. Accept to let it use a cookie for returning visits, Reject to stay cookieless, or change your choice any time under Cookie settings in the footer. Your choice is stored in your browser's local storage.
+          <strong>Analytics:</strong> <a href="https://posthog.com/privacy">PostHog</a> counts visits and basic interactions anonymously without cookies by default on our public pages. Accept to let it use a cookie for returning visits, Reject to stay cookieless, or change your choice any time under Cookie settings in the footer. Your choice is stored in your browser.
         </p>
 
         <h2>Your rights</h2>
         <p>
-          Under UK and EU data protection law, you can ask to access, correct, or erase your data, withdraw consent, or object to processing by emailing <a href="mailto:yo@fishball.app">yo@fishball.app</a>. You can also complain to the UK Information Commissioner's Office (ICO).
+          Under UK and EU data protection law, you can ask to access, correct, export, restrict, or erase your data, withdraw consent, or object to processing by emailing <a href="mailto:yo@fishball.app">yo@fishball.app</a>. We respond within one month. You can also complain to the UK Information Commissioner's Office (ICO) or your local EU supervisory authority.
         </p>
 
         <h2>Changes &amp; contact</h2>

@@ -114,23 +114,46 @@ describe('collectRewrite', () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 
-  it.live('rejects a mode change, and content that is not UTF-8', () =>
+  it.live('rejects execute-bit and unreadable mode changes, while ignoring umask differences', () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { root, workspace } = yield* setUp;
       const file = path.join(workspace.dir, 'src/add.ts');
-      yield* fs.writeFileString(file, EDITED);
-      yield* fs.chmod(file, 0o755);
-      const first = yield* collectRewrite({ root, workspace, changedFiles });
-      assert.deepStrictEqual(first.patches, []);
-      assert.strictEqual(first.rejected[0]?.reason, 'its mode changed');
+      const originalMode = (yield* fs.stat(file)).mode & 0o777;
 
-      yield* fs.chmod(file, 0o644);
+      // Pure chmod +x without editing content is still rejected.
+      yield* fs.chmod(file, 0o755);
+      const withExecutableBit = yield* collectRewrite({ root, workspace, changedFiles });
+      assert.deepStrictEqual(withExecutableBit.patches, []);
+      assert.strictEqual(withExecutableBit.rejected[0]?.reason, 'its mode changed');
+
+      // Clearing owner-read permission is rejected cleanly instead of crashing on readFile.
+      yield* fs.writeFileString(file, EDITED);
+      yield* fs.chmod(file, 0o000);
+      const unreadable = yield* collectRewrite({ root, workspace, changedFiles });
+      assert.deepStrictEqual(unreadable.patches, []);
+      assert.strictEqual(unreadable.rejected[0]?.reason, 'its mode changed');
+
+      // Group-write umask differences (0o644 <-> 0o664) keep the same git mode and are accepted.
+      const alternateNonExecMode = originalMode === 0o644 ? 0o664 : 0o644;
+      yield* fs.chmod(file, alternateNonExecMode);
+      const umaskDiff = yield* collectRewrite({ root, workspace, changedFiles });
+      assert.deepStrictEqual(umaskDiff.patches, [{ path: 'src/add.ts', content: EDITED }]);
+      assert.deepStrictEqual(umaskDiff.rejected, []);
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live('rejects content that is not UTF-8', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, workspace } = yield* setUp;
+      const file = path.join(workspace.dir, 'src/add.ts');
       yield* fs.writeFile(file, new Uint8Array([0xff, 0xfe, 0x00]));
-      const second = yield* collectRewrite({ root, workspace, changedFiles });
-      assert.deepStrictEqual(second.patches, []);
-      assert.strictEqual(second.rejected[0]?.reason, "it isn't UTF-8 text");
+      const collected = yield* collectRewrite({ root, workspace, changedFiles });
+      assert.deepStrictEqual(collected.patches, []);
+      assert.strictEqual(collected.rejected[0]?.reason, "it isn't UTF-8 text");
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 });

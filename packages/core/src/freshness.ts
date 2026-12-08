@@ -7,12 +7,6 @@ import { MIN_ROUND_CARDS } from './round';
  */
 export const REST_ROUNDS = 3;
 
-/**
- * The questions generate read when it wrote its task, kept outside the repo so the agent can't
- * reach them: the checks of its answer, and of its correction, are made against these.
- */
-export const QUESTIONS_SNAPSHOT_FILE = '/tmp/codetinder/questions.json';
-
 type AgedQuestion = Pick<Question, 'id' | 'roundsSinceJudged'>;
 
 export const isResting = (age: number | null): age is number => age !== null && age < REST_ROUNDS;

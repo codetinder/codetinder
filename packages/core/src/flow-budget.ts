@@ -1,10 +1,8 @@
 import * as Duration from 'effect/Duration';
 
 /**
- * What each kind of step in packages/flows/codetinder.yml is given: a command `run_command`'s 120 seconds,
- * a test step its `timeout: "1800"`, and an agent its prompt's `timeout: 300`. That one bounds each
- * of the agent's model requests, not the agent's whole run: 300 seconds is what an agent has taken
- * in every run seen, not a limit.
+ * Step time budgets used to size commit claim leases: 120 seconds per command step, 300 seconds
+ * per agent turn, and 1800 seconds per test step.
  */
 export const STEP_TIMEOUTS = {
   command: Duration.seconds(120),

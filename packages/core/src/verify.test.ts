@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { errorsIn, firstErrorIn, hasSourceErrors, parsePorcelainStatus } from './verify';
+import { errorsIn, firstErrorIn, hasSourceErrors } from './verify';
 
 describe('hasSourceErrors / errorsIn / firstErrorIn', () => {
   const tscOutput = [
@@ -52,30 +52,5 @@ describe('hasSourceErrors / errorsIn / firstErrorIn', () => {
   it('returns the first error for a file without the location prefix', () => {
     expect(firstErrorIn(tscOutput, 'a.ts')).toBe('error TS2304: Cannot find name "x".');
     expect(firstErrorIn(tscOutput, 'missing.ts')).toBeUndefined();
-  });
-});
-
-describe('parsePorcelainStatus', () => {
-  it('reads modified, deleted and untracked paths, unquoted', () => {
-    expect(
-      parsePorcelainStatus(' M src/f.ts\0 D old.ts\0?? src/new file.ts\0?? src/café.ts\0'),
-    ).toEqual([
-      { path: 'src/f.ts', isUntracked: false },
-      { path: 'old.ts', isUntracked: false },
-      { path: 'src/new file.ts', isUntracked: true },
-      { path: 'src/café.ts', isUntracked: true },
-    ]);
-  });
-
-  it('reads a rename as its new and its old path', () => {
-    expect(parsePorcelainStatus('R  src/g.ts\0src/f.ts\0 M package.json\0')).toEqual([
-      { path: 'src/g.ts', isUntracked: false },
-      { path: 'src/f.ts', isUntracked: false },
-      { path: 'package.json', isUntracked: false },
-    ]);
-  });
-
-  it('reads a clean tree as no changes', () => {
-    expect(parsePorcelainStatus('')).toEqual([]);
   });
 });

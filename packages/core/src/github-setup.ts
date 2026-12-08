@@ -28,11 +28,12 @@ export const agentInstallPrompt = (repoFullName?: string): string =>
   repoFullName === undefined
     ? AGENT_INSTALL_PROMPT
     : `Set up CodeTinder for ${repoFullName} using ${CODETINDER_INSTALL_GUIDE_URL}`;
-export const SETUP_PR_BRANCH = 'codetinder/setup';
+export const CODETINDER_BRANCH_PREFIX = 'codetinder/';
+export const SETUP_PR_BRANCH = `${CODETINDER_BRANCH_PREFIX}setup`;
 export const SETUP_PR_TITLE = 'Add CodeTinder 💘';
-export const REMOVAL_PR_BRANCH = 'codetinder/remove';
+export const REMOVAL_PR_BRANCH = `${CODETINDER_BRANCH_PREFIX}remove`;
 export const REMOVAL_PR_TITLE = 'Remove CodeTinder 💔';
-export const ROTATE_KEY_PR_BRANCH = 'codetinder/rotate-key';
+export const ROTATE_KEY_PR_BRANCH = `${CODETINDER_BRANCH_PREFIX}rotate-key`;
 export const ROTATE_KEY_PR_TITLE = 'Rotate CodeTinder repository key';
 
 export type GitHubRepoFile = RepoFile | { readonly _tag: 'Symlink'; readonly target?: string };
