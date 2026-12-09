@@ -6,7 +6,7 @@ import { capture } from '@internal/marketing/posthog';
  * Every event the site sends to PostHog, and every property on it. A property is a value from a
  * closed list, never a string typed or read from the page: the visitor's email address never
  * reaches PostHog, nor anything else about who they are, in an event, an identify or a person
- * property, and a new property must stay in that shape. `capture()` is a no-op where the PostHog snippet isn't on the page (localhost).
+ * property, and a new property must stay in that shape. `capture()` is a no-op where PostHog isn't initialized (local dev hosts).
  */
 
 /** The links that jump to the signup card, by where they sit. */
