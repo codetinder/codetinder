@@ -29,7 +29,6 @@ overrides:
 allowBuilds:
   "@biomejs/biome": true
   core-js: false
-  esbuild: true
   sharp: false
   workerd: true
 catalog:
