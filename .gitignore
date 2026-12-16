@@ -23,6 +23,8 @@ node_modules
 # build / scratch
 dist
 tmp
+**/.cloudflare/*
+!**/.cloudflare/types/
 # Astro's generated types
 .astro
 

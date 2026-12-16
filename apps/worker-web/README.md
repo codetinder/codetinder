@@ -39,10 +39,10 @@ the API does on GitHub is `@codetinder/github`. In
 - **What lands on GitHub** is written by `codetinder[bot]`, with a token for that one repository. Each
   write can be sent again: a claim has an owner, a comment has a marker, a proposal has its own branch.
 
-The limits are `vars` in `wrangler.jsonc`: rounds and bytes a repository may add in a UTC day, and bytes
-the whole database may hold. Each client address gets 10 credential uploads a minute
-(`AUTH_REQUEST_LIMIT`, namespace `2007`); at most 5 wait for approval per repository and 500 in all, for
-10 minutes each.
+The limits are `env` text bindings in `cloudflare.config.ts`: rounds and bytes a repository may add
+in a UTC day, and bytes the whole database may hold. Each client address gets 10 credential uploads
+a minute (`AUTH_REQUEST_LIMIT`, namespace `2007`); at most 5 wait for approval per repository and
+500 in all, for 10 minutes each.
 
 A daily cron (03:00 UTC) deletes expired sign-in sessions and expired credential uploads.
 `agent_auth` (`migrations/0003_agent_auth.sql`) holds each repository's credential, by its id, and
@@ -62,7 +62,7 @@ pnpm -F @codetinder/worker-web test
 ```
 
 `dev` assembles whatever the site and the app have built into `dist/`, applies the migrations to a
-local D1 and starts `wrangler dev`. Build them first (`pnpm -F @codetinder/site build`,
+local D1 and starts `cf dev`. Build them first (`pnpm -F @codetinder/site build`,
 `pnpm -F @codetinder/web build`) to see them. Without a `.dev.vars` every request to the Worker fails;
 to sign in, put a GitHub App of your own in it.
 
@@ -71,7 +71,7 @@ curl -si localhost:8791/does-not-exist | head -1    # HTTP/1.1 404 Not Found, wi
 curl -s localhost:8791/api/auth/me                  # {"code":"UnauthorizedError", …}
 ```
 
-After a change to `wrangler.jsonc` or `.dev.vars.example`, run `pnpm -F @codetinder/worker-web cf-typegen`.
+After a change to `cloudflare.config.ts`, run `pnpm -F @codetinder/worker-web cf-typegen`.
 
 The tests run the real app and its SQL over an in-memory database with every migration, against a
 GitHub in memory (`src/test-github.ts`) that has real branches, commits and file modes.
@@ -97,10 +97,10 @@ people left there, so **it is never edited or dropped without a decision**.
 ### Reading the list
 
 Needs the `cf` CLI signed in (`cf auth login`) to the account that holds the Worker, whose id is
-`account_id` in `wrangler.jsonc`. `<DB_ID>` is the `database_id` there.
+`accountId` in `cloudflare.config.ts`. `<DB_ID>` is the D1 `id` there.
 
 ```sh
-export CLOUDFLARE_ACCOUNT_ID=<account_id from wrangler.jsonc>
+export CLOUDFLARE_ACCOUNT_ID=<accountId from cloudflare.config.ts>
 
 # How many people are on it
 cf d1 query <DB_ID> --sql "SELECT COUNT(*) AS people FROM waitlist_entry"
@@ -121,10 +121,10 @@ cf d1 query <DB_ID> --sql "DELETE FROM waitlist_entry WHERE email_normalised = l
 ## Deploying
 
 `pnpm -F @codetinder/worker-web run deploy` builds the site and the app, applies the migrations to the remote
-database and deploys the Worker to the domains the script passes as `--domains` (`package.json`).
+database and deploys the Worker to the domains declared in `cloudflare.config.ts`.
 It needs the baymutt environment named in `.env.schema`.
 
-The D1 database was made once by hand, and its id is in `wrangler.jsonc`:
+The D1 database was made once by hand, and its id is in `cloudflare.config.ts`:
 
 ```sh
 cf d1 create --name codetinder --jurisdiction eu
@@ -132,10 +132,10 @@ cf d1 create --name codetinder --jurisdiction eu
 
 **Everything is stored in the EU.** A jurisdiction can only be set when a database is created, so
 a database in another place would be a new one with the rows copied over. The Worker and its
-config need nothing for it: the binding, `wrangler d1 migrations apply --remote` and
-`wrangler deploy` reach the database by its id, from wherever the Worker runs.
+config need nothing for it: the binding, `cf d1 migrations apply` and
+`cf deploy --no-provision` reach the database by its id, from wherever the Worker runs.
 
 The Worker's secrets are the items of `.env.schema` without `@internal`: the GitHub App's id, client
 and private key, and `SESSION_SECRET`. A deploy uploads them, and fails if one is empty. Workers Logs
-keep the Worker's own logs but not the per-request invocation logs (`wrangler.jsonc`), which record each
+keep the Worker's own logs but not the per-request invocation logs (`cloudflare.config.ts`), which record each
 request's URL and metadata that Cloudflare does not list.

@@ -2,6 +2,6 @@
   "root": false,
   "extends": "//",
   "files": {
-    "includes": ["**", "!worker-configuration.d.ts"]
+    "includes": ["**", "!.cloudflare"]
   }
 }

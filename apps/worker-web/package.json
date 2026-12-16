@@ -6,12 +6,12 @@
   "type": "module",
   "description": "codetinder.dev's one Worker (codetinder-web): the marketing site and the swiping app as static assets, GitHub sign-in, and the round API over D1.",
   "scripts": {
-    "dev": "node scripts/assemble-assets.ts --allow-missing && wrangler d1 migrations apply codetinder --local && wrangler dev --port ${CODETINDER_WORKER_PORT:-8791} --inspector-port ${CODETINDER_WORKER_INSPECTOR_PORT:-9241}",
+    "dev": "node scripts/assemble-assets.ts --allow-missing && cf d1 migrations apply aaa8a2d6-b97e-4507-95a1-f20d5aaf7aa9 --local && cf dev",
     "build": "pnpm -F @codetinder/site build && pnpm -F @codetinder/web build && node scripts/assemble-assets.ts",
-    "deploy": "pnpm run build && varlock run --include-internal -- cf-deploy --domains codetinder.dev --migrate",
-    "cf-typegen": "wrangler types --env-file .dev.vars.example",
+    "deploy": "pnpm run build && varlock run --include-internal -- cf-deploy --migrate",
+    "cf-typegen": "cf workers types",
     "test": "vitest run",
-    "check:effect": "effect-tsgo diagnostics --project tsconfig.wrangler.json --format text"
+    "check:effect": "effect-tsgo diagnostics --project tsconfig.worker.json --format text"
   },
   "dependencies": {
     "@codetinder/api": "workspace:*",
@@ -25,13 +25,15 @@
   },
   "devDependencies": {
     "@baymutt/varlock-plugin": "catalog:",
+    "@cloudflare/vite-plugin": "catalog:",
     "@effect/vitest": "catalog:",
     "@internal/cf-deploy": "workspace:*",
     "@internal/effect-api": "workspace:*",
     "@types/node": "catalog:",
+    "cf": "catalog:",
     "jsqr": "catalog:",
     "varlock": "catalog:",
-    "vitest": "catalog:",
-    "wrangler": "catalog:"
+    "vite": "catalog:",
+    "vitest": "catalog:"
   }
 }
