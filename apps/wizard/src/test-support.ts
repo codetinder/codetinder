@@ -80,6 +80,12 @@ const wizardTerminal = Effect.fn(function* (typed: readonly string[]) {
   const terminal = Terminal.make({
     columns: Effect.succeed(200),
     rows: Effect.succeed(50),
+    size: Effect.gen(function* () {
+      const sizes = yield* Queue.make<Terminal.Size, Cause.Done>();
+      yield* Queue.offer(sizes, { columns: 200, rows: 50 });
+      yield* Effect.addFinalizer(() => Queue.end(sizes));
+      return sizes;
+    }),
     readInput: Effect.succeed(keys),
     readLine: Effect.fail(new Terminal.QuitError({})),
     display: text => Effect.sync(() => void screen.push(text)),
@@ -109,12 +115,17 @@ export type Ran = {
 export const recordCommand = Effect.fn(function* (command: ChildProcess.StandardCommand) {
   const { cwd, env = {}, stdin } = command.options;
   return {
-    line: [command.command, ...command.args].join(' '),
+    line: [command.command, ...command.args.map(String)].join(' '),
     stdin: Stream.isStream(stdin)
       ? yield* Stream.mkString(Stream.decodeText(stdin)).pipe(Effect.orDie)
       : '',
     cwd,
-    env,
+    env: Object.fromEntries(
+      Object.entries(env).map(([key, value]) => [
+        key,
+        value === undefined ? undefined : String(value),
+      ]),
+    ),
   } satisfies Ran;
 });
 

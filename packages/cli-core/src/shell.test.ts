@@ -140,7 +140,7 @@ describe('developerGit', () => {
     'drops credential and repository-override env vars and redacts URL credentials in stderr',
     () =>
       Effect.gen(function* () {
-        const seenEnv: (Readonly<Record<string, string | undefined>> | undefined)[] = [];
+        const seenEnv: (ChildProcess.CommandOptions['env'] | undefined)[] = [];
         const spawner = ChildProcessSpawner.make(command => {
           if (ChildProcess.isStandardCommand(command)) seenEnv.push(command.options.env);
           return Effect.succeed(
@@ -228,7 +228,7 @@ const fakeWindowsFs = (files: ReadonlySet<string>) => {
           mtime: Option.none(),
           atime: Option.none(),
           birthtime: Option.none(),
-          dev: 0,
+          dev: 0n,
           ino: Option.none(),
           mode: 0,
           nlink: Option.none(),
@@ -443,7 +443,7 @@ describe('cleanVendorToolEnv', () => {
 
   it.effect('strips checkout node_modules/.bin in runCaptured on Windows when env uses Path', () =>
     Effect.gen(function* () {
-      const seenEnv: (Readonly<Record<string, string | undefined>> | undefined)[] = [];
+      const seenEnv: (ChildProcess.CommandOptions['env'] | undefined)[] = [];
       const spawner = ChildProcessSpawner.make(command => {
         if (ChildProcess.isStandardCommand(command)) seenEnv.push(command.options.env);
         return Effect.succeed(endedProcess({}));

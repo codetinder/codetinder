@@ -217,7 +217,11 @@ describe('the details of a missing CLI', () => {
 
 /** A process that never ends, as a stalled download is. */
 const hangingProcess = () =>
-  ChildProcessSpawner.makeHandle({ ...endedProcess({}), exitCode: Effect.never });
+  ChildProcessSpawner.makeHandle({
+    ...endedProcess({}),
+    exitCode: Effect.never,
+    exitStatus: Effect.never,
+  });
 
 /**
  * Runs `effect` with each command recorded and answered by `answer`, in a home of the test's own,

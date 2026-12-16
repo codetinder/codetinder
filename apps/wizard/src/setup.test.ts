@@ -194,6 +194,12 @@ describe('setting a repository up', () => {
       const terminal = Terminal.make({
         columns: Effect.succeed(200),
         rows: Effect.succeed(50),
+        size: Effect.gen(function* () {
+          const sizes = yield* Queue.make<Terminal.Size, Cause.Done>();
+          yield* Queue.offer(sizes, { columns: 200, rows: 50 });
+          yield* Effect.addFinalizer(() => Queue.end(sizes));
+          return sizes;
+        }),
         readInput: Effect.succeed(keys),
         readLine: Effect.fail(new Terminal.QuitError({})),
         display: () => Effect.void,

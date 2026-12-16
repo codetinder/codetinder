@@ -125,6 +125,7 @@ export const endedProcess = ({
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+    exitStatus: Effect.succeed({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(exitCode) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     stdin: Sink.drain,
@@ -160,6 +161,12 @@ export const typingTerminal = Effect.fn(function* (typed: readonly string[]) {
   const terminal = Terminal.make({
     columns: Effect.succeed(200),
     rows: Effect.succeed(50),
+    size: Effect.gen(function* () {
+      const sizes = yield* Queue.make<Terminal.Size, Cause.Done>();
+      yield* Queue.offer(sizes, { columns: 200, rows: 50 });
+      yield* Effect.addFinalizer(() => Queue.end(sizes));
+      return sizes;
+    }),
     readInput: Effect.succeed(keys),
     readLine: Effect.fail(new Terminal.QuitError({})),
     display: text => Effect.sync(() => void screen.push(text)),

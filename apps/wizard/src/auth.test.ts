@@ -133,10 +133,11 @@ const connect = Effect.fn(function* ({
   });
   /** What an installer leaves, as the real ones do. */
   const installedBy = ({ command, args }: ChildProcess.StandardCommand) => {
-    if (command === 'bash' && args.join(' ').includes('https://claude.ai/install.sh')) {
+    const plainArgs = args.map(String);
+    if (command === 'bash' && plainArgs.join(' ').includes('https://claude.ai/install.sh')) {
       return { directory: vendorBin, name: 'claude' };
     }
-    const [, flag, directory] = args;
+    const [, flag, directory] = plainArgs;
     if (command === 'bash' && flag === '--dir' && directory !== undefined) {
       return { directory, name: 'agy' };
     }
@@ -149,7 +150,7 @@ const connect = Effect.fn(function* ({
     const isFailing = failing !== undefined && recorded.line.startsWith(failing);
     if (command.command === 'script' && claudeTranscript !== undefined) {
       const transcript = process.platform === 'linux' ? command.args.at(-1) : command.args[1];
-      yield* fs.writeFileString(transcript ?? '', claudeTranscript).pipe(Effect.orDie);
+      yield* fs.writeFileString(String(transcript ?? ''), claudeTranscript).pipe(Effect.orDie);
     }
     const installed = installedBy(command);
     if (installed !== undefined && isInstallerWritingBinary && !isFailing) {
