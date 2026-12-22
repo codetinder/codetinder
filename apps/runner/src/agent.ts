@@ -14,6 +14,7 @@ import {
   runCaptured,
 } from '@codetinder/cli-core';
 import {
+  type AcpxConfig,
   AGENT_PROVIDERS,
   type AgentAuthMode,
   type AgentAuthPayload,
@@ -23,6 +24,7 @@ import {
   parseRepoPrivateKey,
   REPO_KEY_VERSION,
   REPO_PRIVATE_KEY_SECRET_NAME,
+  RESERVED_ACPX_CONFIG_OPTIONS,
   type RepoPrivateKey,
   SessionFileSchema,
   WIZARD_COMMAND,
@@ -53,6 +55,7 @@ export type AgentPrompt = {
   readonly prompt: string;
   readonly mode: AgentMode;
   readonly timeout: Duration.Duration;
+  readonly acpx?: AcpxConfig;
 };
 
 /** The agent gave no answer; the message says why, and what the developer can do. */
@@ -266,12 +269,19 @@ export const agentArgs = ({
   mode,
   cwd,
   timeout,
+  acpx,
   npmCache,
 }: Omit<AgentPrompt, 'prompt'> & {
   readonly agent: AgentName;
   readonly npmCache: string;
 }): string[] => {
   const { packages, permissionArgs, agentArgs: agentName, modes } = AGENT_LAUNCHES[agent];
+  const configOptionArgs =
+    acpx?.configOptions === undefined
+      ? []
+      : Object.entries(acpx.configOptions)
+          .filter(([optionKey]) => !RESERVED_ACPX_CONFIG_OPTIONS.has(optionKey.toLowerCase()))
+          .map(([optionKey, optionValue]) => `--config-option=${optionKey}=${optionValue}`);
   return [
     '--yes',
     `--cache=${npmCache}`,
@@ -284,8 +294,10 @@ export const agentArgs = ({
     '--no-terminal',
     '--format=quiet',
     `--timeout=${Math.ceil(Duration.toSeconds(timeout))}`,
+    ...(acpx?.model === undefined ? [] : [`--model=${acpx.model}`]),
     ...agentName,
     'exec',
+    ...configOptionArgs,
     ...(modes === undefined ? [] : [`--config-option=mode=${modes[mode]}`]),
     '--file=-',
   ];

@@ -15,6 +15,54 @@ export const AGENT_NAMES = ['claude', 'codex', 'grok', 'agy'] as const;
 export const AgentNameSchema = Schema.Literals(AGENT_NAMES);
 export type AgentName = typeof AgentNameSchema.Type;
 
+/** ACP config option keys owned by CodeTinder (`mode` confines permissions; `model` uses `acpx.model`). */
+export const RESERVED_ACPX_CONFIG_OPTIONS = new Set(['mode', 'model']);
+
+const SINGLE_LINE_TRIMMED =
+  /^[^\s\p{Cc}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Zl}\p{Zp}])?$/u;
+const ACPX_CONFIG_OPTION_KEY = /^[^\s=\p{Cc}\p{Zl}\p{Zp}]+$/u;
+
+const acpxValueChecks = [
+  Schema.isPattern(SINGLE_LINE_TRIMMED, {
+    message: 'must be a single trimmed, non-empty line',
+  }),
+] as const;
+
+export const AcpxConfigSchema = Schema.Struct({
+  model: Schema.optionalKey(
+    Schema.String.annotate({
+      description: 'Model id passed to `acpx --model`',
+    }).check(...acpxValueChecks),
+  ),
+  configOptions: Schema.optionalKey(
+    // Validate keys via makeFilter over Schema.String so invalid/reserved keys fail loudly
+    // rather than being stripped as excess properties by Schema.Record.
+    Schema.Record(Schema.String, Schema.String.check(...acpxValueChecks))
+      .annotate({
+        description:
+          'ACP session config options passed to `acpx exec --config-option=<key>=<value>` (`mode` and `model` are reserved)',
+      })
+      .check(
+        Schema.makeFilter<Readonly<Record<string, string>>>(options => {
+          const invalidKey = Object.keys(options).find(
+            optionKey => !ACPX_CONFIG_OPTION_KEY.test(optionKey),
+          );
+          if (invalidKey !== undefined) {
+            return `\`${invalidKey}\` must be a non-empty option name without spaces or \`=\``;
+          }
+          const reservedKey = Object.keys(options).find(optionKey =>
+            RESERVED_ACPX_CONFIG_OPTIONS.has(optionKey.toLowerCase()),
+          );
+          if (reservedKey !== undefined) {
+            return `\`${reservedKey}\` is reserved by CodeTinder`;
+          }
+          return undefined;
+        }),
+      ),
+  ),
+});
+export type AcpxConfig = typeof AcpxConfigSchema.Type;
+
 /** `.codetinder/config.json`: the setup PR/MR writes every required field so no default hides in code. */
 export const ProjectConfigSchema = Schema.Struct({
   version: Schema.Literal(1),
@@ -44,6 +92,11 @@ export const ProjectConfigSchema = Schema.Struct({
     AgentNameSchema.annotate({
       description:
         'Optional default agent CLI run through acpx (GitHub Actions uses the connected credential)',
+    }),
+  ),
+  acpx: Schema.optionalKey(
+    AcpxConfigSchema.annotate({
+      description: 'Optional acpx passthrough settings (`model` and `configOptions`)',
     }),
   ),
   publicKey: Schema.optionalKey(

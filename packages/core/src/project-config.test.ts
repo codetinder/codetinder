@@ -23,6 +23,15 @@ describe('ProjectConfigSchema', () => {
     expect(decode({ ...config, format: 'pnpm biome format --write' })).toEqual(
       Result.succeed({ ...config, format: 'pnpm biome format --write' }),
     );
+    const withAcpx = {
+      ...config,
+      acpx: {
+        model: 'gemini-helium',
+        configOptions: { thought_level: 'xhigh', 'fast-mode': 'on' },
+      },
+    };
+    expect(decode(withAcpx)).toEqual(Result.succeed(withAcpx));
+    expect(decode({ ...config, acpx: {} })).toEqual(Result.succeed({ ...config, acpx: {} }));
     const { test: _test, ...withoutTest } = config;
     expect(decode(withoutTest)).toEqual(Result.succeed(withoutTest));
   });
@@ -41,6 +50,21 @@ describe('ProjectConfigSchema', () => {
       { ...config, proposal: 'apply' },
       { ...config, tone: 'corporate' },
       { ...config, version: 2 },
+      { ...config, acpx: { model: '' } },
+      { ...config, acpx: { model: '  gemini-helium' } },
+      { ...config, acpx: { model: 'gemini-helium\n--approve-all' } },
+      { ...config, acpx: { model: '\u0000bad' } },
+      { ...config, acpx: { model: 'bad\u0000' } },
+      { ...config, acpx: { model: '\u001b[31mgemini-helium' } },
+      { ...config, acpx: { model: 'gemini\u2028helium' } },
+      { ...config, acpx: { configOptions: { mode: 'auto' } } },
+      { ...config, acpx: { configOptions: { MODE: 'auto' } } },
+      { ...config, acpx: { configOptions: { model: 'gemini-helium' } } },
+      { ...config, acpx: { configOptions: { 'thought=level': 'xhigh' } } },
+      { ...config, acpx: { configOptions: { 'thought level': 'xhigh' } } },
+      { ...config, acpx: { configOptions: { '': 'xhigh' } } },
+      { ...config, acpx: { configOptions: { thought_level: '' } } },
+      { ...config, acpx: { configOptions: { thought_level: 'xhigh\n' } } },
     ]) {
       expect(Result.isFailure(decode(invalid))).toBe(true);
     }

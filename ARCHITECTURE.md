@@ -115,7 +115,7 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
     API key needs `{"modelProvider":"gemini"}` in `.gemini/antigravity-cli/settings.json`.
   - `generate` and `learn` run the coding agent via pinned `acpx` in a stripped temporary copy of
     the checkout (no `.git`, no `.claude`/`.codex`/`.gemini`/`.grok`/`.agents`/`.agent`/`.cursor`/
-    `.acpxrc.json`/`.mcp.json`/`.npmrc`/`node_modules`) with an isolated `HOME` holding only that agent's single credential. Project
+    `.acpxrc.json`/`.mcp.json`/`.npmrc`/`node_modules`) with an isolated `HOME` holding only that agent's single credential. Optional `acpx.model` and `acpx.configOptions` in `.codetinder/config.json` pass straight through as `acpx --model` and `acpx exec --config-option` (`mode` and `model` are rejected in `configOptions`, and CodeTinder's own `mode` option always applies last). Project
     `install`, `format`, `typecheck`, and `test` commands run in an allowlisted environment with
     zero provider credentials or GitHub/OIDC tokens. For `format`, rewritten paths are passed via
     `CODETINDER_TARGET_FILE` and `CODETINDER_TARGET_FILES` (never shell interpolation).

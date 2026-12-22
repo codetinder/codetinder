@@ -789,4 +789,33 @@ describe('learn', () => {
       assert.isFalse(Object.hasOwn(proposal.rewrite, 'testCommand'));
     }),
   );
+
+  it.live(
+    'forwards configured acpx settings to learn, rewrite, and test-command retry prompts',
+    () =>
+      Effect.gen(function* () {
+        const acpx = { model: 'gemini-helium', configOptions: { thought_level: 'xhigh' } };
+        const badCommand = 'echo "bad" >> "$LOG"; exit 2';
+        const goodCommand = 'echo "good" >> "$LOG"; ! grep -q BROKEN src/grade.js';
+        const { result, prompts, output } = yield* runLearn({
+          config: { test: undefined, acpx },
+          rewrites: [{ 'src/grade.js': REWRITTEN }],
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Returns early',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: badCommand,
+            }),
+          ],
+          readOnlyReplies: [JSON.stringify({ testCommand: goodCommand })],
+        });
+        assert.strictEqual(result._tag, 'Success');
+        assert.strictEqual(prompts.length, 3);
+        assert.deepStrictEqual(
+          prompts.map(prompt => prompt.acpx),
+          [acpx, acpx, acpx],
+        );
+        assert.include(output, 'Asking claude (gemini-helium) what 2 developer(s) swiped for');
+      }),
+  );
 });

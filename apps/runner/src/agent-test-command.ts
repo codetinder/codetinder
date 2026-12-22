@@ -1,4 +1,5 @@
 import {
+  type AcpxConfig,
   type EnvironmentFailure,
   normalizeAgentTestCommand,
   oneLine,
@@ -29,12 +30,14 @@ const retryAgentTestCommand = Effect.fn('agentTestCommand.retry')(function* ({
   failedCommand,
   baselineFailure,
   targetFiles,
+  acpx,
 }: {
   readonly cwd: string;
   readonly checks: ProjectChecks;
   readonly failedCommand: string;
   readonly baselineFailure: EnvironmentFailure;
   readonly targetFiles: readonly string[];
+  readonly acpx?: AcpxConfig;
 }): Effect.fn.Return<
   string | undefined,
   never,
@@ -60,6 +63,7 @@ const retryAgentTestCommand = Effect.fn('agentTestCommand.retry')(function* ({
       prompt: promptFor(renderTask(task)),
       mode: 'read-only',
       timeout: AGENT_TIMEOUT,
+      ...(acpx !== undefined && { acpx }),
     })
     .pipe(Effect.result);
   if (Result.isFailure(reply)) {
@@ -115,11 +119,13 @@ export const resolveAgentTestCommand = Effect.fn('agentTestCommand.resolve')(fun
   checks,
   initialCommand,
   targetFiles,
+  acpx,
 }: {
   readonly cwd: string;
   readonly checks: ProjectChecks;
   readonly initialCommand: string;
   readonly targetFiles: readonly string[];
+  readonly acpx?: AcpxConfig;
 }) {
   const baselineFailure = yield* checks.testBaseline(initialCommand);
   if (baselineFailure === undefined) return initialCommand;
@@ -129,5 +135,6 @@ export const resolveAgentTestCommand = Effect.fn('agentTestCommand.resolve')(fun
     failedCommand: initialCommand,
     baselineFailure,
     targetFiles,
+    ...(acpx !== undefined && { acpx }),
   });
 });

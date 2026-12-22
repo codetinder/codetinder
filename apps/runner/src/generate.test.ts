@@ -611,4 +611,26 @@ describe('generate', () => {
         }
       }),
   );
+
+  it.live('forwards configured acpx settings to generate and test-command retry prompts', () =>
+    Effect.gen(function* () {
+      const acpx = { model: 'gemini-helium', configOptions: { thought_level: 'xhigh' } };
+      const broken = 'echo "bad" >> "$LOG"; exit 2';
+      const fixed = 'echo "fixed" >> "$LOG"; ! grep -q BROKEN src/grade.js';
+      const { result, prompts, output } = yield* runGenerate({
+        config: { test: undefined, acpx },
+        replies: [
+          answer(CARDS, {}, { testCommand: broken }),
+          JSON.stringify({ testCommand: fixed }),
+        ],
+      });
+      assert.strictEqual(result._tag, 'Success');
+      assert.strictEqual(prompts.length, 2);
+      assert.deepStrictEqual(
+        prompts.map(prompt => prompt.acpx),
+        [acpx, acpx],
+      );
+      assert.include(output, 'Asking claude (gemini-helium) for a round on #7');
+    }),
+  );
 });

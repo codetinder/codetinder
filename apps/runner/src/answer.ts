@@ -1,4 +1,5 @@
 import {
+  type AcpxConfig,
   correctionTask,
   fence,
   oneLine,
@@ -60,15 +61,23 @@ export const askWithCorrection = Effect.fn('answer.askWithCorrection')(function*
   cwd,
   task,
   check,
+  acpx,
 }: {
   readonly cwd: string;
   readonly task: Task<Schema.Top>;
   readonly check: (answer: string) => Effect.Effect<Checked<A>, E, R>;
+  readonly acpx?: AcpxConfig;
 }) {
   const driver = yield* AgentDriver;
   const ask = (text: string) =>
     driver
-      .runPrompt({ cwd, prompt: promptFor(text), mode: 'read-only', timeout: AGENT_TIMEOUT })
+      .runPrompt({
+        cwd,
+        prompt: promptFor(text),
+        mode: 'read-only',
+        timeout: AGENT_TIMEOUT,
+        ...(acpx !== undefined && { acpx }),
+      })
       .pipe(Effect.map(extractJson));
 
   const rendered = renderTask(task);

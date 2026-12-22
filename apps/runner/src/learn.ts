@@ -11,6 +11,7 @@ import {
   userError,
 } from '@codetinder/cli-core';
 import {
+  type AcpxConfig,
   applyLearnAnswer,
   applyWrittenRuleEdits,
   citationsOf,
@@ -97,11 +98,13 @@ const learnPrinciples = Effect.fn('learn.learnPrinciples')(function* ({
   start: { round, swipes, evidence },
   doc: { current },
   writtenRules,
+  acpx,
 }: {
   readonly cwd: string;
   readonly start: CiLearnStartSuccess;
   readonly doc: PrinciplesDoc;
   readonly writtenRules: ReadonlyMap<string, WrittenRulesFile>;
+  readonly acpx?: AcpxConfig;
 }) {
   const tallies = tallyVerdicts(round, swipes);
   const citations = citationsOf({ tallies, evidence: evidenceOnDoc(current, evidence) });
@@ -115,6 +118,7 @@ const learnPrinciples = Effect.fn('learn.learnPrinciples')(function* ({
   const verdict = yield* askWithCorrection({
     cwd,
     task: withWrittenRules(task, writtenRules),
+    ...(acpx !== undefined && { acpx }),
     check: text =>
       Effect.sync(() => {
         const decoded = Schema.decodeResult(Schema.fromJsonString(LearnAnswerSchema))(text);
@@ -262,6 +266,7 @@ const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
       prompt: promptFor(renderTask(task)),
       mode: 'edit',
       timeout: AGENT_TIMEOUT,
+      ...(config.acpx !== undefined && { acpx: config.acpx }),
     });
     const { patches, rejected: refused } = yield* collectRewrite({
       root,
@@ -428,6 +433,7 @@ const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
         checks,
         initialCommand: firstEdit.suggestedCommand,
         targetFiles: firstEdit.patches.map(({ path }) => path),
+        ...(config.acpx !== undefined && { acpx: config.acpx }),
       }),
     );
   });
@@ -530,11 +536,19 @@ const learnAndPropose = Effect.fn('learn.learnAndPropose')(function* ({
   const { activeAgent } = yield* AgentDriver;
   const agent = yield* activeAgent();
 
-  yield* Console.log(`Asking ${agent} what ${start.swipes.length} developer(s) swiped for`);
+  const { acpx } = config;
+  const agentLabel = acpx?.model === undefined ? agent : `${agent} (${acpx.model})`;
+  yield* Console.log(`Asking ${agentLabel} what ${start.swipes.length} developer(s) swiped for`);
   const learned = yield* Effect.scoped(
     Effect.gen(function* () {
       const { dir: cwd } = yield* makeAgentWorkspace(root);
-      return yield* learnPrinciples({ cwd, start, doc, writtenRules });
+      return yield* learnPrinciples({
+        cwd,
+        start,
+        doc,
+        writtenRules,
+        ...(acpx !== undefined && { acpx }),
+      });
     }),
   );
   const principles = describeUpdate(doc, learned.principles);

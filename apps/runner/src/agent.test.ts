@@ -1,6 +1,7 @@
 import type { CiAgentAuthSuccess, CiRotateAgentAuthPayload } from '@codetinder/api/github';
 import { decryptAgentAuth, deriveRepoPublicKey, encryptAgentAuth } from '@codetinder/cli-core';
 import {
+  type AcpxConfig,
   AGENT_AUTH_MODES,
   AGENT_NAMES,
   AGENT_PROVIDERS,
@@ -120,7 +121,7 @@ const withDriver = <A, E>(
   }: World,
   use: (world: {
     readonly activeAgent: Effect.Effect<AgentName, unknown>;
-    readonly ask: () => Effect.Effect<string, unknown>;
+    readonly ask: (acpx?: AcpxConfig) => Effect.Effect<string, unknown>;
     readonly lastRun: Effect.Effect<typeof RunSchema.Type>;
     readonly rotations: readonly CiRotateAgentAuthPayload[];
     /** What a run after this one would decrypt. */
@@ -194,12 +195,13 @@ const withDriver = <A, E>(
       const context = yield* Effect.context<never>();
       return yield* use({
         activeAgent: driver.activeAgent(),
-        ask: () =>
+        ask: (acpx?: AcpxConfig) =>
           driver.runPrompt({
             cwd: '/workspace',
             prompt: 'the task',
             mode: 'read-only',
             timeout: Duration.minutes(1),
+            ...(acpx !== undefined && { acpx }),
           }),
         lastRun: fs
           .readFileString(recordFile)
@@ -717,6 +719,19 @@ describe('AcpxAgentDriver', () => {
     }),
   );
 
+  it.live('forwards configured acpx model and configOptions to the spawned command', () =>
+    withDriver({ agent: 'agy' }, ({ ask, lastRun }) =>
+      Effect.gen(function* () {
+        yield* ask({ model: 'gemini-helium', configOptions: { thought_level: 'xhigh' } });
+        const { args } = yield* lastRun;
+        assert.include(
+          args.join(' '),
+          '--model=gemini-helium --agent agy acp exec --config-option=thought_level=xhigh --config-option=mode=default --file=-',
+        );
+      }),
+    ),
+  );
+
   describe('a credential it can not use', () => {
     const ANOTHER_KEY = `v1.${'another-key-'.padEnd(43, 'A')}`;
     const cases: Readonly<
@@ -779,13 +794,14 @@ describe('AcpxAgentDriver', () => {
 });
 
 describe('agentArgs', () => {
-  const argsOf = (agent: AgentName, mode: AgentMode) =>
+  const argsOf = (agent: AgentName, mode: AgentMode, acpx?: AcpxConfig) =>
     agentArgs({
       agent,
       mode,
       cwd: '/workspace',
       timeout: Duration.minutes(8),
       npmCache: '/cache',
+      ...(acpx !== undefined && { acpx }),
     }).join(' ');
 
   it("names each agent's own permission mode", () => {
@@ -795,6 +811,28 @@ describe('agentArgs', () => {
     assert.include(argsOf('codex', 'edit'), 'codex exec --config-option=mode=workspace-write');
     assert.include(argsOf('agy', 'edit'), '--agent agy acp exec --config-option=mode=accept-edits');
     assert.include(argsOf('grok', 'read-only'), 'grok-build exec --file=-');
+  });
+
+  it('passes acpx model before the agent and configOptions before mode, dropping reserved keys', () => {
+    const agyArgs = argsOf('agy', 'read-only', {
+      model: 'gemini-helium',
+      configOptions: { thought_level: 'xhigh', mode: 'auto', MODEL: 'other' },
+    });
+    assert.include(
+      agyArgs,
+      '--model=gemini-helium --agent agy acp exec --config-option=thought_level=xhigh --config-option=mode=default --file=-',
+    );
+    assert.notInclude(agyArgs, 'mode=auto');
+    assert.notInclude(agyArgs, 'MODEL=other');
+
+    const codexArgs = argsOf('codex', 'edit', {
+      model: 'gpt-6.3-astra',
+      configOptions: { reasoning_effort: 'xhigh', 'fast-mode': 'on' },
+    });
+    assert.include(
+      codexArgs,
+      '--model=gpt-6.3-astra codex exec --config-option=reasoning_effort=xhigh --config-option=fast-mode=on --config-option=mode=workspace-write --file=-',
+    );
   });
 
   it('never lets an agent run a command', () => {

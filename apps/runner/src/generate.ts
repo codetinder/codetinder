@@ -10,6 +10,7 @@ import {
   userError,
 } from '@codetinder/cli-core';
 import {
+  type AcpxConfig,
   assignCardIds,
   countEligible,
   decodeGenerateAnswer,
@@ -246,6 +247,7 @@ const testCandidate = Effect.fn('generate.testCandidate')(function* ({
   root,
   workspaceDir,
   configuredTest,
+  acpx,
   candidate: { answer, cards },
   questions,
   checks,
@@ -253,6 +255,7 @@ const testCandidate = Effect.fn('generate.testCandidate')(function* ({
   readonly root: string;
   readonly workspaceDir: string;
   readonly configuredTest: string | undefined;
+  readonly acpx: AcpxConfig | undefined;
   readonly candidate: Candidate;
   readonly questions: Option.Option<readonly Question[]>;
   readonly checks: ProjectChecks;
@@ -282,6 +285,7 @@ const testCandidate = Effect.fn('generate.testCandidate')(function* ({
       checks,
       initialCommand: normalized.command,
       targetFiles: [target.file],
+      ...(acpx !== undefined && { acpx }),
     });
     return Result.succeed({
       agentCommand: resolved,
@@ -404,7 +408,9 @@ const makeRound = Effect.fn('generate.makeRound')(function* ({
   const checks = yield* makeProjectChecks(root, config.success);
   const changedFiles = new Set(files);
 
-  yield* Console.log(`Asking ${agent} for a round on #${prNumber}`);
+  const { acpx } = config.success;
+  const agentLabel = acpx?.model === undefined ? agent : `${agent} (${acpx.model})`;
+  yield* Console.log(`Asking ${agentLabel} for a round on #${prNumber}`);
   const verdict = yield* askWithCorrection({
     cwd: workspace.dir,
     task: generateTask({
@@ -417,6 +423,7 @@ const makeRound = Effect.fn('generate.makeRound')(function* ({
       hasConfiguredTest: config.success.test !== undefined,
     }),
     check: text => checkAnswer({ root, text, changedFiles, questions: knownQuestions, checks }),
+    ...(acpx !== undefined && { acpx }),
   });
   if (verdict._tag === 'Rejected') return skipped(verdict.reason);
   if (verdict.value._tag === 'Skipped') return verdict.value;
@@ -424,6 +431,7 @@ const makeRound = Effect.fn('generate.makeRound')(function* ({
     root,
     workspaceDir: workspace.dir,
     configuredTest: config.success.test,
+    acpx,
     candidate: verdict.value,
     questions,
     checks,

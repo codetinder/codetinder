@@ -75,7 +75,18 @@ The runner reads `.codetinder/config.json` from the repository root:
 | `proposal` | yes | how `learn` delivers changes: `pull-request`, `merge-request`, or `push` |
 | `tone` | yes | comment voice: `mischievous` or `plain` |
 | `agent` | no | default agent CLI run through `acpx` (`claude`, `codex`, `grok`, or `agy`) |
+| `acpx` | no | optional `acpx` passthrough object: `model` (`acpx --model=<id>`) and `configOptions` (`acpx exec --config-option=<key>=<value>`); `mode` and `model` are reserved in `configOptions`. Must match the connected agent — update or remove when switching agents |
 | `publicKey` | no | versioned X25519 public key used to seal repository credentials locally |
+
+`acpx.configOptions` passes the connected adapter's own ACP option names (allowed values depend on
+the selected model):
+
+| Agent | Reasoning / effort option | Fast mode option |
+| --- | --- | --- |
+| `claude` | `effort` | `fast` (`on` / `off`, where supported) |
+| `codex` | `reasoning_effort` | `fast-mode` (`on` / `off`) |
+| `grok` | `reasoning_effort` | — |
+| `agy` | `thought_level` | — |
 
 ## Isolation and credentials
 
