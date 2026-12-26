@@ -26,6 +26,7 @@ export default defineConfig(({ mode }) => ({
     // off so callback codes and visitor IPs are not retained in platform telemetry.
     observability: {
       enabled: true,
+      issues: { enabled: true },
       logs: { invocationLogs: false },
     },
     env: {
