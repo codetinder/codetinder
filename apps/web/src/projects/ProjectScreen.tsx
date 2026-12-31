@@ -16,18 +16,25 @@ import {
   type SyncProps,
   titleClass,
 } from './ProjectsLayout';
+import { RecentRoundsSection } from './RecentRoundsSection';
+import { RemoveCredentialDialog } from './RemoveCredentialDialog';
 import { RemoveProjectDialog } from './RemoveProjectDialog';
 
-/** One match: where it stands and what it needs, then whichever comes next of setup and its taste. */
+/** One match: where it stands and what it needs, then setup, recent rounds, and its taste. */
 export const ProjectScreen = ({
   detail,
   isRefreshing = false,
   hasRefreshError = false,
   onRefresh,
 }: { readonly detail: RepoDetailSuccess } & SyncProps) => {
-  const { repo, principles, agentAuth } = detail;
-  const { isMounted, show, modal } = useModal();
-  const agentSetup = agentSetupDisplay({ setupState: repo.setupState, principles });
+  const { repo, principles, recentRounds } = detail;
+  const removeProject = useModal();
+  const removeCredential = useModal();
+  const agentSetup = agentSetupDisplay({
+    setupState: repo.setupState,
+    agentAuth: repo.agentAuth,
+    principles,
+  });
   const shouldShowRefreshError = hasRefreshError && !isRefreshing;
 
   return (
@@ -44,7 +51,7 @@ export const ProjectScreen = ({
       </div>
       <div className="mt-[clamp(1rem,3vw,1.5rem)] grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4">
         <h1 className={cn(titleClass, '[overflow-wrap:anywhere]')}>{repo.name}</h1>
-        {isRemovable(repo) && <ProjectMenu projectName={repo.name} onRemove={show} />}
+        {isRemovable(repo) && <ProjectMenu projectName={repo.name} onRemove={removeProject.show} />}
       </div>
       <a
         className={cn(quietLinkClass, 'mt-1 max-w-full text-[1.05rem]')}
@@ -70,11 +77,26 @@ export const ProjectScreen = ({
       </section>
 
       {agentSetup === 'open' && (
-        <AgentSetupSection repo={repo} agentAuth={agentAuth} isFolded={false} />
+        <AgentSetupSection
+          repo={repo}
+          isFolded={false}
+          onRemoveCredential={removeCredential.show}
+        />
       )}
-      <LearnedPrinciplesSection principles={principles} defaultBranch={repo.defaultBranch} />
-      {agentSetup === 'folded' && <AgentSetupSection repo={repo} agentAuth={agentAuth} isFolded />}
-      {isMounted && <RemoveProjectDialog modal={modal} repo={repo} />}
+      <RecentRoundsSection recentRounds={recentRounds} />
+      <LearnedPrinciplesSection
+        principles={principles}
+        defaultBranch={repo.defaultBranch}
+        setupState={repo.setupState}
+      />
+      {agentSetup === 'folded' && (
+        <AgentSetupSection repo={repo} isFolded onRemoveCredential={removeCredential.show} />
+      )}
+      {removeProject.isMounted && <RemoveProjectDialog modal={removeProject.modal} repo={repo} />}
+      {/* Mounted above AgentSetupSection: clearing `agentAuth` moves setup from folded to open while the dialog closes. */}
+      {removeCredential.isMounted && (
+        <RemoveCredentialDialog modal={removeCredential.modal} repo={repo} />
+      )}
     </ProjectsLayout>
   );
 };

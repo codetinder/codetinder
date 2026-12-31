@@ -40,8 +40,8 @@ export const logoutAtom = ApiClient.runtime.fn<void>()(() =>
         : Effect.sync(() =>
             toastManager.add({
               type: 'error',
-              title: "Couldn't sign you out",
-              description: "CodeTinder didn't answer this time. Try again.",
+              title: "Couldn't sign out",
+              description: "CodeTinder didn't respond. Try again.",
               timeout: 0,
               priority: 'high',
             }),

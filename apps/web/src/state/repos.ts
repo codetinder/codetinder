@@ -197,7 +197,12 @@ export const clearAgentAuthAtom = ApiClient.runtime.fn(
   ({ owner, repo }: RepoName) =>
     ApiClient.use(client => client.repos.clearAgentAuth({ params: { owner, repo } })).pipe(
       faultsAsDefects,
-      Effect.tap(() => Effect.sync(() => removeCachedRepoDetail({ owner, repo }))),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          removeCachedReposList();
+          removeCachedRepoDetail({ owner, repo });
+        }),
+      ),
     ),
   { reactivityKeys: [REPOS] },
 );

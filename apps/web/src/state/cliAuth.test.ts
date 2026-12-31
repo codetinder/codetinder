@@ -33,7 +33,13 @@ const storageEntries = vi.hoisted(() => {
 
 import { makeRepo } from '../test-support';
 import { type CliAuthDecision, cliAuthRequestAtom, decideCliAuthAtom } from './cliAuth';
-import { readCachedRepoDetail, reconcileCacheUser, writeCachedRepoDetail } from './repoCache';
+import {
+  readCachedRepoDetail,
+  readCachedRepos,
+  reconcileCacheUser,
+  writeCachedRepoDetail,
+  writeCachedRepos,
+} from './repoCache';
 
 const ID = 'AAAAAAAAAAAAAAAAAAAAAA';
 const REQUEST_PATH = `/api/cli/agent-auth/requests/${ID}`;
@@ -80,8 +86,12 @@ beforeEach(() => {
   storageEntries.clear();
 });
 
-const seedRepoDetail = () => {
+const seedRepoCache = () => {
   reconcileCacheUser('gh:1');
+  writeCachedRepos('gh:1', {
+    appInstallUrl: 'https://github.com/apps/codetinder/installations/new',
+    repos: [makeRepo()],
+  });
   writeCachedRepoDetail(
     'gh:1',
     { owner: 'octo', repo: 'shop' },
@@ -90,7 +100,7 @@ const seedRepoDetail = () => {
 };
 
 it.each(['approve', 'reject'] as const)('sends the decision to %s', async decision => {
-  seedRepoDetail();
+  seedRepoCache();
   respond = call =>
     call.startsWith('POST')
       ? Response.json({ status: decision === 'approve' ? 'approved' : 'rejected' })
@@ -99,8 +109,10 @@ it.each(['approve', 'reject'] as const)('sends the decision to %s', async decisi
 
   expect(AsyncResult.isSuccess(result)).toBe(true);
   expect(calls).toContain(`POST ${REQUEST_PATH}/${decision}`);
-  const cached = readCachedRepoDetail('gh:1', { owner: 'octo', repo: 'shop' });
-  expect(cached === undefined).toBe(decision === 'approve');
+  const cachedDetail = readCachedRepoDetail('gh:1', { owner: 'octo', repo: 'shop' });
+  const cachedList = readCachedRepos('gh:1');
+  expect(cachedDetail === undefined).toBe(decision === 'approve');
+  expect(cachedList === undefined).toBe(decision === 'approve');
 });
 
 it('has read the request again by the time a refused decision ends', async () => {
@@ -121,7 +133,7 @@ it('has read the request again by the time a refused decision ends', async () =>
 });
 
 it('re-reads the request after an ambiguous server failure on decision', async () => {
-  seedRepoDetail();
+  seedRepoCache();
   let status = 'pending';
   respond = call => {
     if (!call.startsWith('POST')) return requestAs(status);
@@ -134,4 +146,5 @@ it('re-reads the request after an ambiguous server failure on decision', async (
   expect(AsyncResult.isSuccess(request) && request.value.status).toBe('approved');
   expect(calls.filter(call => call === `GET ${REQUEST_PATH}`)).toHaveLength(2);
   expect(readCachedRepoDetail('gh:1', { owner: 'octo', repo: 'shop' })).toBeUndefined();
+  expect(readCachedRepos('gh:1')).toBeUndefined();
 });

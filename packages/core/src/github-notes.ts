@@ -1,6 +1,7 @@
 import type { WrittenRuleUpdate } from './agent-instructions';
 import { code, fence } from './fence';
 import { REST_ROUNDS } from './freshness';
+import { WIZARD_COMMAND, WIZARD_CONNECT_AGENT_COMMAND } from './github-setup';
 import type { PrincipleChange, PrinciplesUpdate, RewriteOutcome } from './learn';
 import type { SkippedOperation } from './learn-operations';
 import { defuse, plain } from './notes';
@@ -9,6 +10,7 @@ import type { ProjectConfig } from './project-config';
 import type { Round } from './round';
 import type { EnvironmentFailure } from './sandbox-diagnosis';
 import { tallyVerdicts, type Verdicts } from './swipes';
+import { oneLine } from './verify';
 
 export const PR_COMMENT_MARKER = '<!-- codetinder:pr -->';
 export const CODETINDER_COMMENT_MARKER_PREFIX = '<!-- codetinder:';
@@ -69,13 +71,13 @@ export const githubRoundNote = ({
   const freshness =
     eligibleCards === undefined
       ? ''
-      : `${eligibleCards} of these ${count} cards explore questions outside this repository's last ${REST_ROUNDS} judged rounds.`;
+      : `${eligibleCards} of these ${count} cards test questions not covered in your last ${REST_ROUNDS} rounds.`;
 
   if (tone === 'mischievous') {
     const mischievousFreshness = freshness === '' ? '' : ` Fresh faces: ${freshness}`;
     const sanityCheck =
       renderedCommand === undefined
-        ? 'no targeted tests ran — your CI handles full checks on the proposal PR'
+        ? 'no targeted tests ran'
         : `sanity-checked with ${renderedCommand}`;
     return `${PR_COMMENT_MARKER}
 💘 **${isFresh ? 'Fresh round: ' : ''}${symbol} caught my eye** · ${file}
@@ -88,13 +90,13 @@ Prefer to swipe on your phone? Scan me 📱💘
 
 ${qr}
 
-When you're done, press **Done** and I'll learn from your swipes, then propose this PR rewritten your way — your repo's CI has the final say. Not your type? Comment ${command} and I'll deal fresh cards.`;
+Press **Done** when you finish and I'll learn from your swipes, then propose this PR rewritten your way. Your repo's CI has the final say. Not your type? Comment ${command} for fresh cards.`;
   }
 
   const plainFreshness = freshness === '' ? '' : ` ${freshness}`;
   const sanityCheck =
     renderedCommand === undefined
-      ? "no targeted tests ran; your repository's CI runs full checks on the proposal PR"
+      ? 'no targeted tests ran'
       : `sanity-checked with ${renderedCommand}`;
   return `${PR_COMMENT_MARKER}
 **CodeTinder ${isFresh ? 'fresh round' : 'round'}: ${symbol}** · ${file}
@@ -117,16 +119,32 @@ const outputDetails = (outputTail: string): string =>
     ? ''
     : `\n\n<details><summary>Output</summary>\n\n${fence(defuse(outputTail.replaceAll(URL_CREDENTIALS, '$1***@')))}\n\n</details>`;
 
+// Known wizard recovery commands stay copy-pasteable inside inline code spans (GitHub ignores
+// `@mentions` there), while every surrounding segment is still flattened and defused.
+const TRUSTED_INLINE_COMMANDS = [WIZARD_CONNECT_AGENT_COMMAND, WIZARD_COMMAND] as const;
+const TRUSTED_COMMAND_PATTERN = new RegExp(
+  `(${TRUSTED_INLINE_COMMANDS.map(cmd => `\`${cmd.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')}\``).join('|')})`,
+  'g',
+);
+
+const plainWithTrustedCommands = (text: string): string =>
+  oneLine(text)
+    .split(TRUSTED_COMMAND_PATTERN)
+    .map((part, index) => (index % 2 === 1 ? code(part.slice(1, -1)) : defuse(part)))
+    .join('');
+
 export const githubSkippedNote = ({
   tone,
   reason,
   environment,
+  canRetry = true,
 }: {
   readonly tone: ProjectConfig['tone'];
   readonly reason: string;
   readonly environment?: EnvironmentFailure;
+  readonly canRetry?: boolean;
 }): string => {
-  const formattedReason = formatSentence(plain(reason));
+  const formattedReason = formatSentence(plainWithTrustedCommands(reason));
   const commandLine =
     environment?.command !== undefined && environment.exitCode !== undefined
       ? `\n\nIt ran ${code(environment.command)} and exited with code ${environment.exitCode}.`
@@ -134,20 +152,26 @@ export const githubSkippedNote = ({
   const tail = environment !== undefined ? outputDetails(environment.outputTail) : '';
 
   if (tone === 'mischievous') {
+    const footer = canRetry
+      ? `Nothing on this pull request changed. Comment ${code('@codetinder round')} once it's ready, or I'll try again on your next PR.`
+      : 'Nothing on this pull request changed.';
     return `${PR_COMMENT_MARKER}
 💔 **No round this time**
 
 ${formattedReason}${commandLine}${tail}
 
-Nothing on this pull request changed. Comment ${code('@codetinder round')} once it's ready, or I'll try again on your next PR.`;
+${footer}`;
   }
 
+  const footer = canRetry
+    ? `Nothing on this pull request was changed. Comment ${code('@codetinder round')} when ready to retry.`
+    : 'Nothing on this pull request was changed.';
   return `${PR_COMMENT_MARKER}
 **CodeTinder skipped this pull request**
 
 ${formattedReason}${commandLine}${tail}
 
-Nothing on this pull request was changed.`;
+${footer}`;
 };
 
 const principleLine = ({ id, section, strength, statement, parentId }: Rule): string => {
@@ -221,13 +245,13 @@ const rewriteSection = (tone: ProjectConfig['tone'], rewrite: RewriteOutcome): s
       const detail = clause === '' ? '' : ` (${clause})`;
       const verification =
         renderedCommand === undefined
-          ? "No targeted tests ran — let your repo's CI check it, and tweak or hand off any failing check to your agent."
-          : `Sanity-checked with ${renderedCommand} — your repo's CI has the final say.`;
+          ? "No targeted tests ran. Let your repo's CI check it, and fix or hand off any failing check to your agent."
+          : `Sanity-checked with ${renderedCommand}. Your repo's CI has the final say.`;
       return `Rewrote ${fileList} to match${detail}. ${verification}`;
     }
     const verification =
       renderedCommand === undefined
-        ? "No targeted tests ran locally; rely on your repository's CI and fix (or ask your coding agent to fix) any failing check."
+        ? "No targeted tests ran. Rely on your repository's CI, and fix any failing check directly or with your coding agent."
         : `Sanity-checked with ${renderedCommand}; your repository's CI runs the full checks.`;
     return `Rewrote ${fileList}: ${formatSentence(plain(rewrite.summary))} ${verification}`;
   }
@@ -236,7 +260,7 @@ const rewriteSection = (tone: ProjectConfig['tone'], rewrite: RewriteOutcome): s
       ? 'Your changed code already fits your principles. Nothing to rewrite.'
       : 'No code changes were needed to match the principles.';
   }
-  const reason = formatClause(plain(rewrite.reason));
+  const reason = formatClause(plainWithTrustedCommands(rewrite.reason));
   return tone === 'mischievous'
     ? `Skipped the code rewrite (${reason}), but kept your learned principles.`
     : `Code rewrite was dropped (${reason}); principles update was kept.`;
@@ -291,7 +315,7 @@ export const githubCompletedRoundNote = (
   if (input.delivery === undefined) {
     const noChanges =
       tone === 'mischievous'
-        ? 'No changes needed — your code and principles already matched.'
+        ? 'No changes needed. Your code and principles already matched.'
         : 'No changes needed; principles and code already matched.';
     return `${PR_COMMENT_MARKER}
 ${heading}
@@ -304,7 +328,7 @@ ${footer}`;
   const { delivery, targetBranch, principles, skipped, writtenRules, rewrite } = input;
   const deliveryLine =
     delivery._tag === 'PullRequest'
-      ? `Opened **[#${delivery.number}](${delivery.url})** — review and merge into ${code(targetBranch)} to accept.`
+      ? `Opened **[#${delivery.number}](${delivery.url})**. Review and merge into ${code(targetBranch)} to accept.`
       : `Committed directly to this pull request's branch as ${code(delivery.sha.slice(0, 7))}.`;
 
   return [
@@ -340,7 +364,7 @@ Learned from [this swiped round](${roundUrl}).
 
 ${plain(summary)}
 
-CodeTinder stays focused on taste and keeps runs fast rather than re-running your full CI. If a check fails here, fix it directly or hand this PR to your coding agent.
+CodeTinder leaves full CI checks to your repo. If a check fails here, fix it directly or hand this PR to your coding agent.
 
-Merge this pull request into ${code(targetBranch)} to accept the updated \`${PRINCIPLES_PATH}\` and rewrite, or close it to pass.
+Merge this pull request into ${code(targetBranch)} to accept these changes, or close it to pass.
 `;

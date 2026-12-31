@@ -1,5 +1,5 @@
 import { Collapsible } from '@base-ui/react/collapsible';
-import type { RepoPrinciplesView } from '@codetinder/api/github';
+import type { RepoPrinciplesView, RepoSetupState } from '@codetinder/api/github';
 import {
   AGENT_RULES_SNIPPET,
   groupBySection,
@@ -14,7 +14,7 @@ import type { ReactNode } from 'react';
 import { InlineCode } from '../components/InlineCode';
 import { CommandStrip } from '../components/ui/CommandStrip';
 import { collapsibleCaretClass, collapsiblePanelClass } from './AgentSetupSection';
-import { leadClass, sectionTitleClass } from './ProjectsLayout';
+import { sectionTitleClass } from './ProjectsLayout';
 
 /** How many of the chip's three hearts each strength fills. */
 const STRENGTH_HEARTS: Record<Strength, number> = { tentative: 1, moderate: 2, strong: 3 };
@@ -112,25 +112,36 @@ const NothingLearned = ({ children }: { readonly children: ReactNode }) => (
 const LearnedBody = ({
   principles,
   defaultBranch,
+  setupState,
 }: {
   readonly principles: RepoPrinciplesView;
   readonly defaultBranch: string;
+  readonly setupState: RepoSetupState;
 }) => {
   if (principles._tag === 'Missing') {
     return (
       <NothingLearned>
-        There's no <code className={pathClass}>{PRINCIPLES_PATH}</code> on {defaultBranch} yet. It
-        arrives with the setup PR; once that's merged, every round you swipe adds to it.
+        {setupState === 'SetupOpen' ? (
+          <>
+            Merge the setup PR to add <code className={pathClass}>{PRINCIPLES_PATH}</code> to{' '}
+            {defaultBranch}. Each round you swipe updates it.
+          </>
+        ) : (
+          <>
+            No <code className={pathClass}>{PRINCIPLES_PATH}</code> on {defaultBranch} yet. Your
+            next learned round will create it.
+          </>
+        )}
       </NothingLearned>
     );
   }
   if (principles._tag === 'Unparseable') {
     return (
       <div className="grid justify-items-center gap-3 px-6 py-[clamp(1.75rem,5vw,2.75rem)] text-center">
-        <h3 className={noticeTitleClass}>In a format of its own</h3>
+        <h3 className={noticeTitleClass}>Can't read this principles file</h3>
         <p className={noticeTextClass}>
-          The doc isn't in the format CodeTinder writes, so it can't be listed here. The next learn
-          run rewrites it in that format. Until then, it's all there on GitHub.
+          This file isn't in CodeTinder's format, so it can't be shown here. Your next learn run
+          will reformat it; until then, view it on GitHub.
         </p>
       </div>
     );
@@ -138,8 +149,7 @@ const LearnedBody = ({
   if (principles._tag === 'Empty' || principles.principles.length === 0) {
     return (
       <NothingLearned>
-        The doc has no principles yet. Swipe a round on your next pull request and what you like
-        lands here. Your type, in writing 💘
+        Swipe a round on a pull request and what you prefer lands here. Your type, in writing 💘
       </NothingLearned>
     );
   }
@@ -190,19 +200,18 @@ const DocFooter = ({ principles }: { readonly principles: RepoPrinciplesView }) 
 export const LearnedPrinciplesSection = ({
   principles,
   defaultBranch,
+  setupState,
 }: {
   readonly principles: RepoPrinciplesView;
   readonly defaultBranch: string;
+  readonly setupState: RepoSetupState;
 }) => (
   <section className="mt-[clamp(2.5rem,7vw,4rem)]" aria-labelledby="taste-title">
-    <h2 id="taste-title" className={sectionTitleClass}>
+    <h2 id="taste-title" className={cn(sectionTitleClass, 'mb-[clamp(1rem,3vw,1.5rem)]')}>
       Your taste so far
     </h2>
-    <p className={leadClass}>
-      Learned from your swipes and kept in the repo for your coding agents to read.
-    </p>
     <article className="overflow-hidden rounded-[16px] bg-card shadow-lift">
-      <LearnedBody principles={principles} defaultBranch={defaultBranch} />
+      <LearnedBody principles={principles} defaultBranch={defaultBranch} setupState={setupState} />
       <AgentRules />
       <DocFooter principles={principles} />
     </article>

@@ -79,7 +79,7 @@ GitHub in memory (`src/test-github.ts`) that has real branches, commits and file
 ## The GitHub App
 
 Its permissions: Contents, Pull requests and Actions read and write, Issues read and write
-(a pull request's comments), Metadata read. Its callback URL is `https://codetinder.dev/auth/github/callback`.
+(pull request comments and reactions), Metadata read. Its callback URL is `https://codetinder.dev/auth/github/callback`.
 It needs no webhook. It must never be given the Secrets permission, so that nothing here can touch
 `CODETINDER_REPO_PRIVATE_KEY`.
 

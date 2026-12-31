@@ -28,6 +28,7 @@ import {
   type RepoPrivateKey,
   SessionFileSchema,
   WIZARD_COMMAND,
+  WIZARD_CONNECT_AGENT_COMMAND,
 } from '@codetinder/core';
 import * as Cause from 'effect/Cause';
 import * as Config from 'effect/Config';
@@ -345,13 +346,13 @@ const readPrivateKey = Effect.fn('agent.readPrivateKey')(function* () {
   );
   if (Option.isNone(rawKey) || Redacted.value(rawKey.value).trim() === '') {
     return yield* missingCredential(
-      `${REPO_PRIVATE_KEY_SECRET_NAME} is not set. Run \`${WIZARD_COMMAND}\` to rotate the repository key, which saves a new one.`,
+      `${REPO_PRIVATE_KEY_SECRET_NAME} is not set in GitHub Secrets. Run \`${WIZARD_COMMAND}\` and choose "Add repository key" or "Rotate encryption key" to save a new one.`,
     );
   }
   const parsedKey = parseRepoPrivateKey(Redacted.value(rawKey.value));
   if (parsedKey === undefined) {
     return yield* missingCredential(
-      `${REPO_PRIVATE_KEY_SECRET_NAME} isn't a CodeTinder key. Run \`${WIZARD_COMMAND}\` to rotate the repository key and replace it.`,
+      `${REPO_PRIVATE_KEY_SECRET_NAME} in GitHub Secrets isn't a valid CodeTinder key. Run \`${WIZARD_COMMAND}\` and choose "Rotate encryption key" to replace it.`,
     );
   }
   return Redacted.make(formatRepoPrivateKey(parsedKey.keyBase64Url));
@@ -485,7 +486,7 @@ const loadAgentAuth = Effect.fn('agent.loadAgentAuth')(function* () {
     Effect.mapError(({ reason, message }) =>
       reason === 'NotFound'
         ? missingCredential(
-            `codetinder.dev has no credential for this repository. Run \`${WIZARD_COMMAND}\` to connect an agent.`,
+            `No coding agent is connected for this repository. Run \`${WIZARD_CONNECT_AGENT_COMMAND}\` to connect one.`,
           )
         : new AgentFailedError({
             reason: 'Failed',
@@ -503,8 +504,8 @@ const loadAgentAuth = Effect.fn('agent.loadAgentAuth')(function* () {
     Effect.mapError(({ reason, message }) =>
       missingCredential(
         reason === 'DecryptFailed'
-          ? `${REPO_PRIVATE_KEY_SECRET_NAME} doesn't match the stored credential. Merge any pending key-rotation pull request and re-run \`${WIZARD_COMMAND}\`, or rotate the key there if the private key was lost.`
-          : `couldn't decrypt the stored credential: ${message}. Re-run \`${WIZARD_COMMAND}\`.`,
+          ? `${REPO_PRIVATE_KEY_SECRET_NAME} doesn't match the stored credential. Merge any open key-rotation PR and run \`${WIZARD_CONNECT_AGENT_COMMAND}\`, or run \`${WIZARD_COMMAND}\` and choose "Rotate encryption key" if the private key was lost.`
+          : `Couldn't decrypt the stored credential: ${message}. Run \`${WIZARD_CONNECT_AGENT_COMMAND}\` to reconnect your agent.`,
       ),
     ),
   );
@@ -538,17 +539,17 @@ const explainFailure = ({
     if (credential._tag === 'AuthFile') {
       return new AgentFailedError({
         reason: 'SessionSuperseded',
-        message: `Your rotating agent session was superseded by another run or a new login: start a new run or re-run \`${WIZARD_COMMAND}\``,
+        message: `Your agent login expired or was replaced by another run. Retry the run, or run \`${WIZARD_CONNECT_AGENT_COMMAND}\` to reconnect.`,
       });
     }
     return missingCredential(
-      `${label} refused the encrypted credential that ${REPO_PRIVATE_KEY_SECRET_NAME} opens: renew it with \`${WIZARD_COMMAND}\``,
+      `${label} rejected the saved credential. Run \`${WIZARD_CONNECT_AGENT_COMMAND}\` to reconnect.`,
     );
   }
   if (agent === 'agy' && COMMAND_MISSING.test(stderr)) {
     return new AgentFailedError({
       reason: 'NotInstalled',
-      message: `the Antigravity CLI (\`agy\`) isn't installed on this runner. Run \`${WIZARD_COMMAND}\` to update the workflow, whose CodeTinder action installs it, or install it with \`curl -fsSL https://antigravity.google/cli/install.sh | bash\``,
+      message: `The Antigravity CLI (\`agy\`) isn't installed on this runner. Run \`${WIZARD_COMMAND}\` and choose "Update workflow and setup files", or install it with \`curl -fsSL https://antigravity.google/cli/install.sh | bash\`.`,
     });
   }
   const line = [

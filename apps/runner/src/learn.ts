@@ -20,6 +20,7 @@ import {
   type EnvironmentFailure,
   evidenceOnDoc,
   isRewritable,
+  isTypeScriptFile,
   LearnAnswerSchema,
   type Learned,
   learnTask,
@@ -58,6 +59,7 @@ import {
   rejected,
 } from './answer';
 import {
+  formatInstallSkippedNotice,
   makeProjectChecks,
   PAST_DEADLINE,
   STAGE_FAILURE,
@@ -425,7 +427,14 @@ const rewriteCode = Effect.fn('learn.rewriteCode')(function* ({
     if (firstEdit.suggestedCommand === undefined) return Result.succeed(undefined);
     const installFailure = yield* checks.install;
     if (installFailure !== undefined) {
-      return Result.fail(dropped(STAGE_FAILURE.install, installFailure));
+      if (
+        checks.runFormat !== undefined ||
+        firstEdit.patches.some(({ path }) => isTypeScriptFile(path))
+      ) {
+        return Result.fail(dropped(STAGE_FAILURE.install, installFailure));
+      }
+      yield* Console.log(formatInstallSkippedNotice(installFailure));
+      return Result.succeed(undefined);
     }
     return Result.succeed(
       yield* resolveAgentTestCommand({

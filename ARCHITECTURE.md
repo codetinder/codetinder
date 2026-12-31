@@ -233,9 +233,11 @@ unless the repository lets it push.
 **1. Generate.** A round starts when a ready pull request is opened or marked ready, or when a
 collaborator comments `@codetinder round` (drafts included). **There is one round per commit**:
 before calling the coding agent, the runner claims the commit on the Worker, and only the winning
-run proceeds. A collaborator's `@codetinder round` on a commit that already has a round makes a
-fresh round that replaces it. Fork PRs, `codetinder/` branches, and PRs that change no code stop
-before any agent call.
+run proceeds. After a successful claim, the Worker adds a best-effort 👀 reaction to the asking
+comment (or to the pull request when opened) so the contributor sees the run started without
+creating an early comment that would suppress GitHub's ready notification. A collaborator's
+`@codetinder round` on a commit that already has a round makes a fresh round that replaces it. Fork
+PRs, `codetinder/` branches, and PRs that change no code stop before any agent call.
 
 1. The agent reads the diff and picks one changed function worth judging. If none qualifies it
    declines with a reason. It answers to the `round` schema:
@@ -259,14 +261,17 @@ before any agent call.
      3 judged rounds rests, and at least half of a round's cards must ask something that is not
      resting.
 2. The runner checks the answer against its schema and the pick (the function's text appears
-   exactly once in its file). In a TypeScript project it writes the context and function as one file
-   and typechecks it with the project's own compiler, as written and with each card's after swapped
-   in: the original passing proves the context is complete; a card failing is dropped. **An answer
-   that fails a check gets one correction**, with the full error handed back to the agent; a second
-   failure ends the round with a comment.
+   exactly once in its file). `install` runs lazily: only when the picked file is TypeScript (for
+   typechecking) or when running configured or agent-suggested tests. In a TypeScript project it
+   writes the context and function as one file and typechecks it with the project's own compiler, as
+   written and with each card's after swapped in: the original passing proves the context is
+   complete; a card failing is dropped. **An answer that fails a check gets one correction**, with
+   the full error handed back to the agent; a second failure ends the round with a comment.
 3. It swaps each remaining card in for the original and runs the targeted (or configured) test
-   command when available inside the secret-stripped sandbox. A failing card is dropped; a round
-   needs at least 3 surviving cards.
+   command when available inside the secret-stripped sandbox. If `install` fails for a non-TypeScript
+   file with an agent-suggested test command, the runner logs the failure and continues untested
+   rather than failing the round (configured `test` commands and TypeScript files still fail hard).
+   A failing card is dropped; a round needs at least 3 surviving cards.
 4. The runner stores the verified round on the Worker with its commit, and `codetinder[bot]` posts
    or updates the sticky PR comment with the round link and QR code.
 
@@ -309,8 +314,10 @@ repository's GitHub Actions `learn` workflow via `workflow_dispatch`.
    PR's rewritable files (config, CI, manifests, lockfiles, tests), symlinks, or mode changes so a
    rewrite cannot loosen tests that judge it. Accepted patches are applied temporarily to the
    checkout to run the formatter (if configured) and sanity-check with the targeted (or configured)
-   test command when available, with one retry on failure. Failing again, the rewrite is dropped and
-   only the principles are proposed.
+   test command when available, with one retry on failure. As in `generate`, an `install` failure
+   for a non-TypeScript rewrite with an agent-suggested test and no configured `format` logs and
+   applies untested (configured `test`, configured `format`, and TypeScript files still drop the
+   rewrite). Failing tests twice drops the rewrite and proposes only the principles.
 4. The Worker commits the principles and rewrite through the GitHub Git Data API (preserving file
    modes and symlinks), opening a proposal PR (or pushing directly if configured and the PR is still
    open) and updating the PR comment with what it learned and changed.

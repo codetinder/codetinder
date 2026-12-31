@@ -7,6 +7,7 @@ import {
   type ForbiddenError,
   type ListReposSuccess,
   NotFoundError,
+  type RepoAgentAuthSummary,
   type RepoDetailSuccess,
   type RepoPrinciplesView,
   type RepoSetupState,
@@ -61,6 +62,7 @@ const NOTHING_SET_UP: SetupProgress = {
 const toSummary = (
   { id, owner, name, fullName, htmlUrl, defaultBranch, isPrivate, canWrite }: UserRepo,
   progress: SetupProgress = NOTHING_SET_UP,
+  agentAuth?: RepoAgentAuthSummary,
 ): RepoSummary => ({
   id: toProjectId(id),
   owner,
@@ -73,6 +75,7 @@ const toSummary = (
   setupState: setupStateOf(progress),
   ...(progress.setupPrUrl === undefined ? {} : { setupPrUrl: progress.setupPrUrl }),
   ...(progress.removalPrUrl === undefined ? {} : { removalPrUrl: progress.removalPrUrl }),
+  ...(agentAuth !== undefined && { agentAuth }),
 });
 
 const principlesView = (file: RepoFileRead, docUrl: string): RepoPrinciplesView => {
@@ -188,10 +191,18 @@ export class Setup extends Context.Service<
         listRepos: Effect.fn('Setup.listRepos')(function* ({ accessToken: token }) {
           const all = yield* asUserCall(github.listUserInstallationsAndRepos(token));
           const repos = all.filter(({ canRead }) => canRead);
-          const progress = yield* asUserCall(github.getSetupProgress({ token, repos }));
+          const [progress, authSummaries] = yield* Effect.all(
+            [
+              asUserCall(github.getSetupProgress({ token, repos })),
+              agentAuth.listSummaries(repos.map(({ id }) => toProjectId(id))),
+            ],
+            { concurrency: 'unbounded' },
+          );
           return {
             appInstallUrl,
-            repos: repos.map(repo => toSummary(repo, progress.get(repo.id))),
+            repos: repos.map(repo =>
+              toSummary(repo, progress.get(repo.id), authSummaries.get(toProjectId(repo.id))),
+            ),
           };
         }),
 
@@ -233,7 +244,7 @@ export class Setup extends Context.Service<
           if (Result.isFailure(reads)) return yield* reads.failure;
           const [progress, principles, recentRounds, storedAuth] = reads.success;
           return {
-            repo: toSummary(repo, progress.get(repo.id)),
+            repo: toSummary(repo, progress.get(repo.id), Option.getOrUndefined(storedAuth)),
             principles: principlesView(
               principles,
               `${repo.htmlUrl}/blob/${repo.defaultBranch}/${PRINCIPLES_PATH}`,
@@ -242,7 +253,6 @@ export class Setup extends Context.Service<
               ...round,
               createdAt: DateTime.formatIso(DateTime.makeUnsafe(createdAt)),
             })),
-            ...(Option.isSome(storedAuth) ? { agentAuth: storedAuth.value } : {}),
           };
         }),
 

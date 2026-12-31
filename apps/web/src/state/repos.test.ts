@@ -121,10 +121,9 @@ const shopDetail = (
   fields: Parameters<typeof makeRepo>[0] = {},
   agentAuth?: { readonly agent: 'claude'; readonly updatedAt: string },
 ) => ({
-  repo: makeRepo(fields),
+  repo: makeRepo({ ...fields, ...(agentAuth !== undefined && { agentAuth }) }),
   principles: { _tag: 'Missing' as const },
   recentRounds: [],
-  ...(agentAuth !== undefined && { agentAuth }),
 });
 
 describe('user-scoped SWR cache atoms', () => {
@@ -234,10 +233,11 @@ describe('user-scoped SWR cache atoms', () => {
     expect(readCachedRepoDetail('gh:1', SHOP)).toBeUndefined();
   });
 
-  it('evicts stale cached detail on clearAgentAuth and overwrites with fresh state', async () => {
+  it('evicts stale cached list and detail on clearAgentAuth and overwrites detail with fresh state', async () => {
     let hasAuth = true;
     const auth = { agent: 'claude' as const, updatedAt: '2026-12-04T12:00:00.000Z' };
     reconcileCacheUser('gh:1');
+    writeCachedRepos('gh:1', { appInstallUrl, repos: [makeRepo({ agentAuth: auth })] });
     writeCachedRepoDetail('gh:1', SHOP, shopDetail({}, auth));
 
     respond = ({ method, path }) => {
@@ -253,13 +253,14 @@ describe('user-scoped SWR cache atoms', () => {
     const registry = AtomRegistry.make();
     registry.mount(detailAtom);
     await settled(registry, detailAtom);
-    expect(readCachedRepoDetail('gh:1', SHOP)?.agentAuth).toEqual(auth);
+    expect(readCachedRepoDetail('gh:1', SHOP)?.repo.agentAuth).toEqual(auth);
 
     await write(registry, clearAgentAuthAtom, SHOP);
 
+    expect(readCachedRepos('gh:1')).toBeUndefined();
     await vi.waitFor(() => {
       expect(readsOf('/api/repos/octo/shop')).toBe(2);
-      expect(readCachedRepoDetail('gh:1', SHOP)?.agentAuth).toBeUndefined();
+      expect(readCachedRepoDetail('gh:1', SHOP)?.repo.agentAuth).toBeUndefined();
     });
   });
 

@@ -28,8 +28,8 @@ const OUTCOMES: Record<
 > = {
   approved: {
     title: 'Encrypted credential saved',
-    text: () =>
-      `Head back to your terminal. Your encrypted credential is stored, and \`${REPO_PRIVATE_KEY_SECRET_NAME}\` in GitHub Secrets stays unchanged.`,
+    text: ({ repoFullName }) =>
+      `Saved for ${repoFullName}. Merge your setup PR if it's still open, then open a pull request or comment \`@codetinder round\`.`,
   },
   rejected: {
     title: 'Upload rejected',
@@ -42,7 +42,7 @@ const OUTCOMES: Record<
   },
   settled: {
     title: 'Already handled',
-    text: () => 'This upload was already approved or rejected. Your terminal has the outcome.',
+    text: () => 'This request was already approved or rejected.',
   },
 };
 
@@ -140,7 +140,7 @@ const PendingRequest = ({
     </p>
     {hasDecisionFailed && (
       <p className={cn(dialogErrorClass, 'mt-0 w-full')} role="alert">
-        CodeTinder or GitHub didn't answer this time. Try again.
+        Couldn't save your decision. Try again.
       </p>
     )}
     <div className="mt-1 flex flex-wrap items-center justify-center gap-3">

@@ -12,7 +12,7 @@ import { RoundScreen } from './RoundScreen';
 const isRoundId = Schema.is(BrowserRoundDetailSchema.fields.id);
 
 const NoRound = () => (
-  <PageNotice title="No round here">
+  <PageNotice title="Round not found">
     Nothing matches this link. Check it against codetinder[bot]'s comment on the pull request.
   </PageNotice>
 );
@@ -27,7 +27,7 @@ const RoundRead = ({ id }: Pick<BrowserRoundDetail, 'id'>) =>
       </SignInNotice>
     ))
     .onErrorTag('ForbiddenError', () => (
-      <PageNotice title="Not your round to swipe">
+      <PageNotice title="Can't open this round">
         It belongs to a repo your GitHub account can't read. Ask a repo admin for access, then come
         back.
       </PageNotice>
@@ -46,7 +46,7 @@ const RoundRead = ({ id }: Pick<BrowserRoundDetail, 'id'>) =>
           title="Couldn't load the round"
           action={{ label: 'Try again', onClick: () => window.location.reload() }}
         >
-          CodeTinder or GitHub didn't answer this time. Your swipes so far are safe.
+          Your saved swipes are safe. Try again in a moment.
         </PageNotice>
       </Failure>
     ))

@@ -89,6 +89,7 @@ const CONFIG = {
 
 type Scenario = {
   readonly base?: RepoFiles;
+  readonly change?: RepoFiles;
   readonly config?: object;
   readonly learned?: string;
   /** Extra read-only agent replies after `learnPrinciples` (e.g. baseline test-command retry). */
@@ -104,6 +105,7 @@ type Scenario = {
 /** Runs `learn` in a real checkout of `main`, over a scripted server and agent. */
 const runLearn = ({
   base = {},
+  change = { 'src/grade.js': FUNCTION, 'src/grade.test.js': '// tests\n' },
   config = {},
   learned = JSON.stringify(LEARNED),
   readOnlyReplies = [],
@@ -124,7 +126,7 @@ const runLearn = ({
         'src/other.js': 'export const other = 1;\n',
         ...base,
       },
-      change: { 'src/grade.js': FUNCTION, 'src/grade.test.js': '// tests\n' },
+      change,
     });
     const server = scriptedServer(({ route }) => {
       const custom = respond(route);
@@ -138,7 +140,7 @@ const runLearn = ({
             headBranch: 'feature',
             headSha,
             roundHeadSha: headSha,
-            changedFiles: ['src/grade.js', 'src/grade.test.js'],
+            changedFiles: Object.keys(change),
             swipes: SWIPES,
             evidence: [],
             ...start(headSha),
@@ -166,7 +168,8 @@ const runLearn = ({
         }
         const agentFs = yield* FileSystem.FileSystem;
         const turn = copiesSeen.length;
-        copiesSeen.push(yield* agentFs.readFileString(path.join(prompt.cwd, 'src/grade.js')));
+        const observedFile = Object.keys(change)[0] ?? 'src/grade.js';
+        copiesSeen.push(yield* agentFs.readFileString(path.join(prompt.cwd, observedFile)));
         yield* Effect.forEach(Object.entries(rewrites[turn] ?? {}), ([file, text]) =>
           agentFs.writeFileString(path.join(prompt.cwd, file), text),
         );
@@ -816,6 +819,86 @@ describe('learn', () => {
           [acpx, acpx, acpx],
         );
         assert.include(output, 'Asking claude (gemini-helium) what 2 developer(s) swiped for');
+      }),
+  );
+
+  it.live(
+    'continues untested when install fails for an agent-suggested test without format on non-TS files, and drops for format or TypeScript',
+    () =>
+      Effect.gen(function* () {
+        const withoutFormat = yield* runLearn({
+          config: { test: undefined, install: 'echo install >> "$LOG"; exit 4' },
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Returns early',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: 'npm test',
+            }),
+          ],
+        });
+        assert.strictEqual(withoutFormat.result._tag, 'Success');
+        assert.strictEqual(withoutFormat.prompts.length, 2);
+        assert.deepStrictEqual(withoutFormat.log, ['install']);
+        assert.include(
+          withoutFormat.output,
+          'Install failed (exit 4); continuing without targeted tests',
+        );
+        assert.deepStrictEqual(withoutFormat.proposal.rewrite, {
+          _tag: 'Applied',
+          summary: 'Returns early',
+          files: ['src/grade.js'],
+        });
+        assert.isFalse(Object.hasOwn(withoutFormat.proposal.rewrite, 'testCommand'));
+
+        const withFormat = yield* runLearn({
+          config: {
+            test: undefined,
+            format: 'echo format >> "$LOG"',
+            install: 'echo install >> "$LOG"; exit 4',
+          },
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Returns early',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: 'npm test',
+            }),
+          ],
+        });
+        assert.strictEqual(withFormat.result._tag, 'Success');
+        assert.deepStrictEqual(withFormat.log, ['install']);
+        assert.deepInclude(withFormat.proposal.rewrite, {
+          _tag: 'Dropped',
+          reason: 'the install command fails in this job before any change',
+        });
+        assert.deepInclude(withFormat.proposal.rewrite.environment, {
+          stage: 'install',
+          exitCode: 4,
+        });
+        assert.deepStrictEqual(withFormat.proposal.rewrittenFiles, []);
+
+        const withTypeScript = yield* runLearn({
+          change: { 'src/grade.ts': FUNCTION, 'src/grade.test.ts': '// tests\n' },
+          config: { test: undefined, install: 'echo install >> "$LOG"; exit 4' },
+          rewrites: [{ 'src/grade.ts': REWRITTEN }],
+          rewriteReplies: [
+            JSON.stringify({
+              summary: 'Returns early',
+              appliedPrincipleIds: ['guard-clauses'],
+              testCommand: 'npm test',
+            }),
+          ],
+        });
+        assert.strictEqual(withTypeScript.result._tag, 'Success');
+        assert.deepStrictEqual(withTypeScript.log, ['install']);
+        assert.deepInclude(withTypeScript.proposal.rewrite, {
+          _tag: 'Dropped',
+          reason: 'the install command fails in this job before any change',
+        });
+        assert.deepInclude(withTypeScript.proposal.rewrite.environment, {
+          stage: 'install',
+          exitCode: 4,
+        });
+        assert.deepStrictEqual(withTypeScript.proposal.rewrittenFiles, []);
       }),
   );
 });

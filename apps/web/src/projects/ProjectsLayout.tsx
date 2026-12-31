@@ -72,7 +72,7 @@ export const RefreshErrorNotice = ({ className }: { readonly className?: string 
       weight="fill"
       aria-hidden="true"
     />
-    <span>GitHub didn't answer this time — showing your saved snapshot.</span>
+    <span>Couldn't refresh from GitHub. Showing earlier data.</span>
   </p>
 );
 

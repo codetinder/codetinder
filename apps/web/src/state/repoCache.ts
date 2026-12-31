@@ -9,7 +9,7 @@ import {
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
-export const CACHE_VERSION = 1;
+export const CACHE_VERSION = 2;
 export const MAX_CACHED_REPO_DETAILS = 20;
 
 const CACHE_PREFIX = 'codetinder:cache:';

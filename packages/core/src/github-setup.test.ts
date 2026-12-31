@@ -48,7 +48,7 @@ describe('setupGitHubPlan', () => {
     expect(description).toContain(CODETINDER_GITHUB_APP_URL);
     expect(description).toContain('.cursor/rules/');
     expect(description).toContain(
-      `Once this PR is merged, the [CodeTinder GitHub App](${CODETINDER_GITHUB_APP_URL}) is installed, and \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is set`,
+      `Once this PR is merged, the GitHub App is installed, \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is set, and a coding agent is connected`,
     );
   });
 
@@ -68,7 +68,7 @@ describe('setupGitHubPlan', () => {
     ]);
     expect(plan.untouched).toEqual([]);
     const description = setupPullRequestDescription(plan);
-    expect(description).toContain('Add a rule pointing your coding agents to');
+    expect(description).toContain(`Point your coding agents at \`${PRINCIPLES_PATH}\``);
     expect(description).toContain(PRINCIPLES_PATH);
   });
 

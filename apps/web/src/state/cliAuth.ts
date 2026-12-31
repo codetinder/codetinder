@@ -7,7 +7,7 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult';
 import * as Atom from 'effect/reactivity/Atom';
 import * as Reactivity from 'effect/reactivity/Reactivity';
 import { ApiClient } from './client';
-import { clearCachedRepoDetails, removeCachedRepoDetail } from './repoCache';
+import { clearCachedRepoDetails, removeCachedRepoDetail, removeCachedReposList } from './repoCache';
 import { REPOS } from './repos';
 
 export type CliAuthDecision = 'approve' | 'reject';
@@ -25,7 +25,8 @@ export const cliAuthRequestAtom = Atom.family((id: AgentAuthRequestId) =>
   }).pipe(Atom.refreshOnWindowFocus),
 );
 
-const evictApprovedRepoDetail = (repoFullName: string | undefined): void => {
+const evictApprovedRepoCache = (repoFullName: string | undefined): void => {
+  removeCachedReposList();
   if (repoFullName === undefined) {
     clearCachedRepoDetails();
     return;
@@ -54,7 +55,7 @@ export const decideCliAuthAtom = Atom.family((id: AgentAuthRequestId) =>
         Effect.tap(() => {
           if (decision !== 'approve') return Effect.void;
           const current = Option.getOrUndefined(AsyncResult.value(get(cliAuthRequestAtom(id))));
-          return Effect.sync(() => evictApprovedRepoDetail(current?.repoFullName));
+          return Effect.sync(() => evictApprovedRepoCache(current?.repoFullName));
         }),
         Effect.tapCause(cause =>
           Cause.hasInterruptsOnly(cause)
@@ -63,7 +64,7 @@ export const decideCliAuthAtom = Atom.family((id: AgentAuthRequestId) =>
                 Effect.andThen(get.result(cliAuthRequestAtom(id), { suspendOnWaiting: true })),
                 Effect.tap(refreshed =>
                   refreshed.status === 'approved'
-                    ? Effect.sync(() => evictApprovedRepoDetail(refreshed.repoFullName))
+                    ? Effect.sync(() => evictApprovedRepoCache(refreshed.repoFullName))
                     : Effect.void,
                 ),
                 Effect.ignoreCause,

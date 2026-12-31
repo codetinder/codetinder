@@ -14,15 +14,15 @@ export const ProjectsPage = ({ signIn }: { readonly signIn: boolean }) => {
   const result = useAtomValue(cachedReposAtom);
   const refresh = useAtomRefresh(cachedReposAtom);
   if (signIn && !AsyncResult.isSuccess(meResult) && result.waiting) {
-    return <PageNotice title="Fetching your repos…" isWaiting />;
+    return <PageNotice title="Loading repos…" isWaiting />;
   }
   // Read again and unanswered, the last answer stays up, with whatever dialog is open over it.
   const latest = Option.getOrUndefined(AsyncResult.value(result));
   return AsyncResult.builder(result)
-    .onInitial(() => <PageNotice title="Fetching your repos…" isWaiting />)
+    .onInitial(() => <PageNotice title="Loading repos…" isWaiting />)
     .onErrorTag('UnauthorizedError', () => (
-      <SignInNotice title="Sign in to add CodeTinder" isStarting={signIn}>
-        Sign in with GitHub to pick which repos get CodeTinder. You'll land right back here.
+      <SignInNotice title="Sign in to CodeTinder" isStarting={signIn}>
+        View your connected repos or add a new one. You'll return right here.
       </SignInNotice>
     ))
     .onSuccess(repos => (
@@ -35,7 +35,7 @@ export const ProjectsPage = ({ signIn }: { readonly signIn: boolean }) => {
             title="Couldn't load your repos"
             action={{ label: 'Try again', onClick: () => window.location.reload() }}
           >
-            GitHub didn't answer this time. Nothing changed in any repo.
+            GitHub didn't respond.
           </PageNotice>
         </Failure>
       ) : (

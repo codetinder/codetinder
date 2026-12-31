@@ -85,7 +85,7 @@ const PickRepo = ({
     return (
       <div className="grid gap-4 px-7 pt-5 pb-7 max-sm:px-5">
         <p className="text-[1.05rem] text-ink-soft">
-          Every repo CodeTinder can see already has a match. Smitten, all of them.
+          Every repo CodeTinder can see is already added. Smitten, all of them.
         </p>
         <AppAccessLink href={appInstallUrl}>Add more repos on GitHub</AppAccessLink>
       </div>
@@ -114,16 +114,16 @@ const PickRepo = ({
           <Combobox.Input
             ref={inputRef}
             className="min-w-0 flex-1 py-[0.8rem] text-[1.05rem] text-ink outline-none placeholder:text-ink-faint"
-            placeholder="Search your repos"
-            aria-label="Search your repos"
+            placeholder="Search repos"
+            aria-label="Search repos"
           />
         </Combobox.InputGroup>
         <Combobox.Empty className="py-2 text-[1.05rem] text-ink-soft empty:hidden">
-          No repo matches that.
+          No matching repos.
         </Combobox.Empty>
         {addable.length === 0 && (
           <p className="text-[1.05rem] text-ink-soft">
-            None of these can take CodeTinder yet. Each one says why.
+            You need push access to add CodeTinder to a repo.
           </p>
         )}
         <Combobox.List className="-mx-3 min-h-0 overflow-auto overscroll-contain">
@@ -145,9 +145,7 @@ const PickRepo = ({
                     repo.canManage ? 'truncate' : 'text-pretty',
                   )}
                 >
-                  {repo.canManage
-                    ? repo.fullName
-                    : 'Read-only access: you need push access to add CodeTinder'}
+                  {repo.canManage ? repo.fullName : 'Needs push access'}
                 </span>
               </span>
               <CaretRightIcon
@@ -318,14 +316,15 @@ export const SetupSteps = ({
                   <CommandStrip command={WIZARD_COMMAND} />
                 </div>
                 <p className={dialogChangeTextClass}>
-                  Leaves your working tree untouched. CodeTinder has no{' '}
-                  <code className={dialogCodeClass}>workflows</code> write permission.
+                  Run locally because CodeTinder doesn't request{' '}
+                  <code className={dialogCodeClass}>workflows</code> write access. Leaves your
+                  working tree untouched.
                 </p>
               </Change>
               <Change title={`Opens the “${SETUP_PR_TITLE}” pull request`}>
                 <p className={dialogChangeTextClass}>
-                  The wizard asks before changing settings or agent rules. Nothing runs until you
-                  merge and connect an agent.
+                  Asks before changing settings or agent rules. Nothing runs until you merge the PR
+                  and connect an agent.
                 </p>
                 {hasOpenedManual && <SetupFiles owner={repo.owner} repo={repo.name} />}
               </Change>

@@ -798,7 +798,12 @@ export const propose = Effect.fn('setup.propose')(function* (
     title: finalProposal.title,
     body: finalProposal.body,
   });
-  if (!(yield* Prompt.Confirm({ message: `Open this pull request on ${repoFullName}?` }))) {
+  if (
+    !(yield* Prompt.Confirm({
+      message: `Open this pull request on ${repoFullName}?`,
+      initial: true,
+    }))
+  ) {
     yield* Console.log('Nothing was pushed.');
     return { _tag: 'Declined' } satisfies ProposalOutcome;
   }

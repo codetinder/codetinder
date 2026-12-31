@@ -625,6 +625,24 @@ describe('pull requests', () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect('adds eyes reactions to pull requests and comments', () => {
+    const { github, layer } = withClient({
+      'POST /repos/acme/web/issues/5/reactions': { status: 201, json: { id: 1 } },
+      'POST /repos/acme/web/issues/comments/8/reactions': { status: 200, json: { id: 2 } },
+    });
+    return Effect.gen(function* () {
+      const client = yield* GitHubClient;
+      yield* client.addIssueReaction({ ...repository, prNumber: 5, content: 'eyes' });
+      yield* client.addIssueCommentReaction({ ...repository, commentId: 8, content: 'eyes' });
+      expect(github.bodies('POST /repos/acme/web/issues/5/reactions')).toEqual([
+        { content: 'eyes' },
+      ]);
+      expect(github.bodies('POST /repos/acme/web/issues/comments/8/reactions')).toEqual([
+        { content: 'eyes' },
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
 });
 
 const commitRoutes = {

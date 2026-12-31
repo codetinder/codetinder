@@ -50,13 +50,16 @@ export const RemoveProjectDialog = ({
   }, [isSetupOpen, isClosed, onOpenChange]);
 
   const failure = AsyncResult.builder(result)
-    .onErrorTag('UnauthorizedError', () => 'GitHub signed you out. Sign in again, then close it.')
+    .onErrorTag(
+      'UnauthorizedError',
+      () => 'Your session expired. Sign in again to close the setup PR.',
+    )
     .onErrorTag(
       'ForbiddenError',
       () => `You need push access to ${repo.fullName} to close the setup PR.`,
     )
     .onErrorTag(['ConflictError', 'NotFoundError'], ({ message }) => message)
-    .onFailure(() => "GitHub didn't answer this time. Try closing the setup PR again.")
+    .onFailure(() => "Couldn't close the setup PR because GitHub didn't respond. Try again.")
     .orNull();
 
   return (
@@ -113,10 +116,10 @@ export const RemoveProjectDialog = ({
             </>
           ) : (
             <>
-              Past rounds stay on codetinder.dev. Use Remove credential on the repo page, or delete{' '}
+              Past rounds stay on codetinder.dev. To disconnect your agent, use Remove credential on
+              the repo page or delete{' '}
               <code className={dialogCodeClass}>{REPO_PRIVATE_KEY_SECRET_NAME}</code> in GitHub
-              Secrets to make it unreadable (revoke the underlying token with your provider if
-              needed).
+              Secrets, and revoke the token with your provider if needed.
             </>
           )}
         </p>
@@ -135,7 +138,7 @@ export const RemoveProjectDialog = ({
               disabled={isClosing}
               onClick={() => onOpenChange(false)}
             >
-              Cancel
+              Keep setup PR
             </button>
             <button
               type="button"

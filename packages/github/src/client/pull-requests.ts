@@ -143,6 +143,14 @@ export type PullRequestsMethods = {
   readonly updateIssueComment: (
     comment: RepoAccess & { readonly commentId: number; readonly body: string },
   ) => Effect.Effect<Option.Option<{ readonly url: string }>, GitHubError>;
+  /** Adds a reaction (e.g. `eyes`) to a pull request / issue; idempotent on GitHub. */
+  readonly addIssueReaction: (
+    reaction: PrAccess & { readonly content: 'eyes' },
+  ) => Effect.Effect<void, GitHubError>;
+  /** Adds a reaction (e.g. `eyes`) to an issue/PR comment; idempotent on GitHub. */
+  readonly addIssueCommentReaction: (
+    reaction: RepoAccess & { readonly commentId: number; readonly content: 'eyes' },
+  ) => Effect.Effect<void, GitHubError>;
   /** Closes an open pull request without merging it. */
   readonly closePullRequest: (pullRequest: PrAccess) => Effect.Effect<void, GitHubError>;
 };
@@ -337,6 +345,32 @@ export const pullRequests = (
     }) {
       const updated = yield* patchComment(repository, commentId, body);
       return Option.map(updated, ({ html_url }) => ({ url: html_url }));
+    }),
+
+    addIssueReaction: Effect.fn('GitHubClient.addIssueReaction')(function* ({
+      prNumber,
+      content,
+      ...repository
+    }) {
+      yield* api.noContent(
+        repository.token,
+        HttpClientRequest.post(`${repoPath(repository)}/issues/${prNumber}/reactions`).pipe(
+          HttpClientRequest.bodyJsonUnsafe({ content }),
+        ),
+      );
+    }),
+
+    addIssueCommentReaction: Effect.fn('GitHubClient.addIssueCommentReaction')(function* ({
+      commentId,
+      content,
+      ...repository
+    }) {
+      yield* api.noContent(
+        repository.token,
+        HttpClientRequest.post(
+          `${repoPath(repository)}/issues/comments/${commentId}/reactions`,
+        ).pipe(HttpClientRequest.bodyJsonUnsafe({ content })),
+      );
     }),
 
     closePullRequest: Effect.fn('GitHubClient.closePullRequest')(function* ({

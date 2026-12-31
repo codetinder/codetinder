@@ -98,6 +98,9 @@ describe('POST /api/ci/claims', () => {
     expect(claimsTable(world)).toMatchObject([
       { project_id: 'gh:42', head_sha: headSha, run_id: RUN_A, workflow_run_id: '9001' },
     ]);
+    expect(world.github.reactions).toEqual([
+      { id: 2000, target: 'issue', targetId: prNumber, content: 'eyes' },
+    ]);
   });
 
   it('gives a commit to one run, and the same answer to its owner asking again', async () => {
@@ -107,10 +110,56 @@ describe('POST /api/ci/claims', () => {
       world.asRun({ run_id })('POST', '/api/ci/claims', { prNumber, runId, event: 'pull_request' });
     const answers = await Promise.all([claim(RUN_A, '1'), claim(RUN_B, '2')]);
     expect(answers.map(({ body }) => body._tag).toSorted()).toEqual(['Busy', 'Claimed']);
+    // Only the winning run reacts; Busy adds no reaction.
+    expect(world.github.reactions).toHaveLength(1);
     const isAWinner = answers[0]?.body._tag === 'Claimed';
     const again = await (isAWinner ? claim(RUN_A, '1') : claim(RUN_B, '2'));
     expect(again.body._tag).toBe('Claimed');
     expect(world.count('claims')).toBe(1);
+  });
+
+  it('still claims cleanly when posting the eyes reaction fails with 500', async () => {
+    const world = testWorld();
+    const { prNumber } = withPullRequest(world);
+    world.github.state.interceptors.set(`POST /repos/acme/web/issues/${prNumber}/reactions`, () =>
+      Response.json({ message: 'Internal Server Error' }, { status: 500 }),
+    );
+    const claimed = await world.asRun()('POST', '/api/ci/claims', {
+      prNumber,
+      runId: RUN_A,
+      event: 'pull_request',
+    });
+    expect(claimed).toMatchObject({ status: 200, body: { _tag: 'Claimed', prNumber } });
+    expect(world.github.reactions).toEqual([]);
+    expect(
+      world.logs.some(
+        line => line.level === 'Warn' && line.message === 'failed to add eyes reaction',
+      ),
+    ).toBe(true);
+  });
+
+  it('still claims cleanly when posting the eyes reaction times out', async () => {
+    const world = testWorld();
+    const { prNumber } = withPullRequest(world);
+    world.github.state.interceptors.set(
+      `POST /repos/acme/web/issues/${prNumber}/reactions`,
+      () => new Promise<Response>(() => undefined),
+    );
+    const pending = world.asRun()('POST', '/api/ci/claims', {
+      prNumber,
+      runId: RUN_A,
+      event: 'pull_request',
+    });
+    await world.waitForSleeps(1, '3 seconds');
+    await world.advance('3 seconds');
+    const claimed = await pending;
+    expect(claimed).toMatchObject({ status: 200, body: { _tag: 'Claimed', prNumber } });
+    expect(world.github.reactions).toEqual([]);
+    expect(
+      world.logs.some(
+        line => line.level === 'Warn' && line.message === 'failed to add eyes reaction',
+      ),
+    ).toBe(true);
   });
 
   it('goes to another run once the one holding it is 81 minutes gone', async () => {
@@ -141,6 +190,7 @@ describe('POST /api/ci/claims', () => {
     });
     expect(ended.status).toBe(204);
     expect((await claim(RUN_B, '2')).body._tag).toBe('Tried');
+    expect(world.github.reactions).toHaveLength(1);
     expect((await claim(RUN_B, '1')).body._tag).toBe('Claimed');
   });
 
@@ -156,6 +206,7 @@ describe('POST /api/ci/claims', () => {
     });
     world.github.push('feature/x', { 'src/sum.ts': 'const sum = () => 9;\n' });
     expect((await claim()).body).toMatchObject({ _tag: 'QuotaExceeded' });
+    expect(world.github.reactions).toHaveLength(1);
     expect(world.count('claims')).toBe(1);
     await world.advance('1 day');
     expect((await claim()).body._tag).toBe('Claimed');
@@ -180,6 +231,7 @@ describe('POST /api/ci/claims', () => {
     expect(body.reason).toContain(reason);
     expect(world.count('claims')).toBe(0);
     expect(world.github.comments).toEqual([]);
+    expect(world.github.reactions).toEqual([]);
   });
 
   it('skips a run for no pull request, or one that doesn’t exist', async () => {
@@ -229,10 +281,14 @@ describe('a /codetinder round comment', () => {
       event: 'pull_request',
     });
     expect(automatic.body).toEqual({ _tag: 'HasRound', roundId });
+    const reactionsBeforeComment = world.github.reactions.length;
 
     const { id: commentId } = world.github.comment(prNumber, '/codetinder round');
     const asked = await commented(world, { prNumber, commentId, runId: RUN_B });
     expect(asked).toMatchObject({ _tag: 'Claimed', isFresh: true, replacedRoundId: roundId });
+    expect(world.github.reactions.slice(reactionsBeforeComment)).toEqual([
+      { id: 2001, target: 'comment', targetId: commentId, content: 'eyes' },
+    ]);
     // Another run of the same comment, after the first gave up.
     await world.asRun()('POST', '/api/ci/claims/end', {
       prNumber,
@@ -241,6 +297,7 @@ describe('a /codetinder round comment', () => {
     });
     const duplicate = { prNumber, commentId, runId: RUN_A, workflowRunId: '3' };
     expect((await commented(world, duplicate))._tag).toBe('Tried');
+    expect(world.github.reactions).toHaveLength(reactionsBeforeComment + 1);
     // The replaced round is still there for those who have its link.
     expect(world.count('rounds')).toBe(1);
   });
@@ -267,6 +324,7 @@ describe('a /codetinder round comment', () => {
     expect(body.reason).toContain(reason);
     expect(world.count('claims')).toBe(0);
     expect(world.github.comments.filter(({ appId }) => appId !== null)).toEqual([]);
+    expect(world.github.reactions).toEqual([]);
   });
 
   it('is ignored on another pull request than the run says, when it is gone, or when it isn’t named', async () => {
@@ -297,6 +355,7 @@ describe('a /codetinder round comment', () => {
     const botComments = world.github.comments.filter(({ appId }) => appId !== null);
     expect(botComments).toHaveLength(1);
     expect(botComments[0]?.body).toContain('forks');
+    expect(botComments[0]?.body).not.toContain('@codetinder round');
   });
 });
 
@@ -490,9 +549,7 @@ describe('POST /api/ci/rounds', () => {
 
     const createdWithoutCommand = await second.create();
     expect(createdWithoutCommand.status).toBe(200);
-    expect(withoutCommandWorld.github.comments[0]?.body).toContain(
-      "no targeted tests ran; your repository's CI runs full checks on the proposal PR",
-    );
+    expect(withoutCommandWorld.github.comments[0]?.body).toContain('(no targeted tests ran)');
   });
 });
 

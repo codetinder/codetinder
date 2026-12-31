@@ -54,20 +54,27 @@ const makeList = (name = 'shop'): ListReposSuccess => ({
 
 const makeDetail = (
   name = 'shop',
-  overrides: Partial<RepoDetailSuccess> = {},
+  overrides: {
+    readonly repo?: Partial<ReturnType<typeof makeRepo>>;
+    readonly principles?: RepoDetailSuccess['principles'];
+    readonly recentRounds?: RepoDetailSuccess['recentRounds'];
+  } = {},
 ): RepoDetailSuccess => ({
-  repo: makeRepo({ name, fullName: `octo/${name}` }),
-  principles: { _tag: 'Missing' },
-  recentRounds: [],
-  ...overrides,
+  repo: makeRepo({ name, fullName: `octo/${name}`, ...overrides.repo }),
+  principles: overrides.principles ?? { _tag: 'Missing' },
+  recentRounds: overrides.recentRounds ?? [],
 });
 
 describe('repoCache', () => {
+  it('uses cache version 2 so pre-v2 snapshots are invalidated', () => {
+    expect(CACHE_VERSION).toBe(2);
+  });
+
   it('round-trips repos and case-insensitive repo details per user', () => {
     const storage = makeMemoryStorage();
     const list = makeList('shop');
     const detail = makeDetail('shop', {
-      agentAuth: { agent: 'claude', updatedAt: '2026-12-04T12:00:00.000Z' },
+      repo: { agentAuth: { agent: 'claude', updatedAt: '2026-12-04T12:00:00.000Z' } },
     });
 
     writeCachedRepos(ADA, list, storage);
@@ -97,7 +104,7 @@ describe('repoCache', () => {
   it('clears another user and old-version entries on user switch while leaving unrelated keys alone', () => {
     const storage = makeMemoryStorage();
     storage.setItem('unrelated-pref', 'keep-me');
-    storage.setItem('codetinder:cache:v0:gh:1:repos', '{"legacy":true}');
+    storage.setItem('codetinder:cache:v1:gh:1:repos', '{"legacy":true}');
     reconcileCacheUser(ADA, storage);
     writeCachedRepos(ADA, makeList('ada-repo'), storage);
     writeCachedRepoDetail(
@@ -112,7 +119,7 @@ describe('repoCache', () => {
     expect(readActiveCacheUser(storage)).toBe(BOB);
     expect(readCachedRepos(ADA, storage)).toBeUndefined();
     expect(readCachedRepoDetail(ADA, { owner: 'octo', repo: 'ada-repo' }, storage)).toBeUndefined();
-    expect(storage.getItem('codetinder:cache:v0:gh:1:repos')).toBeNull();
+    expect(storage.getItem('codetinder:cache:v1:gh:1:repos')).toBeNull();
     expect(storage.getItem('unrelated-pref')).toBe('keep-me');
   });
 

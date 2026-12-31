@@ -19,6 +19,7 @@ import { assert, describe, it } from '@effect/vitest';
 import * as DateTime from 'effect/DateTime';
 import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as FileSystem from 'effect/FileSystem';
 import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
@@ -251,31 +252,38 @@ const CODEX = pick('codex', 'subscription');
 const YES_AND_OPEN = ['y', ''];
 
 describe('connecting an agent', () => {
-  it.effect('shows the whole plan first, and does none of it when declined', () =>
+  it.effect('shows the whole plan first, defaults to yes, and does none of it when declined', () =>
     Effect.gen(function* () {
       const publicKey = yield* deriveRepoPublicKey(REPO_PRIVATE_KEY);
-      // Enter alone is a no, too.
-      for (const answer of ['n', '']) {
-        const { exit, output, ran, requests } = yield* connect({
-          typed: [...CLAUDE, answer],
-          env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
-        });
-        assert.strictEqual(exit._tag, 'Success');
-        for (const text of [
-          'Repository:  ada/engine',
-          `Agent:       ${AGENT_PROVIDERS.claude.label}, by subscription`,
-          `Public key:  ${publicKey} (origin/main)`,
-          "encrypted on this computer with the repository's public key",
-          'Only the ciphertext is uploaded to https://codetinder.dev',
-          `${REPO_PRIVATE_KEY_SECRET_NAME} in GitHub Secrets stays unchanged.`,
-          '(y/N)',
-          'Nothing was set.',
-        ]) {
-          assert.include(output, text);
-        }
-        assert.deepStrictEqual(requests, []);
-        assert.deepStrictEqual(ran, []);
+      const declined = yield* connect({
+        typed: [...CLAUDE, 'n'],
+        env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+      });
+      assert.deepStrictEqual(declined.exit, Exit.succeed(false));
+      for (const text of [
+        'Repository:  ada/engine',
+        `Agent:       ${AGENT_PROVIDERS.claude.label}, by subscription`,
+        `Public key:  ${publicKey} (origin/main)`,
+        "encrypted on this computer with the repository's public key",
+        'Only the ciphertext is uploaded to https://codetinder.dev',
+        `${REPO_PRIVATE_KEY_SECRET_NAME} in GitHub Secrets stays unchanged.`,
+        '(Y/n)',
+        'Nothing was set.',
+      ]) {
+        assert.include(declined.output, text);
       }
+      assert.deepStrictEqual(declined.requests, []);
+      assert.deepStrictEqual(declined.ran, []);
+
+      // Enter accepts the default confirmation and proceeds to approval.
+      const accepted = yield* connect({
+        typed: [...CLAUDE, '', ''],
+        env: { [CLAUDE_SECRET]: CLAUDE_TOKEN },
+      });
+      assert.deepStrictEqual(accepted.exit, Exit.succeed(true));
+      assert.include(accepted.output, '(Y/n)');
+      assert.strictEqual(accepted.requests.length, 2);
+      assert.deepStrictEqual(accepted.opened, [APPROVE_URL]);
     }),
   );
 
@@ -285,7 +293,7 @@ describe('connecting an agent', () => {
         typed: [...CLAUDE, ...YES_AND_OPEN],
         env: { [CLAUDE_SECRET]: `${CLAUDE_TOKEN}\n` },
       });
-      assert.strictEqual(exit._tag, 'Success');
+      assert.deepStrictEqual(exit, Exit.succeed(true));
       assert.deepStrictEqual(yield* readStored(requests, REPO_PRIVATE_KEY), {
         repoFullName: 'ada/engine',
         agent: 'claude',
@@ -304,7 +312,10 @@ describe('connecting an agent', () => {
       assert.include(output, `Approve in browser: ${APPROVE_URL}`);
       assert.include(output, '(Expires in 10 minutes. Confirm the code matches');
       assert.include(output, 'Waiting for approval...');
-      assert.include(output, "Approved: CodeTinder runs Claude on ada/engine's");
+      assert.include(
+        output,
+        "Approved: encrypted Claude credential saved for ada/engine. Merge your setup PR if it's still open, then open a pull request or comment `@codetinder round`.",
+      );
       assert.deepStrictEqual(opened, [APPROVE_URL]);
     }),
   );

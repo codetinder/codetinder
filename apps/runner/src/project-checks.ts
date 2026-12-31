@@ -15,6 +15,14 @@ export const STAGE_FAILURE: Readonly<Record<EnvironmentFailure['stage'], string>
   tests: 'the tests fail in this job before any change',
 };
 
+export const formatInstallSkippedNotice = ({ exitCode, diagnosis }: EnvironmentFailure): string => {
+  if (exitCode !== undefined) {
+    return `Install failed (exit ${exitCode}); continuing without targeted tests`;
+  }
+  const outcome = diagnosis._tag === 'TimedOut' ? 'timed out' : 'failed';
+  return `Install ${outcome}; continuing without targeted tests`;
+};
+
 /** A check stopped at its deadline. Mostly the tests running long; close enough to say so. */
 export const PAST_DEADLINE: EnvironmentFailure = {
   stage: 'tests',

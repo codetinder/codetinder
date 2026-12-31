@@ -34,18 +34,18 @@ import { propose, type SetupAction } from './setup';
 import { withSpinner } from './spinner';
 
 /** Has the developer pick what to run next, or nothing. */
-const choose = Effect.fn('wizard.choose')(function* <E, R>(
+const choose = Effect.fn('wizard.choose')(function* <A, E, R>(
   message: string,
-  choices: readonly { readonly title: string; readonly run: Effect.Effect<void, E, R> }[],
+  choices: readonly { readonly title: string; readonly run: Effect.Effect<A, E, R> }[],
 ) {
-  const run = yield* Prompt.Select<Effect.Effect<void, E, R>>({
+  const run = yield* Prompt.Select<Effect.Effect<A | undefined, E, R>>({
     message,
     choices: [
       ...choices.map(choice => ({ title: choice.title, value: choice.run })),
-      { title: 'Quit', value: Console.log('Nothing was changed.') },
+      { title: 'Quit', value: Effect.as(Console.log('Nothing was changed.'), undefined) },
     ],
   });
-  yield* run;
+  return yield* run;
 });
 
 export const askForRepo = (message: string) =>
@@ -67,7 +67,7 @@ export const connectWithPastedKey = Effect.fn('wizard.connectWithPastedKey')(fun
         Effect.mapError(() => 'Paste the whole key: "v1." and 43 characters, without the quotes'),
       ),
   });
-  yield* connectAgent({ repo, publicKey, publicKeySource: 'pasted' });
+  return yield* connectAgent({ repo, publicKey, publicKeySource: 'pasted' });
 });
 
 type PartialState = Extract<RemoteState, { readonly _tag: 'Partial' }>;
@@ -109,18 +109,25 @@ const proposeAndConnect = Effect.fn('wizard.proposeAndConnect')(function* (
   if (outcome._tag === 'Declined' || action === 'uninstall') return;
   const shouldRemindAppInstall = action === 'setup' && (outcome._tag === 'Pushed' || isFirstSetup);
   if (outcome._tag === 'BranchExists') {
-    if (outcome.hasNewKey) {
-      yield* Console.log(
+    const isConnected = yield* (() => {
+      if (!outcome.hasNewKey) return Effect.succeed(false);
+      return Console.log(
         `\nIf ${outcome.branch}'s private key is already saved in GitHub Secrets, you can connect a coding agent before it is merged using the publicKey in:\nhttps://github.com/${repo}/blob/${outcome.branch}/${PROJECT_CONFIG_PATH}\nOtherwise delete that branch with \`git push ${name} --delete ${outcome.branch}\` and run \`${WIZARD_COMMAND}\` again.\n`,
+      ).pipe(
+        Effect.andThen(
+          choose('What next?', [
+            {
+              title: 'Connect a coding agent now (paste publicKey)',
+              run: connectWithPastedKey(repo),
+            },
+          ]),
+        ),
+        Effect.map(connected => connected === true),
       );
-      yield* choose('What next?', [
-        {
-          title: 'Connect a coding agent now (paste publicKey)',
-          run: connectWithPastedKey(repo),
-        },
-      ]);
+    })();
+    if (shouldRemindAppInstall && !isConnected) {
+      yield* Console.log(`\n${appInstallReminder(repo)}`);
     }
-    if (shouldRemindAppInstall) yield* Console.log(`\n${appInstallReminder(repo)}`);
     return;
   }
   const { publicKey, hasNewKey, isKeyReplaced, branch, baseBranch } = outcome;
@@ -132,19 +139,24 @@ const proposeAndConnect = Effect.fn('wizard.proposeAndConnect')(function* (
     return;
   }
   // An agent that is connected already stays so through an update.
-  if (hasNewKey || isFirstSetup) {
-    if (!(yield* Prompt.Confirm({ message: 'Connect a coding agent now?', initial: true }))) {
-      const later = yield* describeLater({ remote, publicKey, hasNewKey, isKeyReplaced });
-      yield* Console.log(`\n${later}`);
-    } else {
-      yield* connectAgent({
-        repo,
-        publicKey,
-        publicKeySource: hasNewKey ? `new, on ${branch}` : `${name}/${baseBranch}`,
-      });
-    }
+  if (!(hasNewKey || isFirstSetup)) {
+    if (shouldRemindAppInstall) yield* Console.log(`\n${appInstallReminder(repo)}`);
+    return;
   }
-  if (shouldRemindAppInstall) yield* Console.log(`\n${appInstallReminder(repo)}`);
+  if (!(yield* Prompt.Confirm({ message: 'Connect a coding agent now?', initial: true }))) {
+    const later = yield* describeLater({ remote, publicKey, hasNewKey, isKeyReplaced });
+    yield* Console.log(`\n${later}`);
+    if (shouldRemindAppInstall) yield* Console.log(`\n${appInstallReminder(repo)}`);
+    return;
+  }
+  const isConnected = yield* connectAgent({
+    repo,
+    publicKey,
+    publicKeySource: hasNewKey ? `new, on ${branch}` : `${name}/${baseBranch}`,
+  });
+  if (shouldRemindAppInstall && !isConnected) {
+    yield* Console.log(`\n${appInstallReminder(repo)}`);
+  }
 });
 
 const menuMessage = ({ repoFullName }: GitHubRemote) =>
@@ -152,7 +164,7 @@ const menuMessage = ({ repoFullName }: GitHubRemote) =>
 
 const pasteKeyChoice = ({ repoFullName }: GitHubRemote) => ({
   title: 'Connect a coding agent (paste publicKey)',
-  run: connectWithPastedKey(repoFullName),
+  run: connectWithPastedKey(repoFullName).pipe(Effect.asVoid),
 });
 
 const updateChoice = (remote: GitHubRemote) => ({
@@ -199,7 +211,11 @@ const offerChanges = Effect.fn('wizard.offerChanges')(function* (
   yield* choose(menuMessage(remote), [
     {
       title: 'Connect or switch coding agent',
-      run: connectAgent({ repo: remote.repoFullName, publicKey, publicKeySource: refLabel }),
+      run: connectAgent({
+        repo: remote.repoFullName,
+        publicKey,
+        publicKeySource: refLabel,
+      }).pipe(Effect.asVoid),
     },
     updateChoice(remote),
     { title: 'Rotate encryption key', run: proposeAndConnect(remote, 'rotate-key') },
@@ -284,7 +300,9 @@ const startElsewhere = Effect.fn('wizard.startElsewhere')(function* (
   yield* choose('What would you like to do?', [
     {
       title: 'Connect a coding agent (enter repo and public key)',
-      run: Effect.flatMap(askForRepo('GitHub repository (owner/repo)'), connectWithPastedKey),
+      run: Effect.flatMap(askForRepo('GitHub repository (owner/repo)'), repo =>
+        connectWithPastedKey(repo).pipe(Effect.asVoid),
+      ),
     },
     ...(Arr.isReadonlyArrayNonEmpty(otherRemotes)
       ? [

@@ -41,18 +41,18 @@ export const NoRequest = ({ appInstallUrl }: { readonly appInstallUrl?: string }
   const navigate = useNavigate();
   if (appInstallUrl === undefined) {
     return (
-      <DeadEnd title="No upload request here">
+      <DeadEnd title="Approval link not found">
         <InlineCode
-          markdown={`It may have expired, or its repo is one your GitHub account or CodeTinder's GitHub App can't open. Check both, then run \`${WIZARD_CONNECT_AGENT_COMMAND}\` again.`}
+          markdown={`This link may have expired, or you or the CodeTinder GitHub App can't access its repo. Check access, then run \`${WIZARD_CONNECT_AGENT_COMMAND}\` again.`}
         />
       </DeadEnd>
     );
   }
   return (
-    <NoticeFrame title="No upload request here">
+    <NoticeFrame title="Approval link not found">
       <p className="max-w-[34ch] text-[1.1rem] text-pretty text-ink-soft">
         <InlineCode
-          markdown={`It may have expired, or it may belong to a private repo without CodeTinder's GitHub App installed yet. Install the App and switch back to this tab, or run \`${WIZARD_CONNECT_AGENT_COMMAND}\` again.`}
+          markdown={`This link may have expired, or the CodeTinder GitHub App isn't installed on this repo yet. Install the App and return to this tab, or run \`${WIZARD_CONNECT_AGENT_COMMAND}\` again.`}
         />
       </p>
       <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
@@ -90,9 +90,9 @@ const UnresolvedRequest = () => {
 };
 
 export const NoWriteAccess = () => (
-  <DeadEnd title="Write access needed">
-    Saving a repo's agent credential takes write access on GitHub. Ask a repo admin for it, then
-    come back.
+  <DeadEnd title="Push access needed">
+    Connecting an agent requires push access to this repo on GitHub. Ask a repo admin for access,
+    then try again.
   </DeadEnd>
 );
 
@@ -143,7 +143,7 @@ const RequestRead = ({ id }: { readonly id: AgentAuthRequestId }) => {
             title="Couldn't load the request"
             action={{ label: 'Try again', onClick: () => window.location.reload() }}
           >
-            CodeTinder or GitHub didn't answer this time.
+            Couldn't reach GitHub.
           </PageNotice>
         </Failure>
       ) : (

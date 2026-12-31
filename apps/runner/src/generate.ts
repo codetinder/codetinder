@@ -17,6 +17,7 @@ import {
   type EnvironmentFailure,
   freshnessShortfall,
   generateTask,
+  isTypeScriptFile,
   locateSnippet,
   MAX_AGENT_TEST_COMMAND_LENGTH,
   MIN_ROUND_CARDS,
@@ -43,6 +44,7 @@ import { AgentDriver } from './agent';
 import { resolveAgentTestCommand } from './agent-test-command';
 import { accepted, askWithCorrection, type Checked, rejected } from './answer';
 import {
+  formatInstallSkippedNotice,
   makeProjectChecks,
   PAST_DEADLINE,
   type ProjectChecks,
@@ -177,8 +179,10 @@ const checkAnswer = Effect.fn('generate.checkAnswer')(function* ({
     );
   }
 
-  const installFailure = yield* checks.install;
-  if (installFailure !== undefined) return accepted(skippedForEnvironment(installFailure));
+  if (isTypeScriptFile(answer.target.file)) {
+    const installFailure = yield* checks.install;
+    if (installFailure !== undefined) return accepted(skippedForEnvironment(installFailure));
+  }
 
   const typechecked = yield* typecheck(checks.sandbox, answer);
   if (typechecked._tag === 'Skipped') return accepted(skipped(typechecked.reason));
@@ -263,6 +267,8 @@ const testCandidate = Effect.fn('generate.testCandidate')(function* ({
   const { target } = answer;
   const resolveCommand = Effect.gen(function* () {
     if (configuredTest !== undefined) {
+      const installFailure = yield* checks.install;
+      if (installFailure !== undefined) return Result.fail(skippedForEnvironment(installFailure));
       const baselineFailure = yield* checks.testBaseline();
       if (baselineFailure !== undefined) return Result.fail(skippedForEnvironment(baselineFailure));
       return Result.succeed({
@@ -275,6 +281,17 @@ const testCandidate = Effect.fn('generate.testCandidate')(function* ({
     const normalized = normalizeAgentTestCommand(answer.testCommand);
     if (normalized._tag !== 'Command') {
       yield* Console.log('No targeted test command suggested; skipping card tests');
+      return Result.succeed({
+        agentCommand: undefined as string | undefined,
+        usedTestCommand: undefined as string | undefined,
+      });
+    }
+    const installFailure = yield* checks.install;
+    if (installFailure !== undefined) {
+      if (isTypeScriptFile(target.file)) {
+        return Result.fail(skippedForEnvironment(installFailure));
+      }
+      yield* Console.log(formatInstallSkippedNotice(installFailure));
       return Result.succeed({
         agentCommand: undefined as string | undefined,
         usedTestCommand: undefined as string | undefined,

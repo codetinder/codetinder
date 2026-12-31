@@ -33,7 +33,7 @@ export const ProjectList = ({ repos }: { readonly repos: readonly RepoSummary[] 
           </a>
           <ProjectStatus repo={repo} className="mt-[0.45rem]" />
         </div>
-        <ProjectCallToAction repo={repo} />
+        <ProjectCallToAction repo={repo} showConnectAction />
       </li>
     ))}
   </ul>

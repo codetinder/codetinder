@@ -544,7 +544,43 @@ describe('generate', () => {
         const [nullRound] = multilineFirst.server.bodiesOf('POST /api/ci/rounds');
         assert.isFalse(Object.hasOwn(Object(nullRound), 'testCommand'));
         assert.strictEqual(Object(nullRound).round.cards.length, 4);
-        assert.deepStrictEqual(multilineFirst.log, ['install']);
+        assert.deepStrictEqual(multilineFirst.log, ['']);
+      }),
+  );
+
+  it.live(
+    'skips install for a non-TypeScript file when testCommand is null, even if install fails',
+    () =>
+      Effect.gen(function* () {
+        const { result, server, log } = yield* runGenerate({
+          config: { install: 'echo install >> "$LOG"; exit 4', test: undefined },
+          replies: [answer(CARDS, {}, { testCommand: null })],
+        });
+        assert.strictEqual(result._tag, 'Success');
+        assert.deepStrictEqual(server.bodiesOf('POST /api/ci/rounds/skip'), []);
+        const [created] = server.bodiesOf('POST /api/ci/rounds');
+        assert.isFalse(Object.hasOwn(Object(created), 'testCommand'));
+        assert.strictEqual(Object(created).round.cards.length, 4);
+        assert.deepStrictEqual(log, ['']);
+      }),
+  );
+
+  it.live(
+    'continues untested for a non-TypeScript file when install fails for an agent-suggested testCommand',
+    () =>
+      Effect.gen(function* () {
+        const { result, server, prompts, log, output } = yield* runGenerate({
+          config: { install: 'echo install >> "$LOG"; exit 4', test: undefined },
+          replies: [answer(CARDS, {}, { testCommand: 'npm test' })],
+        });
+        assert.strictEqual(result._tag, 'Success');
+        assert.strictEqual(prompts.length, 1);
+        assert.deepStrictEqual(server.bodiesOf('POST /api/ci/rounds/skip'), []);
+        const [created] = server.bodiesOf('POST /api/ci/rounds');
+        assert.isFalse(Object.hasOwn(Object(created), 'testCommand'));
+        assert.strictEqual(Object(created).round.cards.length, 4);
+        assert.deepStrictEqual(log, ['install']);
+        assert.include(output, 'Install failed (exit 4); continuing without targeted tests');
       }),
   );
 

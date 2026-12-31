@@ -37,7 +37,10 @@ export const RemoveCredentialDialog = ({
   }, [isRemoved, onOpenChange]);
 
   const failure = AsyncResult.builder(result)
-    .onErrorTag('UnauthorizedError', () => 'GitHub signed you out. Sign in again, then remove it.')
+    .onErrorTag(
+      'UnauthorizedError',
+      () => 'Your session expired. Sign in again to remove the credential.',
+    )
     .onErrorTag(
       'ForbiddenError',
       () => `You need push access to ${repo.fullName} to remove the credential.`,
@@ -47,10 +50,10 @@ export const RemoveCredentialDialog = ({
     .orNull();
 
   return (
-    <Modal {...modal} title="Remove stored credential?" isBusy={isRemoving}>
+    <Modal {...modal} title="Remove agent credential?" isBusy={isRemoving}>
       <div className={dialogBodyClass}>
         <p className={cn(dialogChangeTextClass, 'mb-4')}>
-          Deletes the encrypted credential and any pending uploads for {repo.fullName} from
+          Removes the encrypted credential and any pending uploads for {repo.fullName} from
           codetinder.dev. CodeTinder won't run until you reconnect an agent with{' '}
           <code className={dialogCodeClass}>{WIZARD_CONNECT_AGENT_COMMAND}</code>.
         </p>
@@ -67,7 +70,7 @@ export const RemoveCredentialDialog = ({
           disabled={isRemoving}
           onClick={() => onOpenChange(false)}
         >
-          Cancel
+          Keep credential
         </button>
         <button
           type="button"

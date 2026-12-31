@@ -545,7 +545,7 @@ export const assertConnected = Effect.fn(function* (
   });
   assert.include(
     output,
-    `Approved: CodeTinder runs ${AGENT_PROVIDERS.claude.shortName} on ${repoFullName}`,
+    `Approved: encrypted ${AGENT_PROVIDERS.claude.shortName} credential saved for ${repoFullName}. Merge your setup PR if it's still open, then open a pull request or comment \`@codetinder round\`.`,
   );
   assert.strictEqual(opened.at(-1), APPROVE_URL);
   assert.notInclude(output, 'api-key-secret');

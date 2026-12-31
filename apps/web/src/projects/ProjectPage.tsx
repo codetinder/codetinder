@@ -18,7 +18,7 @@ const NoMatch = ({ owner, repo }: RepoName) => {
   const navigate = useNavigate();
   return (
     <PageNotice
-      title="Not your match to open"
+      title="Can't open this repo"
       action={{ label: 'Back to your matches', onClick: () => navigate({ to: '/projects' }) }}
     >
       Your GitHub account can't read {owner}/{repo}, or CodeTinder isn't set up on it yet.
@@ -39,9 +39,9 @@ const ProjectRead = ({ owner, repo }: RepoName) => {
   // Read again and unanswered, the last answer stays up, with whatever dialog is open over it.
   const latest = Option.getOrUndefined(AsyncResult.value(result));
   return AsyncResult.builder(result)
-    .onInitial(() => <PageNotice title="Fetching your match…" isWaiting />)
+    .onInitial(() => <PageNotice title="Loading repo…" isWaiting />)
     .onErrorTag('UnauthorizedError', () => (
-      <SignInNotice title="Sign in to see your match">
+      <SignInNotice title="Sign in to view this repo">
         Sign in with GitHub so CodeTinder can check your access to this repo. You'll land right back
         here.
       </SignInNotice>
@@ -57,7 +57,7 @@ const ProjectRead = ({ owner, repo }: RepoName) => {
             title="Couldn't load this repo"
             action={{ label: 'Try again', onClick: () => window.location.reload() }}
           >
-            GitHub didn't answer this time. Nothing changed in the repo.
+            GitHub didn't respond.
           </PageNotice>
         </Failure>
       ) : (

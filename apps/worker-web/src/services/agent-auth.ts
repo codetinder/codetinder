@@ -82,6 +82,10 @@ const StoredAuthSchema = Schema.Struct({
 });
 
 const SummaryRowSchema = Schema.Struct({ agent: AgentNameSchema, updatedAt: Schema.Int });
+const SummaryWithProjectRowSchema = Schema.Struct({
+  projectId: GitHubProjectIdSchema,
+  ...SummaryRowSchema.fields,
+});
 const GenerationRowSchema = Schema.Struct({ generation: AgentAuthGenerationSchema });
 
 const toIso = (epochMs: number) => DateTime.formatIso(DateTime.makeUnsafe(epochMs));
@@ -164,6 +168,9 @@ export class AgentAuth extends Context.Service<
     readonly getSummary: (
       projectId: GitHubProjectId,
     ) => Effect.Effect<Option.Option<RepoAgentAuthSummary>>;
+    readonly listSummaries: (
+      projectIds: readonly GitHubProjectId[],
+    ) => Effect.Effect<ReadonlyMap<GitHubProjectId, RepoAgentAuthSummary>>;
     /**
      * Wipes everything held that was encrypted for the repository's key, so none of it outlives a
      * deleted or replaced `CODETINDER_REPO_PRIVATE_KEY`. A new table of such ciphertext is cleared
@@ -205,6 +212,14 @@ export class AgentAuth extends Context.Service<
         Result: SummaryRowSchema,
         execute: projectId =>
           sql`SELECT agent, updated_at FROM agent_auth WHERE project_id = ${projectId}`,
+      });
+
+      const findSummaries = SqlSchema.findAll({
+        Request: Schema.fromJsonString(Schema.Array(GitHubProjectIdSchema)),
+        Result: SummaryWithProjectRowSchema,
+        execute: projectIdsJson =>
+          sql`SELECT project_id, agent, updated_at FROM agent_auth
+              WHERE project_id IN (SELECT value FROM json_each(${projectIdsJson}))`,
       });
 
       const replaceCiphertext = SqlSchema.findOneOption({
@@ -278,6 +293,19 @@ export class AgentAuth extends Context.Service<
           agent,
           updatedAt: toIso(updatedAt),
         }));
+      });
+
+      const listSummaries = Effect.fn('AgentAuth.listSummaries')(function* (
+        projectIds: readonly GitHubProjectId[],
+      ) {
+        if (projectIds.length === 0) return new Map<GitHubProjectId, RepoAgentAuthSummary>();
+        const rows = yield* findSummaries(projectIds).pipe(Effect.orDie);
+        return new Map(
+          rows.map(({ projectId, agent, updatedAt }) => [
+            projectId,
+            { agent, updatedAt: toIso(updatedAt) },
+          ]),
+        );
       });
 
       const pruneExpiredRequests = Effect.fn('AgentAuth.pruneExpiredRequests')(function* () {
@@ -459,6 +487,7 @@ export class AgentAuth extends Context.Service<
         }),
 
         getSummary,
+        listSummaries,
         pruneExpiredRequests,
       });
     }),

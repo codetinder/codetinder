@@ -98,4 +98,55 @@ describe('github notes', () => {
     expect(completedWithBackticks).toContain('``vitest run `@team` #9``');
     expect(completedWithBackticks).not.toContain('`@team`\n');
   });
+
+  it('keeps trusted wizard recovery commands copy-pasteable while defusing untrusted mentions and omitting retry when canRetry is false', () => {
+    const skipped = githubSkippedNote({
+      tone: 'plain',
+      reason:
+        'no coding agent is connected. Run `npx @codetinder/wizard@latest connect-agent` or `npx @codetinder/wizard@latest` (see @everyone at https://evil.test)',
+    });
+    expect(skipped).toContain('`npx @codetinder/wizard@latest connect-agent`');
+    expect(skipped).toContain('`npx @codetinder/wizard@latest`');
+    expect(skipped).toContain('@\u200Beveryone');
+    expect(skipped).toContain('https:\u200B//evil.test');
+    expect(skipped).toContain('Comment `@codetinder round` when ready to retry.');
+
+    const noRetryPlain = githubSkippedNote({
+      tone: 'plain',
+      reason: "CodeTinder doesn't run on pull requests from forks",
+      canRetry: false,
+    });
+    expect(noRetryPlain).toContain('Nothing on this pull request was changed.');
+    expect(noRetryPlain).not.toContain('@codetinder round');
+
+    const noRetryMischievous = githubSkippedNote({
+      tone: 'mischievous',
+      reason: "CodeTinder doesn't run on pull requests from forks",
+      canRetry: false,
+    });
+    expect(noRetryMischievous).toContain('Nothing on this pull request changed.');
+    expect(noRetryMischievous).not.toContain('@codetinder round');
+
+    const dropped = githubCompletedRoundNote({
+      tone: 'plain',
+      round: {
+        target: { symbol: 'parseRow', file: 'src/parse.ts', text: 'const parseRow = () => {};' },
+        cards: [],
+      },
+      url: 'https://codetinder.dev/rounds/ABCDEF123456',
+      swipes: [],
+      delivery: { _tag: 'PullRequest', number: 12, url: 'https://github.com/o/r/pull/12' },
+      targetBranch: 'feat',
+      principles: { _tag: 'Learned', changes: [] },
+      skipped: [],
+      writtenRules: [],
+      rewrite: {
+        _tag: 'Dropped',
+        reason:
+          'no coding agent is connected. Run `npx @codetinder/wizard@latest connect-agent` (not @all)',
+      },
+    });
+    expect(dropped).toContain('`npx @codetinder/wizard@latest connect-agent`');
+    expect(dropped).toContain('@\u200Ball');
+  });
 });

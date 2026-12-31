@@ -3,11 +3,37 @@ import {
   type RepoSummary,
   RepoSummarySchema,
 } from '@codetinder/api/github';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
 import * as Schema from 'effect/Schema';
+import type { ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 const SHA = Schema.decodeUnknownSync(BrowserRoundDetailSchema.fields.headSha)(
   '0123456789abcdef0123456789abcdef01234567',
 );
+
+/** Renders a component that contains TanStack Router `<Link>`s in Node tests. */
+export const renderWithRouter = async (element: ReactElement): Promise<string> => {
+  const rootRoute = createRootRoute({ component: () => element });
+  const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: '/' });
+  const projectRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/projects/$owner/$repo',
+  });
+  const roundRoute = createRoute({ getParentRoute: () => rootRoute, path: '/rounds/$id' });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute, projectRoute, roundRoute]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  });
+  await router.load();
+  return renderToStaticMarkup(<RouterProvider router={router} />);
+};
 
 /** `octo/shop` as the API describes it, set up and the visitor's to manage unless told otherwise. */
 export const makeRepo = (fields: Partial<RepoSummary> = {}): RepoSummary =>

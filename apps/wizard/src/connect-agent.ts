@@ -107,14 +107,18 @@ export const runConnectAgent = Effect.fn('connectAgent.run')(
     }
     const target = yield* chooseRepo({ repo, remoteName });
     if (publicKey !== undefined) {
-      return yield* connectAgent({
+      yield* connectAgent({
         repo: target.repo,
         publicKey,
         publicKeySource: 'passed via --public-key',
       });
+      return;
     }
     const key = target.remoteName === undefined ? undefined : yield* chooseKey(target.remoteName);
-    if (key === undefined) return yield* connectWithPastedKey(target.repo);
+    if (key === undefined) {
+      yield* connectWithPastedKey(target.repo);
+      return;
+    }
     yield* connectAgent({
       repo: target.repo,
       publicKey: key.publicKey,

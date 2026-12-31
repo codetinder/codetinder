@@ -121,7 +121,7 @@ export const RoundScreen = ({ details }: { readonly details: BrowserRoundDetail 
     if (isSignedOut) {
       return (
         <RoundAlert>
-          GitHub signed you out, so that didn't save. Sign in and pick up here.
+          Your session expired, so that didn't save. Sign in to continue.
           <button
             type="button"
             className={roundNoticeActionClass}
@@ -135,7 +135,7 @@ export const RoundScreen = ({ details }: { readonly details: BrowserRoundDetail 
     if (AsyncResult.isFailure(saveResult)) {
       return (
         <RoundAlert>
-          That swipe didn't save. Swipe on, or try again.
+          That swipe didn't save. Keep swiping, or try again.
           <button type="button" className={roundNoticeActionClass} onClick={() => save(verdicts)}>
             Try again
           </button>

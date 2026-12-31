@@ -179,8 +179,8 @@ export const withConfigPublicKey = (
   return `${JSON.stringify({ ...raw, publicKey }, null, 2)}\n`;
 };
 
-const NOT_UTF8 = "it isn't UTF-8 text, so changing it could garble it";
-const IS_SYMLINK = 'it is a symlink, so CodeTinder leaves the target file untouched';
+const NOT_UTF8 = "it isn't UTF-8 text";
+const IS_SYMLINK = 'it is a symlink';
 
 /**
  * Plans the GitHub setup PR: `.github/workflows/codetinder.yml`, `.codetinder/config.json`, an
@@ -335,7 +335,7 @@ const GITHUB_FILE_PURPOSE: Readonly<Record<string, string>> = {
   [CODETINDER_WORKFLOW_PATH]:
     'GitHub Actions workflow that runs CodeTinder on pull requests (and `@codetinder round` comments) and learns from your swipes when you press **Done**',
   [PROJECT_CONFIG_PATH]:
-    'project settings (install command, proposal mode, tone, optional fixed test command, and repository public key; install is guessed, review and tweak if needed)',
+    'project settings (install command, proposal mode, tone, optional test command, and repository public key; review the detected install command)',
   [PRINCIPLES_PATH]: 'your coding principles document, updated after each swiped round',
 };
 
@@ -350,8 +350,8 @@ const githubFileLine = (file: SetupFile): string => {
 export const setupPullRequestDescription = ({ files, untouched, notices }: SetupPlan): string => {
   const hasAgentRuleChange = files.some(({ path }) => GITHUB_FILE_PURPOSE[path] === undefined);
   const agentRulesStep = hasAgentRuleChange
-    ? `3. If your coding agents also read another rule location (such as \`.cursor/rules/\`, \`.claude/rules/\`, or a separate style guide), add a pointer to \`${PRINCIPLES_PATH}\` there too so every agent reads it before writing code.`
-    : `3. Add a rule pointing your coding agents to \`${PRINCIPLES_PATH}\` wherever this repository keeps agent instructions (for example \`AGENTS.md\`, \`CLAUDE.md\`, \`.cursor/rules/\`, \`.claude/rules/\`, or your code-style guide), telling them to read it before writing or editing code and to flag and offer to update any conflicting style guide.`;
+    ? `3. If your agents also read another rule location (such as \`.cursor/rules/\` or \`.claude/rules/\`), point it at \`${PRINCIPLES_PATH}\` too.`
+    : `3. Point your coding agents at \`${PRINCIPLES_PATH}\` wherever this repository keeps agent rules (such as \`AGENTS.md\`, \`CLAUDE.md\`, \`.cursor/rules/\`, or \`.claude/rules/\`).`;
   return `💘 **Ready to teach your agents some taste?**
 
 Merging this pull request connects CodeTinder to this repository. Here is what it adds:
@@ -365,8 +365,8 @@ ${[
 ${notices.map(notice => `\nℹ️ ${notice}\n`).join('')}
 ### Next steps (one time)
 
-1. Install the [CodeTinder GitHub App](${CODETINDER_GITHUB_APP_URL}) on this repository if it isn't installed already (it does not request \`secrets\` or \`workflows\` write access).
-2. Connect your coding agent if you haven't already in the wizard (your credential is encrypted locally with this repository's public key; \`${REPO_PRIVATE_KEY_SECRET_NAME}\` lives only in GitHub Secrets, so \`codetinder.dev\` stores only ciphertext):
+1. Install the [CodeTinder GitHub App](${CODETINDER_GITHUB_APP_URL}) on this repository if you haven't yet (it doesn't request \`secrets\` or \`workflows\` write access).
+2. Connect your coding agent if you haven't already (encrypted locally with this repository's public key; \`${REPO_PRIVATE_KEY_SECRET_NAME}\` stays in GitHub Secrets):
 
 \`\`\`sh
 ${WIZARD_CONNECT_AGENT_COMMAND}
@@ -374,7 +374,7 @@ ${WIZARD_CONNECT_AGENT_COMMAND}
 
 ${agentRulesStep}
 
-Once this PR is merged, the [CodeTinder GitHub App](${CODETINDER_GITHUB_APP_URL}) is installed, and \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is set, every new pull request (or any \`@codetinder round\` comment) will deal cards to swipe!
+Once this PR is merged, the GitHub App is installed, \`${REPO_PRIVATE_KEY_SECRET_NAME}\` is set, and a coding agent is connected, every new pull request (or \`@codetinder round\` comment) will deal cards to swipe.
 `;
 };
 
@@ -411,7 +411,7 @@ Merging this pull request removes CodeTinder's automation from this repository:
 
 ${filesToDelete.map(path => `- Deletes \`${path}\``).join('\n')}
 
-Your \`${PRINCIPLES_PATH}\` file and past rounds on \`codetinder.dev\` are left untouched for you to keep or delete whenever you like.
+Your \`${PRINCIPLES_PATH}\` file and past rounds on codetinder.dev stay untouched.
 `;
 
 const MAX_COMPARE_URL_LENGTH = 6000;

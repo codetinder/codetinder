@@ -104,7 +104,10 @@ describe('logoutAtom', () => {
     expect(readCachedRepos('gh:1')).toBeDefined();
     expect(location.assign).not.toHaveBeenCalled();
     expect(addToast).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ title: "Couldn't sign you out" }),
+      expect.objectContaining({
+        title: "Couldn't sign out",
+        description: "CodeTinder didn't respond. Try again.",
+      }),
     );
   });
 });

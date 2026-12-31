@@ -194,6 +194,12 @@ export class GitHubAuthGroup extends HttpApiGroup.make('auth')
 export const RepoSetupStateSchema = Schema.Literals(['NotAdded', 'SetupOpen', 'Ready', 'Removing']);
 export type RepoSetupState = typeof RepoSetupStateSchema.Type;
 
+export const RepoAgentAuthSummarySchema = Schema.Struct({
+  agent: AgentNameSchema,
+  updatedAt: Schema.String,
+});
+export type RepoAgentAuthSummary = typeof RepoAgentAuthSummarySchema.Type;
+
 export const RepoSummarySchema = Schema.Struct({
   id: GitHubProjectIdSchema,
   owner: Schema.String,
@@ -206,6 +212,7 @@ export const RepoSummarySchema = Schema.Struct({
   setupState: RepoSetupStateSchema,
   setupPrUrl: Schema.optionalKey(Schema.String),
   removalPrUrl: Schema.optionalKey(Schema.String),
+  agentAuth: Schema.optionalKey(RepoAgentAuthSummarySchema),
 });
 export type RepoSummary = typeof RepoSummarySchema.Type;
 
@@ -241,17 +248,10 @@ export const RecentRoundSummarySchema = Schema.Struct({
 });
 export type RecentRoundSummary = typeof RecentRoundSummarySchema.Type;
 
-export const RepoAgentAuthSummarySchema = Schema.Struct({
-  agent: AgentNameSchema,
-  updatedAt: Schema.String,
-});
-export type RepoAgentAuthSummary = typeof RepoAgentAuthSummarySchema.Type;
-
 export const RepoDetailSuccessSchema = Schema.Struct({
   repo: RepoSummarySchema,
   principles: RepoPrinciplesViewSchema,
   recentRounds: Schema.Array(RecentRoundSummarySchema),
-  agentAuth: Schema.optionalKey(RepoAgentAuthSummarySchema),
 });
 export type RepoDetailSuccess = typeof RepoDetailSuccessSchema.Type;
 

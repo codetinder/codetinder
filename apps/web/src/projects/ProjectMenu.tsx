@@ -12,7 +12,7 @@ export const ProjectMenu = ({
   <Menu.Root>
     <Menu.Trigger
       className="mt-[0.2em] grid size-11 flex-none cursor-pointer place-items-center rounded-full bg-white/55 text-wine transition-[background-color,scale] duration-[160ms] ease-out hover:bg-card active:scale-[0.94] data-[pressed]:bg-card motion-reduce:transition-none [&_svg]:size-6"
-      aria-label={`More for ${projectName}`}
+      aria-label={`Actions for ${projectName}`}
     >
       <DotsThreeIcon weight="bold" aria-hidden="true" />
     </Menu.Trigger>

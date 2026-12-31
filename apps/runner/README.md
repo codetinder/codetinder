@@ -69,7 +69,7 @@ The runner reads `.codetinder/config.json` from the repository root:
 | Key | Required | What it is |
 | --- | --- | --- |
 | `version` | yes | config schema version (`1`) |
-| `install` | yes | shell command that installs dependencies, run from the repository root |
+| `install` | yes | shell command that installs dependencies, run lazily from the repository root when typechecking TypeScript, running `format`, or running tests (for non-TypeScript files with an agent-suggested test and no configured `test`/`format`, install failure logs and continues untested) |
 | `test` | no | optional fixed shell command that runs tests from the repository root; when omitted, the agent suggests a minimal targeted command (or `null` to skip local tests) and your repository's CI handles full checks |
 | `format` | no | shell command run after `learn` rewrites files and before tests, with `CODETINDER_TARGET_FILES` / `CODETINDER_TARGET_FILE` set |
 | `proposal` | yes | how `learn` delivers changes: `pull-request`, `merge-request`, or `push` |

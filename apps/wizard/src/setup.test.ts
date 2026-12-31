@@ -274,6 +274,15 @@ describe('setting a repository up', () => {
       assert.deepStrictEqual(stopped.opened, [SECRETS_URL]);
     }));
 
+  test('defaults the pull request confirmation to yes', () =>
+    Effect.gen(function* () {
+      const outcome = yield* runWizardIn({ files: FILES, typed: ['n', 'y', '', 'n'] });
+      assert.strictEqual(outcome.exit._tag, 'Success');
+      assert.include(outcome.rawScreen, 'Open this pull request on ada/engine?');
+      assert.include(outcome.rawScreen, '(Y/n)');
+      assert.include(outcome.branchNames, 'codetinder/setup');
+    }));
+
   test('pushes nothing when declined or stopped', () =>
     Effect.gen(function* () {
       for (const [typed, says] of [
@@ -517,7 +526,10 @@ describe('the agent-rules edit', () => {
         outcome.logged.lastIndexOf('The pull request will:'),
       );
       assert.notInclude(lastSummary, 'CLAUDE.md');
-      assert.include(outcome.pullRequest?.stdin, 'Add a rule pointing your coding agents');
+      assert.include(
+        outcome.pullRequest?.stdin,
+        `Point your coding agents at \`${PRINCIPLES_PATH}\``,
+      );
     }));
 
   test('creates AGENTS.md only when asked to, where there is no agent instruction file', () =>

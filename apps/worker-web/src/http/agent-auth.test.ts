@@ -612,15 +612,26 @@ describe('/api/ci/agent-auth', () => {
   });
 });
 
-describe('GET /api/repos/:owner/:repo', () => {
-  it('says which agent the repository has a credential for, and nothing else of it', async () => {
+describe('GET /api/repos and GET /api/repos/:owner/:repo', () => {
+  it('attaches the connected agent summary onto repo and omits it when unconnected', async () => {
     const world = testWorld();
     withPullRequest(world);
     const { ada } = await signedIn(world);
-    expect((await ada('GET', '/api/repos/acme/web')).body).not.toHaveProperty('agentAuth');
+
+    const beforeList = (await ada('GET', '/api/repos')).body;
+    expect(beforeList.repos[0]).not.toHaveProperty('agentAuth');
+    const beforeDetail = (await ada('GET', '/api/repos/acme/web')).body;
+    expect(beforeDetail).not.toHaveProperty('agentAuth');
+    expect(beforeDetail.repo).not.toHaveProperty('agentAuth');
+
     await approved(world);
-    const { agentAuth } = (await ada('GET', '/api/repos/acme/web')).body;
-    expect(agentAuth).toEqual({ agent: 'codex', updatedAt: expect.stringMatching(ISO_TIME) });
+
+    const expectedSummary = { agent: 'codex', updatedAt: expect.stringMatching(ISO_TIME) };
+    const afterList = (await ada('GET', '/api/repos')).body;
+    expect(afterList.repos[0].agentAuth).toEqual(expectedSummary);
+    const afterDetail = (await ada('GET', '/api/repos/acme/web')).body;
+    expect(afterDetail).not.toHaveProperty('agentAuth');
+    expect(afterDetail.repo.agentAuth).toEqual(expectedSummary);
   });
 });
 

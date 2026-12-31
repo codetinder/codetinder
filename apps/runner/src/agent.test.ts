@@ -8,6 +8,7 @@ import {
   type AgentAuthMode,
   type AgentName,
   WIZARD_COMMAND,
+  WIZARD_CONNECT_AGENT_COMMAND,
 } from '@codetinder/core';
 import { assert, describe, it } from '@effect/vitest';
 import * as Duration from 'effect/Duration';
@@ -641,9 +642,9 @@ describe('AcpxAgentDriver', () => {
           Effect.gen(function* () {
             const error = yield* ask().pipe(Effect.flip);
             assert.include(error, { _tag: 'AgentFailedError', reason: 'SessionSuperseded' });
-            assert.include(
+            assert.strictEqual(
               String(Object(error).message),
-              `start a new run or re-run \`${WIZARD_COMMAND}\``,
+              `Your agent login expired or was replaced by another run. Retry the run, or run \`${WIZARD_CONNECT_AGENT_COMMAND}\` to reconnect.`,
             );
           }),
         ),
@@ -670,13 +671,31 @@ describe('AcpxAgentDriver', () => {
           Effect.gen(function* () {
             const error = Object(yield* ask().pipe(Effect.flip));
             assert.strictEqual(error.reason, 'MissingCredential');
-            assert.include(
+            assert.strictEqual(
               error.message,
-              'the encrypted credential that CODETINDER_REPO_PRIVATE_KEY opens',
+              `${AGENT_PROVIDERS[agent].label} rejected the saved credential. Run \`${WIZARD_CONNECT_AGENT_COMMAND}\` to reconnect.`,
             );
             assert.notInclude(error.message, 'superseded');
           }),
       ),
+    ),
+  );
+
+  it.live('tells the user how to install agy when its CLI is missing on the runner', () =>
+    withDriver(
+      {
+        agent: 'agy',
+        script: `process.stderr.write('[acpx] error: ENOENT agy not found in PATH\\n'); process.exit(1);`,
+      },
+      ({ ask }) =>
+        Effect.gen(function* () {
+          const error = Object(yield* ask().pipe(Effect.flip));
+          assert.strictEqual(error.reason, 'NotInstalled');
+          assert.strictEqual(
+            error.message,
+            `The Antigravity CLI (\`agy\`) isn't installed on this runner. Run \`${WIZARD_COMMAND}\` and choose "Update workflow and setup files", or install it with \`curl -fsSL https://antigravity.google/cli/install.sh | bash\`.`,
+          );
+        }),
     ),
   );
 
@@ -746,7 +765,7 @@ describe('AcpxAgentDriver', () => {
     > = {
       'no key': {
         world: { env: { CODETINDER_REPO_PRIVATE_KEY: ' ' } },
-        says: `CODETINDER_REPO_PRIVATE_KEY is not set. Run \`${WIZARD_COMMAND}\` to rotate the repository key, which saves a new one.`,
+        says: `CODETINDER_REPO_PRIVATE_KEY is not set in GitHub Secrets. Run \`${WIZARD_COMMAND}\` and choose "Add repository key" or "Rotate encryption key" to save a new one.`,
       },
       'unrelated agent credential env vars alone': {
         world: {
@@ -756,15 +775,15 @@ describe('AcpxAgentDriver', () => {
             CODETINDER_OPENAI_API_KEY: 'unused',
           },
         },
-        says: 'CODETINDER_REPO_PRIVATE_KEY is not set',
+        says: `CODETINDER_REPO_PRIVATE_KEY is not set in GitHub Secrets. Run \`${WIZARD_COMMAND}\` and choose "Add repository key" or "Rotate encryption key" to save a new one.`,
       },
       'a malformed key': {
         world: { env: { CODETINDER_REPO_PRIVATE_KEY: 'v1.short-key' } },
-        says: "CODETINDER_REPO_PRIVATE_KEY isn't a CodeTinder key",
+        says: `CODETINDER_REPO_PRIVATE_KEY in GitHub Secrets isn't a valid CodeTinder key. Run \`${WIZARD_COMMAND}\` and choose "Rotate encryption key" to replace it.`,
       },
       'nothing stored': {
         world: { getFailure: 'NotFound' },
-        says: `Run \`${WIZARD_COMMAND}\` to connect an agent`,
+        says: `No coding agent is connected for this repository. Run \`${WIZARD_CONNECT_AGENT_COMMAND}\` to connect one.`,
       },
       'a server that is down': {
         world: { getFailure: 'Unavailable' },
@@ -773,7 +792,7 @@ describe('AcpxAgentDriver', () => {
       },
       'a key that opens nothing': {
         world: { env: { CODETINDER_REPO_PRIVATE_KEY: ANOTHER_KEY } },
-        says: "CODETINDER_REPO_PRIVATE_KEY doesn't match the stored credential",
+        says: `CODETINDER_REPO_PRIVATE_KEY doesn't match the stored credential. Merge any open key-rotation PR and run \`${WIZARD_CONNECT_AGENT_COMMAND}\`, or run \`${WIZARD_COMMAND}\` and choose "Rotate encryption key" if the private key was lost.`,
       },
     };
     for (const [name, { world, reason = 'MissingCredential', says }] of Object.entries(cases)) {

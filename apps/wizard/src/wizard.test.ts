@@ -154,8 +154,23 @@ describe('a repository without CodeTinder', () => {
       const [privateKey = ''] = outcome.savedKeys;
       const { publicKey } = yield* outcome.readConfig('codetinder/setup');
       assert.include(outcome.output, `Public key:  ${publicKey} (new, on codetinder/setup)`);
-      assert.include(outcome.output, CODETINDER_GITHUB_APP_URL);
+      assert.notInclude(outcome.output, CODETINDER_GITHUB_APP_URL);
       yield* assertConnected(outcome, { privateKey });
+    }));
+
+  test('keeps the app install reminder when connecting is declined after setup', () =>
+    Effect.gen(function* () {
+      const skippedNow = yield* runWizardIn({ files: FILES, typed: ['n', 'y', 'y', 'n'] });
+      assert.strictEqual(skippedNow.exit._tag, 'Success');
+      assert.include(skippedNow.output, CODETINDER_GITHUB_APP_URL);
+
+      const declinedPlan = yield* runWizardIn({
+        files: FILES,
+        typed: ['n', 'y', 'y', '', '', 'down', '', 'n'],
+      });
+      assert.strictEqual(declinedPlan.exit._tag, 'Success');
+      assert.include(declinedPlan.output, 'Nothing was set.');
+      assert.include(declinedPlan.output, CODETINDER_GITHUB_APP_URL);
     }));
 
   test('whose setup waits to be merged is given an agent by its key', () =>
@@ -173,6 +188,7 @@ describe('a repository without CodeTinder', () => {
         withPr.output,
         `https://github.com/ada/engine/blob/codetinder/setup/${PROJECT_CONFIG_PATH}`,
       );
+      assert.notInclude(withPr.output, CODETINDER_GITHUB_APP_URL);
       yield* assertConnected(withPr, { privateKey: REPO_PRIVATE_KEY });
 
       const withoutPr = yield* runWizardIn({ ...world, isGhReady: false, typed: ['down', ''] });
@@ -182,6 +198,7 @@ describe('a repository without CodeTinder', () => {
       );
       assert.include(withoutPr.output, 'git push origin --delete codetinder/setup');
       assert.include(withoutPr.output, 'Nothing was changed.');
+      assert.include(withoutPr.output, CODETINDER_GITHUB_APP_URL);
       for (const { ran, savedKeys, output } of [withPr, withoutPr]) {
         assert.isFalse(ran.some(({ line }) => line.includes(' push ')));
         assert.deepStrictEqual(savedKeys, []);

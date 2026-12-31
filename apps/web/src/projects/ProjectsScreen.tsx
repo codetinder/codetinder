@@ -64,7 +64,7 @@ export const ProjectsScreen = ({
       <ProjectsLayout>
         <NoMatches
           title="Install CodeTinder on GitHub"
-          lead="Pick which repos CodeTinder can access on GitHub first: personal or org, public or private. Then add them here."
+          lead="Choose which repos CodeTinder can access on GitHub, then add them here."
         >
           <a
             className={pillVariants({ size: 'lg' })}
@@ -121,11 +121,8 @@ export const ProjectsScreen = ({
         </NoMatches>
       ) : (
         <>
-          <h1 className={titleClass}>Your matches</h1>
-          <div className="mt-2 mb-[clamp(1.5rem,4vw,2.25rem)] flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <p className="max-w-[44ch] text-[1.15rem] font-semibold text-balance text-wine">
-              Where your pull requests get rounds to swipe.
-            </p>
+          <div className="mb-[clamp(1.5rem,4vw,2.25rem)] flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <h1 className={titleClass}>Your matches</h1>
             <RefreshControl {...refreshProps} />
           </div>
           {shouldShowRefreshError && <RefreshErrorNotice className="mb-4" />}

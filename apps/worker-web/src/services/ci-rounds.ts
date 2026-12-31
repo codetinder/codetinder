@@ -35,11 +35,13 @@ import { asAppCall } from './upstream';
 type SkipDecision = {
   readonly reason: string;
   readonly shouldComment: boolean;
+  readonly canRetry: boolean;
 };
 
-const skip = (reason: string, { shouldComment = false } = {}): SkipDecision => ({
+const skip = (reason: string, { shouldComment = false, canRetry = true } = {}): SkipDecision => ({
   reason,
   shouldComment,
+  canRetry,
 });
 
 /** Why a run makes no round for the pull request, or undefined when it may. */
@@ -54,6 +56,7 @@ const pullRequestSkip = (
   if (isFromFork) {
     return skip("CodeTinder doesn't run on pull requests from forks", {
       shouldComment: eventName === 'issue_comment',
+      canRetry: false,
     });
   }
   // Asking by comment runs on a draft too.
@@ -142,6 +145,7 @@ export class CiRounds extends Context.Service<
                   body: githubSkippedNote({
                     tone: 'plain',
                     reason: skipped.reason,
+                    canRetry: skipped.canRetry,
                   }),
                 }),
               );
@@ -166,6 +170,14 @@ export class CiRounds extends Context.Service<
           }
           if (outcome._tag !== 'Claimed') return outcome;
           const { replacedRoundId } = outcome;
+          const reaction =
+            isComment && commentId !== undefined
+              ? github.addIssueCommentReaction({ ...access, commentId, content: 'eyes' })
+              : github.addIssueReaction({ ...access, prNumber, content: 'eyes' });
+          yield* reaction.pipe(
+            Effect.timeout('3 seconds'),
+            Effect.ignoreCause({ log: 'Warn', message: 'failed to add eyes reaction' }),
+          );
           return {
             _tag: 'Claimed',
             prNumber,

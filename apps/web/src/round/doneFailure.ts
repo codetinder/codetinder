@@ -29,20 +29,20 @@ export const doneFailure = ({
 }): DoneFailure => {
   if (error?._tag === 'ForbiddenError') {
     return {
-      text: `You need push access to ${repoFullName} to run learn. Your swipes aren't sent.`,
+      text: `You need push access to ${repoFullName} to run learn. Your swipes weren't sent.`,
     };
   }
   const conflictReason = error?._tag === 'ConflictError' ? error.reason : undefined;
   if (conflictReason === 'PullRequestClosed') {
     return {
-      text: "This pull request was closed without merging, so Done can't run learn on it.",
+      text: "This pull request was closed without merging, so learn can't run on it.",
     };
   }
   if (conflictReason === 'AppNotInstalled' || isAppGone) {
     return {
       text: `The CodeTinder GitHub App needs permission to run workflows on ${repoFullName}. Update its access on GitHub, then press Done again.`,
       ...(appInstallUrl !== undefined && {
-        link: { label: 'Update App access', href: appInstallUrl },
+        link: { label: 'Update GitHub App access', href: appInstallUrl },
       }),
     };
   }

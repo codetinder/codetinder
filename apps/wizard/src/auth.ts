@@ -550,12 +550,16 @@ export const connectAgent = Effect.fn('auth.connectAgent')(function* (
   const { origin } = yield* CliAuthClient;
   yield* Console.log(describePlan({ ...destination, agent, mode, origin }));
   const { shortName } = AGENT_PROVIDERS[agent];
-  if (!(yield* Prompt.Confirm({ message: `Connect ${shortName} to ${repo}?` }))) {
-    return yield* Console.log('Nothing was set.');
+  if (!(yield* Prompt.Confirm({ message: `Connect ${shortName} to ${repo}?`, initial: true }))) {
+    yield* Console.log('Nothing was set.');
+    return false;
   }
 
   const secret = yield* gatherCredential(signIn);
-  if (Option.isNone(secret)) return yield* Console.log('Nothing was set.');
+  if (Option.isNone(secret)) {
+    yield* Console.log('Nothing was set.');
+    return false;
+  }
   const epoch = yield* Effect.sync(generateAgentAuthEpoch);
   const ciphertext = yield* encryptAgentAuth({
     publicKey,
@@ -569,5 +573,8 @@ export const connectAgent = Effect.fn('auth.connectAgent')(function* (
     ),
   );
   yield* requestApproval({ repoFullName: repo, agent, mode, epoch, ciphertext });
-  yield* Console.log(`\nApproved: CodeTinder runs ${shortName} on ${repo}'s pull requests.`);
+  yield* Console.log(
+    `\nApproved: encrypted ${shortName} credential saved for ${repo}. Merge your setup PR if it's still open, then open a pull request or comment \`@codetinder round\`.`,
+  );
+  return true;
 });

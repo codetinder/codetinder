@@ -138,7 +138,9 @@ export const decodeProjectConfig = Schema.decodeOption(Schema.fromJsonString(Pro
 export const readProjectConfig = Effect.fn('checkout.readProjectConfig')(function* (root: string) {
   const text = yield* readPlainText(root, PROJECT_CONFIG_PATH);
   if (Option.isNone(text)) {
-    return Result.fail(`this pull request's branch has no ${PROJECT_CONFIG_PATH}`);
+    return Result.fail(
+      `This pull request's branch doesn't have ${PROJECT_CONFIG_PATH}. Merge or rebase the default branch into it to pick up CodeTinder's setup.`,
+    );
   }
   return Result.mapError(
     Schema.decodeResult(Schema.fromJsonString(ProjectConfigSchema))(text.value),

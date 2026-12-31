@@ -24,6 +24,12 @@ type PullRequest = {
   merged?: { commitSha: string; baseSha: string };
 };
 type Comment = { id: number; issue: number; body: string; username: string; appId: number | null };
+type Reaction = {
+  readonly id: number;
+  readonly target: 'issue' | 'comment';
+  readonly targetId: number;
+  readonly content: string;
+};
 type Permission = 'admin' | 'write' | 'read' | 'none';
 
 export type GitHubRequest = {
@@ -51,6 +57,7 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
   const branches = new Map<string, string>();
   const pulls: PullRequest[] = [];
   const comments: Comment[] = [];
+  const reactions: Reaction[] = [];
   const requests: GitHubRequest[] = [];
   const dispatches: unknown[] = [];
   const state = {
@@ -70,6 +77,7 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
     >(),
     oauthAnswers: [] as unknown[],
     nextCommentId: 1000,
+    nextReactionId: 2000,
   };
 
   const storeTree = (files: ReadonlyMap<string, TreeFile>) => {
@@ -432,6 +440,32 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
       },
     ],
     [
+      /^POST \/repos\/acme\/web\/issues\/comments\/(\d+)\/reactions$/,
+      ({ body }, [, commentId]) => {
+        const id = state.nextReactionId++;
+        reactions.push({
+          id,
+          target: 'comment',
+          targetId: Number(commentId),
+          content: (JSON.parse(body) as { content: string }).content,
+        });
+        return answer({ id }, 201);
+      },
+    ],
+    [
+      /^POST \/repos\/acme\/web\/issues\/(\d+)\/reactions$/,
+      ({ body }, [, issueNumber]) => {
+        const id = state.nextReactionId++;
+        reactions.push({
+          id,
+          target: 'issue',
+          targetId: Number(issueNumber),
+          content: (JSON.parse(body) as { content: string }).content,
+        });
+        return answer({ id }, 201);
+      },
+    ],
+    [
       /^(GET|PATCH) \/repos\/acme\/web\/issues\/comments\/(\d+)$/,
       ({ body }, [, method, id]) => {
         const found = comments.find(candidate => candidate.id === Number(id));
@@ -515,6 +549,7 @@ export const fakeGitHub = ({ jwks }: { readonly jwks: { readonly keys: readonly 
     requests,
     dispatches,
     comments,
+    reactions,
     pulls,
     branches,
     commits,

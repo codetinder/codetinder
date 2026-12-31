@@ -194,7 +194,7 @@ describe('POST /api/ci/learn/propose', () => {
     expect(proposed.body.commentUrl).toContain(`issuecomment-${updatedRound?.id}`);
     expect(updatedRound?.body).toContain('**CodeTinder round learned: `sum`** · `src/sum.ts`');
     expect(updatedRound?.body).toContain(
-      `1/3 cards swiped (1 like, 0 dislikes). Opened **[#${number}](${url})** — review and merge into \`feature/x\` to accept.`,
+      `1/3 cards swiped (1 like, 0 dislikes). Opened **[#${number}](${url})**. Review and merge into \`feature/x\` to accept.`,
     );
     expect(updatedRound?.body).toContain(
       'The swipes confirmed the current principles; none changed.',
@@ -421,12 +421,12 @@ describe('POST /api/ci/learn/propose', () => {
     });
     expect(proposed.status).toBe(200);
     expect(prCommentOn(world, prNumber)?.body).toContain(
-      "No targeted tests ran locally; rely on your repository's CI",
+      "No targeted tests ran. Rely on your repository's CI",
     );
     const proposalPr = world.github.pulls.find(
       pull => pull.number === proposed.body.delivery.number,
     );
-    expect(proposalPr?.body).toContain('CodeTinder stays focused on taste');
+    expect(proposalPr?.body).toContain('CodeTinder leaves full CI checks to your repo.');
   });
 
   it('updates the round comment on no-change finish, preserving tone, skipping if deleted, and not clobbering a proposal', async () => {
@@ -447,7 +447,7 @@ describe('POST /api/ci/learn/propose', () => {
     expect(finished?.id).toBe(original.id);
     expect(finished?.body).toContain('💘 **Round learned: `sum`** · `src/sum.ts`');
     expect(finished?.body).toContain(
-      'No changes needed — your code and principles already matched.',
+      'No changes needed. Your code and principles already matched.',
     );
     expect(finished?.body).not.toContain('qr.svg');
     expect(botCommentsOn(world, prNumber)).toHaveLength(1);
