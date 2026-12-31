@@ -53,7 +53,13 @@ export const JoinPayloadSchema = Schema.Struct({
         'A hidden field a person never fills in. Leave it out or empty: anything else is a bot, answered as a success and stored nowhere.',
     }),
   ),
-}).annotate({ identifier: 'WaitlistJoin' });
+})
+  .check(
+    Schema.makeFilter(({ consent, platform }) => consent !== 'v2' || platform === 'gitlab', {
+      title: 'v2 consent requires platform "gitlab"',
+    }),
+  )
+  .annotate({ identifier: 'WaitlistJoin' });
 export type JoinPayload = typeof JoinPayloadSchema.Type;
 
 /** The one answer to a join, for a new address and for one already listed. */

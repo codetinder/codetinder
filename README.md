@@ -13,19 +13,19 @@ code the way you would.
 CodeTinder won **Best Supervised Agent** and **Most Creative** at the
 [GitLab Transcend hackathon](https://gitlab-transcend.devpost.com/), "Life After Code".
 
-## Status: waitlist open (GitHub beta in dogfooding)
+## Status: free in beta on GitHub (GitLab waitlist open)
 
-The landing page at [codetinder.dev](https://codetinder.dev) is taking waitlist signups while we
-roll out private invites; the GitHub beta is live for dogfooding and self-hosting.
+CodeTinder is open and free in beta on GitHub at [codetinder.dev](https://codetinder.dev) (with a
+GitLab waitlist at [codetinder.dev/#join](https://codetinder.dev/#join)).
 
 The GitHub beta workflow runs in GitHub Actions using your own coding agent (Claude, Codex, Grok, or
 Antigravity through `acpx`). Your agent credential is encrypted on your computer with your
 repository's public key: `codetinder.dev` stores only the ciphertext, and the private key that opens
 it lives only in your GitHub Secrets.
 
-1. **Install and sign in** with GitHub on a running beta instance (e.g. your self-hosted Worker)
-   and install the GitHub App on the repositories you want to swipe on. (The App requests neither
-   `secrets` nor `workflows` write access.)
+1. **Sign in with GitHub** at [codetinder.dev](https://codetinder.dev) (or self-host the Worker)
+   and install the CodeTinder GitHub App on the repositories you want to swipe on. (The App requests
+   neither `secrets` nor `workflows` write access.)
 2. **Set up your repository** (Node.js 26 or later), either with a coding agent or interactively:
 
    **With a coding agent:** paste this into your agent in a clone of the repository:

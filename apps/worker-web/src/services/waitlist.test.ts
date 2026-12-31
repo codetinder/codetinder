@@ -67,6 +67,36 @@ describe('joining the waitlist', () => {
     expect(world.entries()[0]?.platform).toBe('both');
   });
 
+  it('keeps consent and platform coherent across v1 and v2 repeat signups', async () => {
+    const upgradeWorld = testWorld();
+    await join(upgradeWorld, { email: 'ada@example.com', platform: 'github', consent: 'v1' });
+    upgradeWorld.sqlite.exec('UPDATE waitlist_entry SET joined_at = 1000');
+
+    await join(upgradeWorld, { email: 'ada@example.com', platform: 'gitlab', consent: 'v2' });
+    expect(upgradeWorld.entries()).toEqual([
+      expect.objectContaining({
+        email_normalised: 'ada@example.com',
+        platform: 'gitlab',
+        consent_version: 'v2',
+        joined_at: INITIAL_NOW_MS,
+      }),
+    ]);
+
+    const keepV2World = testWorld();
+    await join(keepV2World, { email: 'lin@example.com', platform: 'gitlab', consent: 'v2' });
+    keepV2World.sqlite.exec('UPDATE waitlist_entry SET joined_at = 1000');
+
+    await join(keepV2World, { email: 'lin@example.com', platform: 'github', consent: 'v1' });
+    expect(keepV2World.entries()).toEqual([
+      expect.objectContaining({
+        email_normalised: 'lin@example.com',
+        platform: 'gitlab',
+        consent_version: 'v2',
+        joined_at: 1000,
+      }),
+    ]);
+  });
+
   it('keeps dots and +tags: they can be different mailboxes', async () => {
     const world = testWorld();
     await join(world, { ...VALID, email: 'ada.l@example.com' });

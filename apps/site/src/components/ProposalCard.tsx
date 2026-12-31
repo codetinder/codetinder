@@ -43,7 +43,7 @@ export const ProposalCard = ({ className }: { readonly className?: string }) => 
       'overflow-hidden rounded-[calc(16*var(--u))] bg-card text-ink shadow-card',
       className,
     )}
-    aria-label="The commit CodeTinder proposes"
+    aria-label="Example commit CodeTinder proposes"
   >
     <header className="flex items-center gap-[calc(16*var(--u))] border-b border-rule px-[calc(24*var(--u))] py-[calc(22*var(--u))]">
       <span className="grid size-[calc(52*var(--u))] flex-none place-items-center rounded-full bg-petal-soft text-lipstick [&_svg]:size-[58%]">

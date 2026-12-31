@@ -60,7 +60,7 @@ export const MrNoteCard = ({ className }: { readonly className?: string }) => (
           />
         </p>
         <p className="mt-[calc(14*var(--u))] text-[calc(21*var(--u))] leading-[1.6]">
-          <span aria-hidden="true">💘 </span>summarize caught my eye...
+          <span aria-hidden="true">💘 </span>summarize caught my eye…
           <br />
           Swipe on the round <span aria-hidden="true">→</span>
         </p>

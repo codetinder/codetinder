@@ -11,7 +11,7 @@ export type Platform = (typeof PLATFORMS)[number];
  * under. The text of each id is in the site (`apps/site`), one entry per id, never edited once a
  * visitor has joined under it: new wording is a new id here and a new entry there.
  */
-export const CONSENT_VERSIONS = ['v1'] as const;
+export const CONSENT_VERSIONS = ['v1', 'v2'] as const;
 export type ConsentVersion = (typeof CONSENT_VERSIONS)[number];
 
 /** RFC 5321's longest path, 256 characters, less its angle brackets. */

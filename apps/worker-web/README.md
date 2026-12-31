@@ -85,10 +85,11 @@ It needs no webhook. It must never be given the Secrets permission, so that noth
 
 ## The waitlist
 
-Signups are open on the landing page. `POST /api/waitlist` adds an address and answers
-`{"status":"joined"}`, whether it was new or already listed. Each client address gets 5 signups a
-minute (`SIGNUP_LIMIT`), apart from the allowance of the rest of `/api`; the body is JSON of at most
-1,024 bytes, with no query string, and a browser may post it only from our own origin
+GitLab waitlist signups are open on the landing page (`#join`, sending `platform: 'gitlab'` and
+`consent: 'v2'`; the API still accepts `v1` and all platforms). `POST /api/waitlist` adds an address
+and answers `{"status":"joined"}`, whether it was new or already listed. Each client address gets 5
+signups a minute (`SIGNUP_LIMIT`), apart from the allowance of the rest of `/api`; the body is JSON
+of at most 1,024 bytes, with no query string, and a browser may post it only from our own origin
 (`CODETINDER_URL`). A filled hidden field is a bot: answered as a success, stored nowhere.
 
 The table (`migrations/0001_waitlist.sql`, whose comments say what each column is for) holds what

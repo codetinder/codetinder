@@ -1,6 +1,6 @@
 import type { Principle } from '@codetinder/core';
 import { CodeHeart } from '@codetinder/ui/react';
-import { WaitlistLink } from './WaitlistLink';
+import { SignInLink } from './SignInLink';
 
 /** Where the demo round ends: what the swipes said, and what to do about it. */
 export const DemoFinale = ({
@@ -24,18 +24,16 @@ export const DemoFinale = ({
       <p className="text-balance text-[0.85em] leading-[1.45] text-ink-soft [&_code]:font-semibold [&_code]:text-lipstick">
         {firmest ? (
           <>
-            Your swipes suggest a taste for <code>{firmest.id}</code>. In CodeTinder, that taste
-            becomes a principle your agents can follow.
+            You leaned toward <code>{firmest.id}</code>. On your repos, that becomes a principle
+            your agents follow.
           </>
         ) : (
-          <>
-            No matches this time! In CodeTinder, your swipes help your agents learn what you like.
-          </>
+          <>No clear match yet. Try it on your own repos to teach your agents your type.</>
         )}
       </p>
-      <WaitlistLink
+      <SignInLink
         placement="demo_finale"
-        className="mt-[0.4em] gap-[0.4em] px-[1.4em] py-[0.7em] text-[0.95em]"
+        className="mt-[0.4em] gap-[0.4em] px-[1.4em] py-[0.7em] text-[0.9em]"
       />
       <button
         type="button"

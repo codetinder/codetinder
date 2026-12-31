@@ -22,7 +22,7 @@ const { title, description, structuredData } = Astro.props;
   description={description}
   ogSiteName="CodeTinder"
   ogImage={{
-    path: '/og-image.jpg',
+    path: '/og-image-beta.jpg',
     alt: 'CodeTinder: swipe for the love of code',
     width: 1200,
     height: 630,
@@ -38,14 +38,19 @@ const { title, description, structuredData } = Astro.props;
   <link slot="head" rel="sitemap" href="/sitemap-index.xml" />
   <slot />
 
-  {/* Bundled, not is:inline, so it can import the analytics. One listener for every link that jumps to the signup card. */}
+  {/* Bundled, not is:inline, so it can import the analytics. One listener for beta sign-in and waitlist jump links. */}
   <script>
-    import { trackWaitlistCtaClick } from '../analytics';
+    import { trackBetaCtaClick, trackWaitlistCtaClick } from '../analytics';
 
     document.addEventListener('click', event => {
       if (!(event.target instanceof Element)) return;
-      const link = event.target.closest<HTMLAnchorElement>('a[data-waitlist-cta]');
-      if (link !== null) trackWaitlistCtaClick(link.dataset.waitlistCta);
+      const betaLink = event.target.closest<HTMLAnchorElement>('a[data-beta-cta]');
+      if (betaLink !== null) {
+        trackBetaCtaClick(betaLink.dataset.betaCta);
+        return;
+      }
+      const waitlistLink = event.target.closest<HTMLAnchorElement>('a[data-waitlist-cta]');
+      if (waitlistLink !== null) trackWaitlistCtaClick(waitlistLink.dataset.waitlistCta);
     });
   </script>
 </MarketingLayout>

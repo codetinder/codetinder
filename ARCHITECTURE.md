@@ -133,9 +133,10 @@ visitor ──▶ codetinder.dev ──▶ Cloudflare Worker `codetinder-web` �
 - **Shared code (`packages/cli-core`)**, bundled into both: X25519 sealed boxes, shell and git
   sandboxing, the checkout's config reader, and error and server-origin helpers.
 - **Analytics and logs**: The marketing site (`apps/site`) sends page views and closed-list events
-  (`waitlist_*`, `demo_swiped`, `demo_finished`) to PostHog (EU cloud) behind the shared
-  cookie banner, with session replay off. The swiping app (`apps/web`) runs no PostHog. Worker
-  per-request invocation logs stay off so OAuth callback URLs and visitor IPs are not retained.
+  (`beta_cta_clicked`, `waitlist_*`, `demo_swiped`, `demo_finished`) to PostHog (EU cloud) behind
+  the shared cookie banner, with session replay off. The swiping app (`apps/web`) runs no PostHog.
+  Worker per-request invocation logs stay off so OAuth callback URLs and visitor IPs are not
+  retained.
 - **Deploy**: Merges to `main` are gated by `ci.yml` and deployed by `cd.yml` via
   `pnpm -F @codetinder/worker-web run deploy` (build site + app, apply D1 migrations, upload Worker
   secrets from `.env.schema`, deploy to `codetinder.dev`). After that, `cd.yml` publishes

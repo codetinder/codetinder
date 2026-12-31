@@ -1,26 +1,15 @@
 import { Field } from '@base-ui/react/field';
-import { Fieldset } from '@base-ui/react/fieldset';
 import { Form } from '@base-ui/react/form';
-import { Toggle } from '@base-ui/react/toggle';
-import { ToggleGroup } from '@base-ui/react/toggle-group';
 import {
   EMAIL_PATTERN,
   HONEYPOT_FIELD,
   MAX_EMAIL_LENGTH,
-  PLATFORMS,
   type Platform,
   WAITLIST_PATH,
 } from '@codetinder/api/waitlist-form';
 import { cn, pillVariants } from '@codetinder/ui';
-import { GitLabMark } from '@codetinder/ui/react';
-import {
-  CheckIcon,
-  GithubLogoIcon,
-  HeartBreakIcon,
-  HeartIcon,
-  WarningCircleIcon,
-} from '@phosphor-icons/react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { HeartBreakIcon, HeartIcon, WarningCircleIcon } from '@phosphor-icons/react';
+import { useEffect, useRef, useState } from 'react';
 import {
   trackWaitlistFailed,
   trackWaitlistInvalid,
@@ -30,16 +19,12 @@ import {
 } from '../analytics';
 import { CONSENT_TEXT, CURRENT_CONSENT } from '../consent';
 
-const PLATFORM_CHOICES: Record<Platform, { readonly label: string; readonly icon: ReactNode }> = {
-  github: { label: 'GitHub', icon: <GithubLogoIcon weight="fill" aria-hidden="true" /> },
-  gitlab: { label: 'GitLab', icon: <GitLabMark className="size-[1.1em]" /> },
-  both: { label: 'Both', icon: null },
-};
+const GITLAB_PLATFORM: Platform = 'gitlab';
 
 const FAILURE_MESSAGES: Record<WaitlistFailure, string> = {
   rate_limited: 'Too many signups. Try again in a minute.',
   refused: 'Check your email address and try again.',
-  unreachable: "We couldn't reach the waitlist. Try again.",
+  unreachable: "Couldn't reach the waitlist. Try again.",
 };
 
 type Status =
@@ -79,8 +64,9 @@ const join = async (body: Record<string, string>): Promise<WaitlistFailure | und
 };
 
 /**
- * The waitlist's signup: an email, an optional platform, then the button. Joining
- * answers the same for a new address and one already listed, so the joined state never says which.
+ * The GitLab waitlist signup: an email address and the button, always recorded for `gitlab`.
+ * Joining answers the same for a new address and one already listed, so the joined state never says
+ * which.
  *
  * `ph-no-capture` on the form, its field and the joined message keeps PostHog's autocapture off
  * everything that holds or shows the address: an event whose target or any ancestor has the class
@@ -88,7 +74,6 @@ const join = async (body: Record<string, string>): Promise<WaitlistFailure | und
  */
 export const WaitlistForm = () => {
   const [email, setEmail] = useState('');
-  const [platform, setPlatform] = useState<Platform>();
   const [status, setStatus] = useState<Status>({ kind: 'editing' });
   const honeypotRef = useRef<HTMLInputElement>(null);
   const joinedRef = useRef<HTMLDivElement>(null);
@@ -101,15 +86,15 @@ export const WaitlistForm = () => {
   const submit = async () => {
     const trimmedEmail = email.trim();
     setStatus({ kind: 'sending' });
-    trackWaitlistSubmitted(platform);
+    trackWaitlistSubmitted(GITLAB_PLATFORM);
     const failure = await join({
       email: trimmedEmail,
-      ...(platform === undefined ? {} : { platform }),
+      platform: GITLAB_PLATFORM,
       consent: CURRENT_CONSENT,
       [HONEYPOT_FIELD]: honeypotRef.current?.value ?? '',
     });
     if (failure === undefined) {
-      trackWaitlistJoined(platform);
+      trackWaitlistJoined(GITLAB_PLATFORM);
     } else {
       trackWaitlistFailed(failure);
     }
@@ -132,11 +117,11 @@ export const WaitlistForm = () => {
         />
         <div>
           <h3 className="font-display text-[1.6rem] font-bold leading-[1.1] text-candy-red text-shadow-emboss">
-            You're on the waitlist!
+            You're on the GitLab waitlist
           </h3>
           <p className="mt-1 text-[1.05rem] leading-normal text-ink-soft">
-            We'll write to <strong className="font-semibold text-ink">{status.email}</strong> when
-            CodeTinder is ready.
+            We'll email <strong className="font-semibold text-ink">{status.email}</strong> once when
+            CodeTinder supports GitLab.
           </p>
         </div>
       </div>
@@ -170,34 +155,6 @@ export const WaitlistForm = () => {
           {emailProblem(email)}
         </Field.Error>
       </Field.Root>
-
-      <Fieldset.Root className="grid gap-3" disabled={isSending}>
-        <Fieldset.Legend className="text-[1.05rem] font-semibold text-ink">
-          Where would you use it? <span className="font-normal text-ink-faint">(optional)</span>
-        </Fieldset.Legend>
-        <ToggleGroup
-          value={platform === undefined ? [] : [platform]}
-          onValueChange={values => setPlatform(PLATFORMS.find(choice => choice === values[0]))}
-          disabled={isSending}
-          className="flex flex-wrap gap-2"
-        >
-          {PLATFORMS.map(choice => (
-            <Toggle
-              key={choice}
-              value={choice}
-              className="group inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-pill border-[1.5px] border-petal bg-card px-4 text-[1rem] font-semibold text-wine transition-colors duration-150 hover:border-lipstick data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[pressed]:border-hot-pink data-[pressed]:bg-petal-wash data-[pressed]:text-ink [&_svg]:size-[1.1em]"
-            >
-              <CheckIcon
-                weight="bold"
-                aria-hidden="true"
-                className="hidden text-hot-pink group-data-[pressed]:inline"
-              />
-              {PLATFORM_CHOICES[choice].icon}
-              {PLATFORM_CHOICES[choice].label}
-            </Toggle>
-          ))}
-        </ToggleGroup>
-      </Fieldset.Root>
 
       {/* For bots only: a person never sees it, a bot that fills in every field fills it in. */}
       <input
@@ -234,7 +191,7 @@ export const WaitlistForm = () => {
             </>
           ) : (
             <>
-              {status.kind === 'failed' ? 'Try again' : 'Join the waitlist'}
+              {status.kind === 'failed' ? 'Try again' : 'Join the GitLab waitlist'}
               <HeartIcon weight="fill" aria-hidden="true" />
             </>
           )}
@@ -249,7 +206,7 @@ export const WaitlistForm = () => {
           </p>
         )}
         <p role="status" className="sr-only">
-          {isSending ? 'Joining the waitlist.' : ''}
+          {isSending ? 'Joining the GitLab waitlist.' : ''}
         </p>
       </div>
     </Form>

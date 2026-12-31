@@ -1,10 +1,11 @@
 ---
 import dashLeft from '@codetinder/ui/plates/dash-left.webp';
 import dashRight from '@codetinder/ui/plates/dash-right.webp';
+import { BetaClosing } from '../components/BetaClosing';
 import { CandyHearts } from '../components/CandyHearts';
-import { ComingSoon } from '../components/ComingSoon';
 import { DemoLoop } from '../components/DemoLoop';
 import { HowItWorks } from '../components/HowItWorks';
+import { SignInLink } from '../components/SignInLink';
 import { SiteFooter } from '../components/SiteFooter';
 import SiteHeader from '../components/SiteHeader.astro';
 import WaitlistCard from '../components/WaitlistCard.astro';
@@ -12,9 +13,9 @@ import WinStatement from '../components/WinStatement.astro';
 import Layout from '../layouts/Layout.astro';
 
 const lead =
-  'Your agents write more code than you can read. CodeTinder picks a little of it from every pull request and tries small changes, one at a time. Swipe right on the ones you love, and your agents learn your type.';
+  "Your agents write more code than you can read. CodeTinder samples each pull request and tries small changes. Swipe right on what you'd keep, and your agents learn your type.";
 const description =
-  'Swipe on small code changes to teach your agents your taste. Join the CodeTinder waitlist.';
+  'Swipe on small code changes from your pull requests to teach your coding agents your style. Free in beta for GitHub.';
 
 const structuredData = {
   '@context': 'https://schema.org',
@@ -55,11 +56,27 @@ const structuredData = {
           </p>
           <img class="w-11 flex-none max-sm:hidden last:self-start" src={dashRight.src} alt="" />
         </div>
-        <WaitlistCard />
+        <div class="mt-[clamp(1.5rem,2.5vw,2rem)] grid justify-items-center gap-3">
+          <SignInLink
+            placement="hero"
+            className="gap-[0.6rem] px-9 py-4 text-[1.25rem] max-sm:px-7 max-sm:py-3.5 max-sm:text-[1.1rem]"
+          />
+          <p class="text-[1rem] font-semibold text-wine">
+            Free in beta. On GitLab?{' '}
+            <a
+              href="#join"
+              data-waitlist-cta="hero"
+              aria-label="Join the GitLab waitlist"
+              class="underline underline-offset-[0.2em] hover:text-lipstick"
+            >
+              Join the waitlist
+            </a>
+          </p>
+        </div>
         <WinStatement />
       </div>
 
-      <div id="demo" class="scroll-mt-6">
+      <div id="demo" class="mt-[clamp(2rem,3vw,2.75rem)] scroll-mt-6">
         <DemoLoop client:load />
         <p class="mt-[clamp(1.25rem,2vw,1.75rem)] text-center text-[1rem] font-semibold text-wine">
           This demo uses sample data.
@@ -68,7 +85,10 @@ const structuredData = {
     </section>
 
     <HowItWorks />
-    <ComingSoon />
+    <BetaClosing />
+    <div class="mt-[clamp(2rem,4vw,3rem)] flex justify-center px-[clamp(1rem,3vw,3rem)]">
+      <WaitlistCard />
+    </div>
     <SiteFooter />
   </div>
 </Layout>

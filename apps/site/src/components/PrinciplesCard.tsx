@@ -110,7 +110,7 @@ export const PrinciplesCard = ({
         'overflow-hidden rounded-[calc(16*var(--u))] bg-card text-ink shadow-card',
         className,
       )}
-      aria-label="The principles doc it writes"
+      aria-label="Principles doc updated by your swipes"
     >
       <header
         className={cn(

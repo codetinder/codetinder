@@ -1,8 +1,8 @@
 ---
 import heartNoElse from '@codetinder/ui/plates/heart-no-else.webp';
-import SiteHeader from '../components/SiteHeader.astro';
+import { SignInLink } from '../components/SignInLink';
 import { SiteFooter } from '../components/SiteFooter';
-import { WaitlistLink } from '../components/WaitlistLink';
+import SiteHeader from '../components/SiteHeader.astro';
 import Layout from '../layouts/Layout.astro';
 ---
 
@@ -23,9 +23,9 @@ import Layout from '../layouts/Layout.astro';
         No match here.
       </h1>
       <p class="mt-4 max-w-[44ch] text-balance text-[clamp(1.15rem,0.95rem_+_0.6vw,1.5rem)] font-semibold leading-[1.4] text-wine">
-        This page isn't here. CodeTinder isn't open yet.
+        This page isn't here.
       </p>
-      <WaitlistLink placement="not_found" className="mt-8 gap-[0.6rem] px-10 py-4 text-[1.3rem]" />
+      <SignInLink placement="not_found" className="mt-8 gap-[0.6rem] px-10 py-4 text-[1.25rem]" />
       <a href="/#demo" class="mt-5 text-[1.05rem] font-semibold text-wine underline">
         Try the demo
       </a>

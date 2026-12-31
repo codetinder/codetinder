@@ -29,13 +29,40 @@ describe('an invalid request', () => {
       },
     ],
     ['an unknown platform', { ...VALID, platform: 'bitbucket' }],
-    ['an unknown consent id', { ...VALID, consent: 'v2' }],
+    ['an unknown consent id', { ...VALID, consent: 'v3' }],
+    ['v2 consent without a platform', { ...VALID, consent: 'v2' }],
+    ['v2 consent with github', { ...VALID, consent: 'v2', platform: 'github' }],
+    ['v2 consent with both', { ...VALID, consent: 'v2', platform: 'both' }],
     ['a body that is null', null],
   ])('refuses %s with 400 and stores nothing', async (_name, body) => {
     const response = await refused(body);
     expect(response.status).toBe(400);
     expect(response.body).toMatchObject({ code: 'InvalidRequestError' });
     expect(response.body).toHaveProperty('message');
+  });
+
+  it('accepts both v1 and v2 consent versions and stores the submitted version', async () => {
+    const world = testWorld();
+    const v1 = await world.api(
+      jsonRequest({ ...VALID, email: 'v1@example.com', consent: 'v1', platform: 'github' }),
+    );
+    const v2 = await world.api(
+      jsonRequest({ ...VALID, email: 'v2@example.com', consent: 'v2', platform: 'gitlab' }),
+    );
+    expect(v1.status).toBe(200);
+    expect(v2.status).toBe(200);
+    expect(world.entries()).toEqual([
+      expect.objectContaining({
+        email: 'v1@example.com',
+        platform: 'github',
+        consent_version: 'v1',
+      }),
+      expect.objectContaining({
+        email: 'v2@example.com',
+        platform: 'gitlab',
+        consent_version: 'v2',
+      }),
+    ]);
   });
 
   it('refuses a body that is not JSON with 400', async () => {

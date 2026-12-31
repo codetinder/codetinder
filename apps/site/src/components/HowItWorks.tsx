@@ -8,20 +8,20 @@ type Stage = { readonly title: string; readonly body: ReactNode; readonly visual
 
 const STAGES: readonly Stage[] = [
   {
-    title: 'Same code, new moves',
+    title: 'Open a pull request',
     body: (
       <>
-        No need to read every line. Open a pull request (or comment <code>@codetinder round</code>)
-        and GitHub Actions tries small changes on a sample of your code, one at a time. Each one is
-        sanity-checked with targeted tests when available before codetinder[bot] posts the round
-        link and QR code.
+        When a pull request is ready for review, or on an <code>@codetinder round</code> comment,
+        your GitHub Actions workflow runs your own agent (Claude, Codex, Grok, or Antigravity) to
+        try small changes. Each one is sanity-checked with targeted tests when available before{' '}
+        <code>codetinder[bot]</code> posts the round link and QR code.
       </>
     ),
     visual: <MrNoteCard />,
   },
   {
     title: 'Swipe',
-    body: "Each card is one change, shown as a diff. Swipe right on the ones you'd keep, left on the ones you wouldn't, on desktop or phone. Anyone with push access can swipe.",
+    body: 'Each card shows one change as a diff. Swipe right to keep it, left to pass, on phone or desktop. Anyone with push access can swipe.',
     visual: (
       // Drawn at the demo phone's scale.
       <div className="p-[1em] pr-[2.5em] text-[calc(19_*_var(--u))]">
@@ -34,12 +34,12 @@ const STAGES: readonly Stage[] = [
     ),
   },
   {
-    title: 'Your taste, learned and applied',
+    title: 'Your agents learn your type',
     body: (
       <>
-        Press Done and GitHub Actions turns your swipes into <code>.codetinder/principles.md</code>,
-        then rewrites the PR to match in a reviewable commit or proposal PR. Every round tells your
-        agents a little more about your type.
+        Press Done and GitHub Actions updates <code>.codetinder/principles.md</code> in your repo,
+        then proposes a rewrite of the PR to match. The file is plain markdown any agent can read
+        and your team can review like code.
       </>
     ),
     visual: <ProposalCard />,

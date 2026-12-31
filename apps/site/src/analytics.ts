@@ -9,18 +9,32 @@ import { capture } from '@internal/marketing/posthog';
  * property, and a new property must stay in that shape. `capture()` is a no-op where PostHog isn't initialized (local dev hosts).
  */
 
-/** The links that jump to the signup card, by where they sit. */
-export const WAITLIST_PLACEMENTS = ['nav', 'closing', 'not_found', 'demo_finale'] as const;
+/** The links that enter the GitHub beta (`/projects?signIn`), by where they sit. */
+export const BETA_PLACEMENTS = ['nav', 'hero', 'demo_finale', 'closing', 'not_found'] as const;
+export type BetaPlacement = (typeof BETA_PLACEMENTS)[number];
+
+/** The links that jump to the GitLab waitlist card (`#join`), by where they sit. */
+export const WAITLIST_PLACEMENTS = ['hero'] as const;
 export type WaitlistPlacement = (typeof WAITLIST_PLACEMENTS)[number];
 
 /** Why a join failed, as the form tells the visitor. */
 export type WaitlistFailure = 'rate_limited' | 'refused' | 'unreachable';
+
+const isBetaPlacement = (value: string | undefined): value is BetaPlacement =>
+  BETA_PLACEMENTS.some(placement => placement === value);
 
 const isWaitlistPlacement = (value: string | undefined): value is WaitlistPlacement =>
   WAITLIST_PLACEMENTS.some(placement => placement === value);
 
 /** The platform a visitor named, or `none` when they left it out. */
 const platformProperty = (platform: Platform | undefined): Platform | 'none' => platform ?? 'none';
+
+/** A click on a link to sign in with GitHub; `placement` is the link's `data-beta-cta`. */
+export const trackBetaCtaClick = (placement: string | undefined): void => {
+  if (!isBetaPlacement(placement)) return;
+  // Sent at once: the click leaves the marketing site for the app and GitHub OAuth.
+  capture('beta_cta_clicked', { placement }, { send_instantly: true });
+};
 
 /** A click on a link to the signup card; `placement` is the link's `data-waitlist-cta`. */
 export const trackWaitlistCtaClick = (placement: string | undefined): void => {

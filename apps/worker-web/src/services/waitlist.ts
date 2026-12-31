@@ -16,8 +16,10 @@ export class Waitlist extends Context.Service<
   Waitlist,
   {
     /**
-     * Adds the address, or finds it already there. Says which of the two to nobody: a repeat keeps
-     * its first row's join time and consent, and takes the platform if it names one.
+     * Adds the address, or finds it already there. Says which of the two to nobody: same-version
+     * repeats keep the first join time and consent while taking a newly named platform; a `v2`
+     * GitLab waitlist signup upgrades an earlier `v1` row so consent and platform stay coherent,
+     * and a stale `v1` repeat never overwrites a `v2` row.
      */
     readonly join: (entry: {
       readonly email: string;
@@ -33,13 +35,28 @@ export class Waitlist extends Context.Service<
       return Waitlist.of({
         join: Effect.fn('Waitlist.join')(function* ({ email, platform, consentVersion }) {
           const joinedAt = yield* Clock.currentTimeMillis;
-          // A person who submits again most likely means their latest answer, so a platform
-          // replaces the stored one; leaving it out keeps what is there.
           yield* sql`
             INSERT INTO waitlist_entry (email, email_normalised, platform, consent_version, joined_at)
             VALUES (${email}, ${normaliseEmail(email)}, ${platform ?? null}, ${consentVersion}, ${joinedAt})
             ON CONFLICT (email_normalised)
-            DO UPDATE SET platform = COALESCE(excluded.platform, platform)
+            DO UPDATE SET
+              platform = CASE
+                WHEN excluded.consent_version = waitlist_entry.consent_version
+                  THEN COALESCE(excluded.platform, waitlist_entry.platform)
+                WHEN excluded.consent_version = 'v2'
+                  THEN excluded.platform
+                ELSE waitlist_entry.platform
+              END,
+              consent_version = CASE
+                WHEN excluded.consent_version = 'v2'
+                  THEN excluded.consent_version
+                ELSE waitlist_entry.consent_version
+              END,
+              joined_at = CASE
+                WHEN excluded.consent_version = 'v2' AND waitlist_entry.consent_version <> 'v2'
+                  THEN excluded.joined_at
+                ELSE waitlist_entry.joined_at
+              END
           `.pipe(Effect.orDie);
         }),
       });
