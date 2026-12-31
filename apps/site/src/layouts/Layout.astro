@@ -30,7 +30,10 @@ const { title, description, structuredData } = Astro.props;
   themeColor="#fdcbe0"
   htmlLang="en"
   fontHref={null}
-  icons={[{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }]}
+  icons={[
+    { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+    { rel: 'apple-touch-icon', sizes: '180x180', href: '/apple-touch-icon.png' },
+  ]}
   structuredData={structuredData}
   posthogApiKey={POSTHOG_API_KEY}
   privacyPolicyHref="/privacy"
